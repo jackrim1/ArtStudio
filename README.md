@@ -1,0 +1,123 @@
+# Art Studio *(Colour Eye)*
+
+A visual colour & value training studio for painters learning to translate drab, murky real-life photographs into a luminous, restrained plein-air oil style.
+
+Built around a **vanilla ES-module HTML Canvas frontend** and a **FastAPI + SQLAlchemy 2.0 + Alembic + Pydantic v2 + Google OAuth** backend (`artstudio.cloud`).
+
+---
+
+## The Problem This Solves
+
+Most colour-theory advice and LLM art critiques rely on abstract colour names (*"paint the grass celadon and the wall periwinkle"*), which is difficult for visual thinkers to internalise — and easily leads to chalky shadows or candy-coloured paintings.
+
+Measuring real British impressionistic plein-air paintings (the bundled London street references) against real photographs shows why photos look drab and paintings feel airy:
+
+1. **Cameras crush shadows to black:** Real photos often have `30–50%` dark shadow pixels, whereas the target London street paintings sit at only `~6–14%` dark and `~75–85%` luminous mid-tones.
+2. **Quiet chromatic greys do the heavy lifting:** Roughly **~50%** of those paintings are very low-chroma greys that only *lean* subtly warm or cool — giving the main warm/cool light chord and tiny red-orange "sparks" something calm to sing against.
+3. **Massing beats detail:** Simplifying noisy twigs, grass blades, and mottled stonework into clean shapes matters just as much as hue choices.
+
+Rather than generating finished AI paintings *for* you, **Art Studio** trains **your own colour eye** by letting you simplify any photo into big painterly forms over a warm ground, colour them from a restrained style-derived palette, nudge values/chroma/temperature live in perceptual **OKLCH**, and check your work against both the photo and your reference paintings.
+
+---
+
+## Key Features
+
+- **Style Anchor Extraction ([src/styleEngine.js](src/styleEngine.js)):** Reads real perceptual OKLab/OKLCH value splits, warm ground undertone, quiet-grey ratios, and chroma ceilings directly from your loaded reference paintings (bundled with two London street scenes; upload your own anytime).
+- **Painterly Main-Form Simplification ([src/forms.js](src/forms.js), [src/semantics.js](src/semantics.js)):**
+  - Edge-preserving OKLab smoothing + SLIC superpixels + Ward-weighted hierarchical merging (`6–40` forms via instant replay).
+  - **In-browser semantic segmentation (`SegFormer` ADE20K via Transformers.js):** Keeps walls, grass, trees, and sky separated even when camera shadows are crushed pitch-black (runs locally in the browser, zero API keys).
+  - **1-click `Merge` & 1-stroke `Split`** tools for manual shape adjustments.
+- **Perceptual OKLCH Colour & Value Workbench ([src/color.js](src/color.js)):**
+  - Starts **blank on a warm ground**, with a **Photo Fade** slider (`0–100%`, or hold **`Space`** to peek).
+  - Safe **Area-first Select Mode** (clicking a form never accidentally paints it) + explicit **Colour-first Paint Mode** with an active banner and `Esc` deselect.
+  - **18-hexagon Base Palette** driven by **Time of Year**, **Colour of Light**, and **Sky / Overcast**, plus **18+ interlocking `Your Mixes` honeycomb wells** (auto-captures adjusted colours in-place per form) and a **2D OKLCH Picker & A↔B Perceptual Swatch Blender**.
+  - **1–9 Artist Value Ruler** comparing each form's original photo value (flagging crushed darks) against your chosen value, live **Value / Chroma / Cool↔Warm / Hue** sliders, **Side-by-Side** view, and true perceptual **Squint B&W (`G`)**.
+- **Live Local Studio Guide & 5-Check Critique ([src/studioGuide.js](src/studioGuide.js)):**
+  - Zero-API, area-weighted real-time coaching (`Shadow Lift`, `Quiet Grey Balance`, `Edge Separation` via shared-border adjacency, `Warm / Cool Split`, `Dark Anchor & Spark`).
+  - Hovering any cue or critique item spotlights the exact shape(s) directly on your canvas and shows inline swatch comparisons.
+- **Google Sign-In, Autosave & `My Works` Gallery ([backend/](backend/), [src/api.js](src/api.js)):**
+  - Google OAuth 2.0 login with signed `HttpOnly` cookie sessions.
+  - Debounced autosave (`1.1s`) storing study state, custom mixes, merges/splits, uploaded photos, and clean canvas PNG thumbnails.
+  - Visual **My Works** gallery to reopen, **Duplicate** (great for trying Winter vs. Autumn on the same photo), or delete studies.
+
+---
+
+## Architecture & Folder Layout
+
+FastAPI serves both the JSON/OAuth API (`/api/*`, `/auth/*`) and the vanilla JS frontend on a single origin (`http://localhost:8000`) — no JS build step or CORS configuration needed.
+
+```text
+├── pyproject.toml           # Python dependencies & pytest config (Gemfile equivalent)
+├── .env.example             # OAuth & DB environment template
+├── alembic.ini              # Migration config
+├── alembic/                 # Versioned SQLAlchemy migrations (db/migrate equivalent)
+├── backend/
+│   ├── main.py              # FastAPI app, SessionMiddleware, routers & static mount
+│   ├── config.py            # Typed pydantic-settings config + relative SQLite resolver
+│   ├── db.py                # SQLAlchemy 2.0 engine & per-request get_db dependency
+│   ├── models.py            # User, Study, StyleReference ORM models
+│   ├── schemas.py           # Pydantic v2 request/response DTOs
+│   ├── auth.py              # Google OAuth 2.0 (Authlib) + get_current_user dependency
+│   └── routes/
+│       ├── studies.py       # Studies CRUD + Duplicate + thumbnail lifecycle
+│       └── uploads.py       # Magic-byte image uploads, custom styles & owner-only media
+├── tests/                   # pytest suite using FastAPI TestClient & dependency_overrides
+├── docs/
+│   └── DESIGN_DECISIONS.md  # Full narrative of artistic problem, trade-offs & lessons learned
+├── AGENTS.md                # Quick-start guide & guardrails for future LLMs / AI agents
+├── index.html               # Single-page studio shell
+├── styles.css               # Studio-neutral dark-mid grey theme & honeycomb hex palette
+├── assets/                  # Bundled sample photos & London street reference paintings
+└── src/
+    ├── app.js               # Studio state, canvas rendering, mixer, autosave & UI wiring
+    ├── api.js               # Thin Fetch wrapper for FastAPI routes
+    ├── color.js             # OKLab/OKLCH math, gamut mapping & Warm↔Cool axis
+    ├── styleEngine.js       # Reference painting extractor & Season/Light/Overcast palette
+    ├── forms.js             # Bilateral smooth, SLIC, Ward RAG, adjacency & 1-stroke split
+    ├── semantics.js         # Lazy in-browser SegFormer (ADE20K) semantic class mapper
+    └── studioGuide.js       # Local dynamic guide & 5-check painter critique engine
+```
+
+---
+
+## Quick Start
+
+### 1. Install & Migrate
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev]"
+alembic upgrade head
+```
+
+### 2. Configure Google OAuth *(optional — the studio works unsigned-in without cloud save)*
+```bash
+cp .env.example .env
+```
+In [Google Cloud Console → Auth Platform](https://console.cloud.google.com/auth/overview):
+1. Configure **Branding & Audience** (`External`; add your Gmail under **Test users** while in Testing mode).
+2. Create an **OAuth 2.0 Client ID** (`Web application`):
+   - **Authorised JavaScript origins:** `http://localhost:8000` (and `https://artstudio.cloud` for production)
+   - **Authorised redirect URIs:** `http://localhost:8000/auth/google/callback` (and `https://artstudio.cloud/auth/google/callback`)
+3. Paste `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and a random `SESSION_SECRET` (`python3 -c "import secrets; print(secrets.token_urlsafe(32))"`) into `.env`.
+
+### 3. Run Locally
+```bash
+source .venv/bin/activate
+uvicorn backend.main:app --reload --reload-dir backend --port 8000
+```
+- Studio UI: **http://localhost:8000** *(use `localhost`, not `127.0.0.1`, so OAuth session cookies match)*
+- Interactive OpenAPI docs: **http://localhost:8000/docs**
+
+### 4. Run Tests
+```bash
+source .venv/bin/activate
+pytest -v
+```
+
+---
+
+## Further Reading
+
+- **[docs/DESIGN_DECISIONS.md](docs/DESIGN_DECISIONS.md)** — Detailed record of the artistic origin, deliberate non-goals, colour science, segmentation evolution, UX lessons, and backend decisions.
+- **[AGENTS.md](AGENTS.md)** — Concise codebase contract and invariants for future LLM sessions.

@@ -1,0 +1,511 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Colour Eye — Painterly Colour &amp; Value Trainer</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <!-- LEFT RAIL: Photo, Style Anchors, Mood Controls -->
+      <aside class="panel panel-left">
+        <header class="brand">
+          <div class="brand-top">
+            <div class="brand-id">
+              <div class="brand-mark" aria-hidden="true">
+                <span style="background:#d9a68b"></span>
+                <span style="background:#7492b5"></span>
+                <span style="background:#ce5f44"></span>
+              </div>
+              <div>
+                <h1>Colour Eye</h1>
+                <p class="muted">Visual colour &amp; value trainer</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- Account / Works Bar -->
+          <div class="account-bar" id="account-bar">
+            <div class="account-signed-out" id="account-signed-out">
+              <a class="btn btn-google" id="btn-google-signin" href="/auth/google">
+                <span class="google-g" aria-hidden="true">G</span>
+                Sign in with Google
+              </a>
+            </div>
+            <div class="account-signed-in hidden" id="account-signed-in">
+              <div class="user-chip">
+                <img class="user-avatar hidden" id="user-avatar" alt="" />
+                <span class="user-name" id="user-name"></span>
+                <button type="button" class="btn btn-xs btn-subtle" id="btn-logout">Sign out</button>
+              </div>
+              <div class="works-row">
+                <button type="button" class="btn btn-xs btn-accent" id="btn-open-works">
+                  My Works <span id="works-count-badge"></span>
+                </button>
+                <button type="button" class="btn btn-xs btn-subtle" id="btn-new-study" title="Start a fresh blank study">
+                  + New
+                </button>
+              </div>
+            </div>
+            <div class="auth-notice hidden" id="auth-notice"></div>
+          </div>
+        </header>
+
+        <!-- 1. Target Photo -->
+        <section class="section collapsible" data-section-id="ref-photo">
+          <div class="section-head">
+            <button type="button" class="section-toggle" aria-expanded="true">
+              <span class="caret" aria-hidden="true">▾</span>
+              <h2>1. Reference Photo</h2>
+            </button>
+            <label class="btn btn-subtle btn-xs" for="photo-upload">Upload</label>
+            <input id="photo-upload" type="file" accept="image/*" hidden />
+          </div>
+          <div class="section-body">
+            <div class="sample-pills" id="sample-photos">
+              <button class="pill active" data-src="./assets/samples/church-winter-sun.jpg" data-name="Church · Winter Sun">
+                Church · Winter Sun
+              </button>
+              <button class="pill" data-src="./assets/samples/church-overcast-summer.jpg" data-name="Church · Overcast">
+                Church · Overcast
+              </button>
+              <button class="pill" data-src="./assets/samples/london-park-photo.jpg" data-name="London Park">
+                London Park
+              </button>
+            </div>
+            <div class="sem-row">
+              <label class="check-row tiny muted" title="Uses an in-browser SegFormer model to separate walls, grass, trees, and sky even in dark shadows">
+                <input id="toggle-semantics" type="checkbox" checked />
+                Detect walls, grass &amp; sky
+              </label>
+              <span class="sem-status" id="sem-status">Starting…</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. Target Style Anchor -->
+        <section class="section collapsible" data-section-id="style-ref">
+          <div class="section-head">
+            <button type="button" class="section-toggle" aria-expanded="true">
+              <span class="caret" aria-hidden="true">▾</span>
+              <h2>2. Style Reference</h2>
+            </button>
+            <label class="btn btn-subtle btn-xs" for="style-upload">+ Add</label>
+            <input id="style-upload" type="file" accept="image/*" multiple hidden />
+          </div>
+          <div class="section-body">
+            <div class="style-thumbs" id="style-thumbs"></div>
+            <div class="style-dna" id="style-dna">
+              <div class="dna-swatches" id="style-dna-swatches" title="Actual colours extracted from your style reference paintings"></div>
+              <div class="dna-metrics" id="style-dna-metrics"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 3. Season / Light / Overcast Controls -->
+        <section class="section collapsible" data-section-id="light-season">
+          <div class="section-head">
+            <button type="button" class="section-toggle" aria-expanded="true">
+              <span class="caret" aria-hidden="true">▾</span>
+              <h2>3. Light &amp; Season</h2>
+            </button>
+          </div>
+          <div class="section-body">
+            <div class="control-block">
+              <span class="control-label">Time of year</span>
+              <div class="seg-group" data-control="season">
+                <button class="seg active" data-val="winter">Winter</button>
+                <button class="seg" data-val="spring">Spring</button>
+                <button class="seg" data-val="summer">Summer</button>
+                <button class="seg" data-val="autumn">Autumn</button>
+              </div>
+            </div>
+
+            <div class="control-block">
+              <span class="control-label">Colour of light</span>
+              <div class="seg-group" data-control="lightColor">
+                <button class="seg" data-val="cool">Cool</button>
+                <button class="seg" data-val="neutral">Neutral</button>
+                <button class="seg active" data-val="warm">Warm</button>
+                <button class="seg" data-val="golden">Golden</button>
+              </div>
+            </div>
+
+            <div class="control-block">
+              <span class="control-label">Sky / overcast</span>
+              <div class="seg-group" data-control="overcast">
+                <button class="seg active" data-val="clear">Clear Sun</button>
+                <button class="seg" data-val="hazy">Hazy</button>
+                <button class="seg" data-val="overcast">Overcast</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </aside>
+
+      <!-- CENTER STAGE: Canvas + Studio Toolbar + Value Compression Meter -->
+      <main class="stage">
+        <div class="toolbar">
+          <div class="toolbar-group">
+            <label class="slider-pill" title="Fade original reference photo over your flat forms (hold Space to peek)">
+              <span>Photo fade</span>
+              <input id="photo-fade" type="range" min="0" max="100" value="0" />
+              <strong id="photo-fade-val">0%</strong>
+            </label>
+
+            <label class="slider-pill" title="Adjust how many simplified main painterly forms the photo is grouped into">
+              <span>Main forms</span>
+              <input id="form-count" type="range" min="6" max="40" value="12" />
+              <strong id="form-count-val">12</strong>
+            </label>
+          </div>
+
+          <div class="toolbar-group">
+            <button id="btn-merge-mode" class="btn btn-toggle" title="Click two forms in a row to merge them into one larger shape">
+              Merge
+            </button>
+            <button id="btn-split-mode" class="btn btn-toggle" title="Drag a line across any form to cut it into two shapes">
+              Split
+            </button>
+            <button id="btn-outlines" class="btn btn-toggle active" title="Toggle form outlines &amp; numbers (O)">
+              Outlines
+            </button>
+            <button id="btn-side-by-side" class="btn btn-toggle" title="Compare original photo beside your study">
+              Side-by-Side
+            </button>
+            <button id="btn-squint" class="btn btn-toggle" title="Perceptual grayscale value check (G)">
+              Squint B&amp;W
+            </button>
+          </div>
+
+          <div class="toolbar-group">
+            <button id="btn-undo" class="btn btn-subtle" title="Undo (Cmd/Ctrl+Z)">Undo</button>
+            <button id="btn-clear-study" class="btn btn-subtle" title="Clear all coloured forms back to the warm ground">
+              Clear
+            </button>
+            <button id="btn-guide-toggle" class="btn btn-toggle active" title="Toggle Studio Guide &amp; Critique">
+              Guide
+            </button>
+          </div>
+        </div>
+
+        <div class="mode-banner hidden" id="mode-banner">
+          <span class="mode-swatch hidden" id="mode-swatch"></span>
+          <span id="mode-banner-text"></span>
+          <button id="btn-reset-edits" class="btn btn-xs btn-subtle hidden">Reset cuts/merges</button>
+          <button id="btn-exit-mode" class="btn btn-xs btn-accent">Done (Esc)</button>
+        </div>
+
+        <!-- Calm Art-Teacher Studio Guide Bar -->
+        <div class="guide-bar" id="guide-bar">
+          <span class="guide-stage-pill" id="guide-stage-pill">Step 1</span>
+          <span class="guide-text" id="guide-text">Loading studio guide…</span>
+          <div class="guide-swatches hidden" id="guide-swatches"></div>
+          <div class="guide-actions">
+            <button id="btn-guide-action" class="btn btn-xs btn-subtle hidden">Show shape</button>
+            <button id="btn-critique-popover" class="btn btn-xs btn-guide" title="Open live Studio Critique comparing your study against the photo &amp; reference style">
+              <span class="info-dot" aria-hidden="true">i</span>
+              <span id="critique-btn-label">Critique</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="canvas-well" id="canvas-well">
+          <!-- Floating Live Studio Critique Popover -->
+          <div class="critique-popover hidden" id="critique-popover" role="dialog" aria-label="Studio Critique">
+            <div class="critique-head">
+              <div>
+                <h3>Studio Critique</h3>
+                <p class="tiny muted" id="critique-subtitle">Hover any item to spotlight it on your canvas</p>
+              </div>
+              <button id="btn-close-critique" class="btn btn-xs btn-subtle" title="Close (Esc)">×</button>
+            </div>
+            <div class="critique-list" id="critique-list"></div>
+            <div class="critique-foot">
+              <button id="btn-squint-test" class="btn btn-xs btn-subtle">Test: Squint B&amp;W + No Outlines</button>
+              <label class="check-row tiny muted">
+                <input id="toggle-guide-bar" type="checkbox" checked />
+                Show guide strip
+              </label>
+            </div>
+          </div>
+          <!-- Floating Visual Colour Picker & Swatch Mixer Popover -->
+          <div class="mixer-popover hidden" id="mixer-popover" role="dialog" aria-label="Mix New Colour">
+            <div class="critique-head">
+              <div>
+                <h3 id="mixer-title">Mix New Colour</h3>
+                <p class="tiny muted">Pick from scratch or blend two swatches in perceptual OKLab</p>
+              </div>
+              <button id="btn-close-mixer" class="btn btn-xs btn-subtle" title="Close (Esc)">×</button>
+            </div>
+            <div class="mixer-body">
+              <div class="mixer-plane-wrap">
+                <canvas id="mixer-plane" width="296" height="148"></canvas>
+                <span class="mixer-axis-label axis-tl">Light</span>
+                <span class="mixer-axis-label axis-tr">Vivid</span>
+                <span class="mixer-axis-label axis-bl">Dark</span>
+                <span class="mixer-axis-label axis-quiet">← quiet grey</span>
+              </div>
+
+              <div class="nudge-row">
+                <div class="nudge-head">
+                  <span class="control-label">Hue</span>
+                  <span class="nudge-val" id="mixer-H-val">220°</span>
+                </div>
+                <input id="mixer-H" class="color-slider" type="range" min="0" max="360" step="1" value="220" />
+              </div>
+
+              <!-- Quick 2-Colour Perceptual Blender -->
+              <div class="blender-box">
+                <div class="blender-head">
+                  <span class="control-label">Blend two colours</span>
+                  <span class="tiny muted" id="blender-hint">Click A or B, then pick a swatch below</span>
+                </div>
+                <div class="blender-controls">
+                  <button type="button" class="blend-well active" id="blend-well-a" title="Colour A (click to pick from palette)">
+                    <span class="blend-dot" id="blend-dot-a"></span>
+                    <span>A</span>
+                  </button>
+                  <input id="blender-ratio" class="color-slider" type="range" min="0" max="100" value="50" />
+                  <button type="button" class="blend-well" id="blend-well-b" title="Colour B (click to pick from palette)">
+                    <span class="blend-dot" id="blend-dot-b"></span>
+                    <span>B</span>
+                  </button>
+                </div>
+                <div class="blender-swatches" id="blender-swatches"></div>
+              </div>
+
+              <!-- Live Preview & Actions -->
+              <div class="mixer-preview-row">
+                <div class="mixer-preview-hex" id="mixer-preview-hex"></div>
+                <div class="mixer-preview-meta">
+                  <strong id="mixer-preview-val">Val 5.5 / 9</strong>
+                  <span class="tiny muted" id="mixer-preview-desc">Restrained colour</span>
+                </div>
+              </div>
+
+              <div class="mixer-actions">
+                <button id="btn-mixer-add" class="btn btn-accent">Add to Mixes</button>
+                <button id="btn-mixer-apply" class="btn btn-subtle hidden">Apply to Form</button>
+                <button id="btn-mixer-paint" class="btn btn-subtle">Paint Brush</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="canvas-wrap" id="ref-wrap" hidden>
+            <span class="canvas-tag">Reference Photo</span>
+            <canvas id="ref-canvas"></canvas>
+          </div>
+          <div class="canvas-wrap" id="study-wrap">
+            <div class="study-header-bar">
+              <input
+                type="text"
+                id="study-title-input"
+                class="study-title-input hidden"
+                value="Church · Winter Sun"
+                maxlength="200"
+                aria-label="Study title"
+                title="Click to rename this study (autosaves)"
+              />
+              <span class="canvas-tag" id="study-tag">Main Forms Study · Blank on Warm Ground</span>
+              <span class="save-pill hidden" id="save-status-pill">Saved</span>
+            </div>
+            <canvas id="study-canvas"></canvas>
+            <div class="loading-overlay hidden" id="loading-overlay">
+              <span>Simplifying into main forms…</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bottom Value Balance Bar (Photo vs Study vs Style Target) -->
+        <footer class="value-strip">
+          <div class="value-strip-item">
+            <span class="vs-label">Photo values</span>
+            <div class="vs-bar" id="vs-photo"></div>
+            <span class="vs-nums" id="vs-photo-nums">—</span>
+          </div>
+          <div class="value-strip-item">
+            <span class="vs-label">Your study</span>
+            <div class="vs-bar" id="vs-study"></div>
+            <span class="vs-nums" id="vs-study-nums">—</span>
+          </div>
+          <div class="value-strip-item">
+            <span class="vs-label">Style target</span>
+            <div class="vs-bar" id="vs-style"></div>
+            <span class="vs-nums" id="vs-style-nums">—</span>
+          </div>
+          <span class="vs-shortcut muted">Hold <kbd>Space</kbd> to peek photo · <kbd>G</kbd> squint</span>
+        </footer>
+      </main>
+
+      <!-- RIGHT RAIL: Generated Base Palette + Selected Form Inspector -->
+      <aside class="panel panel-right">
+        <section class="section collapsible palette-section" data-section-id="base-palette">
+          <div class="section-head">
+            <button type="button" class="section-toggle" aria-expanded="true">
+              <span class="caret" aria-hidden="true">▾</span>
+              <h2>Palette</h2>
+            </button>
+            <div class="palette-head-right">
+              <button id="btn-deselect-swatch" class="btn btn-xs btn-subtle hidden" title="Put down active brush colour (Esc)">
+                × Deselect
+              </button>
+              <button type="button" class="info-btn" data-tip="Base rows reflect canvas share: ~50% Quiet Greys, ~35% Light & Shadow Chord, ~10% Darks & Sparks. Any colour you adjust automatically lands in Your Mixes below so you can reuse it." aria-label="Palette guide">i</button>
+            </div>
+          </div>
+          <div class="section-body">
+            <div class="palette-groups" id="palette-groups"></div>
+            <div class="mixes-block" id="mixes-block">
+              <div class="pal-group-head">
+                <span class="pal-group-title">Your Mixes <span class="muted" id="mixes-count">0/18</span></span>
+                <div class="mixes-head-actions">
+                  <button id="btn-new-color" class="btn btn-xs btn-accent" title="Open visual colour picker &amp; two-colour mixer">+ New</button>
+                  <button id="btn-save-mix" class="btn btn-xs btn-subtle hidden" title="Save the selected form's current colour to an empty well">Save form</button>
+                  <button id="btn-clear-mixes" class="btn btn-xs btn-subtle hidden" title="Clear saved mixes">Clear</button>
+                </div>
+              </div>
+              <div class="hex-honeycomb" id="mixes-grid"></div>
+            </div>
+            <div class="swatch-readout" id="swatch-readout">Hover any hexagon to inspect · click to apply</div>
+          </div>
+        </section>
+
+        <section class="section collapsible inspector-section" id="inspector-section" data-section-id="selected-form">
+          <div class="section-head">
+            <button type="button" class="section-toggle" aria-expanded="true">
+              <span class="caret" aria-hidden="true">▾</span>
+              <h2 id="inspector-title">Selected Form</h2>
+            </button>
+            <div class="inspector-head-btns">
+              <button id="btn-clear-form" class="btn btn-xs btn-subtle" hidden>Reset to ground</button>
+              <button id="btn-deselect-form" class="btn btn-xs btn-subtle" hidden title="Deselect form (Esc)">Done</button>
+            </div>
+          </div>
+
+          <div class="section-body">
+            <div id="inspector-empty" class="inspector-empty">
+              <p><strong>Area first:</strong> click any form to inspect its value, then click a swatch to colour just that form.</p>
+              <p class="tiny muted"><strong>Colour first:</strong> with no form selected, click any swatch to paint multiple forms — click it again or press <kbd>Esc</kbd> to deselect.</p>
+            </div>
+
+            <div id="inspector-active" class="inspector-active hidden">
+              <div class="form-compare">
+                <div class="compare-chip">
+                  <div class="chip-swatch" id="chip-photo"></div>
+                  <div>
+                    <div class="chip-label">Photo form</div>
+                    <div class="chip-meta" id="chip-photo-meta">Val —</div>
+                  </div>
+                </div>
+                <span class="compare-arrow">→</span>
+                <div class="compare-chip">
+                  <div class="chip-swatch" id="chip-painted"></div>
+                  <div>
+                    <div class="chip-label" id="chip-painted-label">Blank (Ground)</div>
+                    <div class="chip-meta" id="chip-painted-meta">Val —</div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Reference Value Ruler (1-9 Artist Value Scale) -->
+              <div class="value-ruler-box">
+                <div class="ruler-head">
+                  <span class="control-label with-info">
+                    Value vs. Reference (1–9)
+                    <button type="button" class="info-btn" data-tip="Orange diamond = how dark or light this area is in your photo. White dot = your chosen colour. Lifting dark shadows 1–2 steps up is the main trick of this style." aria-label="Value ruler guide">i</button>
+                  </span>
+                  <span class="crushed-pill hidden" id="crushed-pill">Crushed dark in photo</span>
+                </div>
+                <div class="value-ruler">
+                  <div class="ruler-gradient"></div>
+                  <div class="ruler-marker ruler-photo" id="marker-photo" title="Original photo value for this form"></div>
+                  <div class="ruler-marker ruler-painted" id="marker-painted" title="Your chosen value"></div>
+                </div>
+                <div class="ruler-caption" id="ruler-caption">—</div>
+                <div class="ruler-actions">
+                  <button id="btn-match-val" class="btn btn-xs btn-subtle">Match photo value</button>
+                  <button id="btn-lift-val" class="btn btn-xs btn-subtle">Lift shadow +1.5</button>
+                </div>
+              </div>
+
+              <!-- Perceptual OKLCH Nudging Sliders -->
+              <div class="nudge-sliders">
+                <div class="sliders-hint-row">
+                  <span class="tiny muted">Tune this shape</span>
+                  <button type="button" class="info-btn" data-tip="Value controls readability between shapes; Chroma pulls loud colours back toward grey; Cool ↔ Warm shifts temperature (even on grey) without changing brightness." aria-label="Colour sliders guide">i</button>
+                </div>
+                <div class="nudge-row" data-slider-row="L">
+                  <div class="nudge-head">
+                    <span class="control-label">Value (Dark ↔ Light)</span>
+                    <span class="nudge-val" id="val-L">—</span>
+                  </div>
+                  <input id="slider-L" class="color-slider" type="range" min="10" max="95" step="1" />
+                </div>
+
+                <div class="nudge-row" data-slider-row="C">
+                  <div class="nudge-head">
+                    <span class="control-label">Chroma (Grey ↔ Vivid)</span>
+                    <span class="nudge-val" id="val-C">—</span>
+                  </div>
+                  <input id="slider-C" class="color-slider" type="range" min="0" max="220" step="1" />
+                </div>
+
+                <div class="nudge-row" data-slider-row="temp">
+                  <div class="nudge-head">
+                    <span class="control-label">Cool ↔ Warm Shift</span>
+                    <span class="nudge-val" id="val-temp">0</span>
+                  </div>
+                  <input id="slider-temp" class="color-slider slider-temp" type="range" min="-100" max="100" step="2" value="0" />
+                </div>
+
+                <div class="nudge-row" data-slider-row="H">
+                  <div class="nudge-head">
+                    <span class="control-label">Hue</span>
+                    <span class="nudge-val" id="val-H">—</span>
+                  </div>
+                  <input id="slider-H" class="color-slider" type="range" min="0" max="360" step="1" />
+                </div>
+              </div>
+
+              <div class="form-coach-note hidden" id="form-coach-note"></div>
+            </div>
+          </div>
+        </section>
+      </aside>
+    </div>
+
+    <!-- My Works Saved Studies Gallery Modal -->
+    <div class="modal hidden" id="works-modal" role="dialog" aria-label="My Works">
+      <div class="modal-card works-modal-card">
+        <div class="modal-head">
+          <div>
+            <h3>My Works</h3>
+            <p class="tiny muted">Studies autosave while you work · duplicate any study to try a new season or light</p>
+          </div>
+          <div class="works-modal-actions">
+            <button id="btn-modal-new-study" class="btn btn-xs btn-accent">+ New Study</button>
+            <button id="works-modal-close" class="btn btn-xs btn-subtle">Close</button>
+          </div>
+        </div>
+        <div class="works-grid" id="works-grid"></div>
+      </div>
+    </div>
+
+    <!-- Lightbox modal for inspecting a reference painting large -->
+    <div class="modal hidden" id="style-modal">
+      <div class="modal-card">
+        <div class="modal-head">
+          <h3 id="modal-title">Style Reference</h3>
+          <button id="modal-close" class="btn btn-xs btn-subtle">Close</button>
+        </div>
+        <img id="modal-img" alt="Style reference painting" />
+      </div>
+    </div>
+
+    <!-- Floating micro-tooltip for contextual 'i' info buttons -->
+    <div class="info-popover hidden" id="info-popover" role="tooltip"></div>
+
+    <script type="module" src="./src/app.js"></script>
+  </body>
+</html>
