@@ -14,6 +14,7 @@ Run from the repo root (`/Users/j/code/colour-eye`):
 - **Run migrations:** `.venv/bin/alembic upgrade head`
 - **Create migration after changing `backend/models.py`:** `.venv/bin/alembic revision --autogenerate -m "describe change"`
 - **JS syntax check:** `node --check src/color.js src/styleEngine.js src/semantics.js src/forms.js src/studioGuide.js src/api.js src/app.js`
+- **Deploy to Fly.io (`artstudio.cloud`):** `fly deploy --ha=false --remote-only` *(always keep `--ha=false` so SQLite stays on a single machine + `artstudio_data` volume)*
 
 ## Core Invariants (Do Not Break)
 1. **Perceptual OKLab/OKLCH only for colour & value math:** Never replace `src/color.js` value/grayscale/blending math with naive RGB or HSL — HSL lightness misleads painters.

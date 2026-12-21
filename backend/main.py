@@ -33,6 +33,10 @@ def create_app() -> FastAPI:
     app.include_router(studies_router)
     app.include_router(uploads_router)
 
+    @app.get("/healthz", include_in_schema=False)
+    def healthz():
+        return {"ok": True}
+
     # Serve existing frontend assets cleanly from the same origin (zero CORS hassle)
     app.mount("/src", StaticFiles(directory=ROOT_DIR / "src"), name="src")
     app.mount("/assets", StaticFiles(directory=ROOT_DIR / "assets"), name="assets")

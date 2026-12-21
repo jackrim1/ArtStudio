@@ -117,6 +117,20 @@ pytest -v
 
 ---
 
+## Deployment (Fly.io)
+
+Hosted on **Fly.io** (`artstudio-cloud` in `lhr` / London) with a persistent 1 GB volume at `/app/data` for SQLite + uploaded media and scale-to-zero (`min_machines_running = 0`).
+
+- **Deploy updates:**
+  ```bash
+  fly deploy --ha=false --remote-only
+  ```
+  > Always pass `--ha=false` so Fly keeps **1 machine** attached to the single SQLite volume (`artstudio_data`).
+- **Required Fly secrets** (already set via `fly secrets import`): `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `SESSION_SECRET`.
+- **Startup script ([start.sh](start.sh)):** Ensures `/app/data/uploads` and `/app/data/thumbnails` exist, runs `alembic upgrade head`, and starts `uvicorn` with `--proxy-headers --forwarded-allow-ips="*"` behind Fly's TLS proxy.
+
+---
+
 ## Further Reading
 
 - **[docs/DESIGN_DECISIONS.md](docs/DESIGN_DECISIONS.md)** — Detailed record of the artistic origin, deliberate non-goals, colour science, segmentation evolution, UX lessons, and backend decisions.
