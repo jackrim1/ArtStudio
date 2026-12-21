@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Colour Eye — Painterly Colour &amp; Value Trainer</title>
+    <title>Art Studio — Painterly Colour &amp; Value Trainer</title>
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
@@ -19,8 +19,8 @@
                 <span style="background:#ce5f44"></span>
               </div>
               <div>
-                <h1>Colour Eye</h1>
-                <p class="muted">Visual colour &amp; value trainer</p>
+                <h1>Art Studio</h1>
+                <p class="muted">Visual colour &amp; value studio</p>
               </div>
             </div>
           </div>
@@ -63,24 +63,30 @@
             <input id="photo-upload" type="file" accept="image/*" hidden />
           </div>
           <div class="section-body">
-            <div class="sample-pills" id="sample-photos">
-              <button class="pill active" data-src="./assets/samples/church-winter-sun.jpg" data-name="Church · Winter Sun">
-                Church · Winter Sun
-              </button>
-              <button class="pill" data-src="./assets/samples/church-overcast-summer.jpg" data-name="Church · Overcast">
-                Church · Overcast
-              </button>
-              <button class="pill" data-src="./assets/samples/london-park-photo.jpg" data-name="London Park">
-                London Park
-              </button>
+            <div class="photo-status-chip" id="photo-status-chip">
+              <span class="photo-status-name muted" id="photo-status-name">Drop, paste (⌘V), or upload a photo</span>
             </div>
             <div class="sem-row">
               <label class="check-row tiny muted" title="Uses an in-browser SegFormer model to separate walls, grass, trees, and sky even in dark shadows">
                 <input id="toggle-semantics" type="checkbox" checked />
                 Detect walls, grass &amp; sky
               </label>
-              <span class="sem-status" id="sem-status">Starting…</span>
+              <span class="sem-status" id="sem-status">Ready</span>
             </div>
+            <details class="samples-disclosure" id="samples-disclosure">
+              <summary class="tiny muted">Demo samples</summary>
+              <div class="sample-pills" id="sample-photos">
+                <button class="pill" data-src="./assets/samples/church-winter-sun.jpg" data-name="Church · Winter Sun">
+                  Church · Winter Sun
+                </button>
+                <button class="pill" data-src="./assets/samples/church-overcast-summer.jpg" data-name="Church · Overcast">
+                  Church · Overcast
+                </button>
+                <button class="pill" data-src="./assets/samples/london-park-photo.jpg" data-name="London Park">
+                  London Park
+                </button>
+              </div>
+            </details>
           </div>
         </section>
 
@@ -95,6 +101,7 @@
             <input id="style-upload" type="file" accept="image/*" multiple hidden />
           </div>
           <div class="section-body">
+            <div class="style-hint tiny muted" id="style-hint">Click to toggle active styles for this study</div>
             <div class="style-thumbs" id="style-thumbs"></div>
             <div class="style-dna" id="style-dna">
               <div class="dna-swatches" id="style-dna-swatches" title="Actual colours extracted from your style reference paintings"></div>
@@ -145,7 +152,7 @@
       </aside>
 
       <!-- CENTER STAGE: Canvas + Studio Toolbar + Value Compression Meter -->
-      <main class="stage">
+      <main class="stage no-photo" id="stage">
         <div class="toolbar">
           <div class="toolbar-group">
             <label class="slider-pill" title="Fade original reference photo over your flat forms (hold Space to peek)">
@@ -293,17 +300,46 @@
             </div>
           </div>
 
+          <!-- Clean Start Screen (shown when no photo is loaded or starting a + New study) -->
+          <div class="studio-empty-card" id="studio-empty-card">
+            <div class="empty-brand-dots" aria-hidden="true">
+              <span style="background:#d9a68b"></span>
+              <span style="background:#7492b5"></span>
+              <span style="background:#ce5f44"></span>
+            </div>
+            <h2>Start a New Study</h2>
+            <p class="empty-sub muted">
+              Simplify a real-life photo into big painterly forms and tune its values against your style reference.
+            </p>
+            <label class="empty-dropzone" id="empty-photo-drop" for="photo-upload">
+              <span class="dropzone-icon" aria-hidden="true">↑</span>
+              <strong>Drop a reference photo here</strong>
+              <span class="tiny muted">Click to upload, or press <kbd>⌘V</kbd> / <kbd>Ctrl+V</kbd> anywhere to paste</span>
+            </label>
+            <p class="tiny muted empty-style-note" id="empty-style-note">
+              Style target: London Plein-Air — toggle or add your own paintings on the left.
+            </p>
+            <div class="empty-actions">
+              <button type="button" class="btn btn-subtle" id="btn-try-demo">
+                Try Demo · London Church
+              </button>
+              <button type="button" class="btn btn-subtle hidden" id="btn-empty-works">
+                Open My Works
+              </button>
+            </div>
+          </div>
+
           <div class="canvas-wrap" id="ref-wrap" hidden>
             <span class="canvas-tag">Reference Photo</span>
             <canvas id="ref-canvas"></canvas>
           </div>
-          <div class="canvas-wrap" id="study-wrap">
+          <div class="canvas-wrap" id="study-wrap" hidden>
             <div class="study-header-bar">
               <input
                 type="text"
                 id="study-title-input"
                 class="study-title-input hidden"
-                value="Church · Winter Sun"
+                value="Untitled Study"
                 maxlength="200"
                 aria-label="Study title"
                 title="Click to rename this study (autosaves)"
@@ -312,9 +348,9 @@
               <span class="save-pill hidden" id="save-status-pill">Saved</span>
             </div>
             <canvas id="study-canvas"></canvas>
-            <div class="loading-overlay hidden" id="loading-overlay">
-              <span>Simplifying into main forms…</span>
-            </div>
+          </div>
+          <div class="loading-overlay hidden" id="loading-overlay">
+            <span>Simplifying into main forms…</span>
           </div>
         </div>
 

@@ -24,9 +24,25 @@ import { analyzeStudy } from './studioGuide.js';
 import * as api from './api.js';
 
 const DEFAULT_STYLES = [
-  { name: 'London · Winter Sun', src: './assets/styles/london-winter-sun.jpg' },
-  { name: 'London · Overcast Brick', src: './assets/styles/london-overcast-brick.jpg' },
+  {
+    key: 'builtin:london-winter-sun',
+    name: 'London · Winter Sun',
+    src: './assets/styles/london-winter-sun.jpg',
+    isBuiltIn: true,
+  },
+  {
+    key: 'builtin:london-overcast-brick',
+    name: 'London · Overcast Brick',
+    src: './assets/styles/london-overcast-brick.jpg',
+    isBuiltIn: true,
+  },
 ];
+
+const DEMO_PHOTO = {
+  src: './assets/samples/church-winter-sun.jpg',
+  name: 'Church · Winter Sun',
+  mood: { season: 'winter', lightColor: 'warm', overcast: 'clear' },
+};
 
 const WORK_MAX_DIM = 380;
 
@@ -37,20 +53,20 @@ const state = {
   backendAvailable: true,
   studies: [], // StudySummary[]
   currentStudyId: null,
-  studyTitle: 'Church · Winter Sun',
+  studyTitle: 'Untitled Study',
   isHydrating: false,
   autosaveTimer: null,
   autosaveInFlight: false,
   autosavePendingAgain: false,
 
-  // Style reference images
-  styleRefs: [], // { id, serverId?, name, src, imageData, dataUrl }
+  // Style reference library (per-study active flag)
+  styleRefs: [], // { id, key, serverId?, isBuiltIn, active, name, src, imageData, dataUrl }
   styleProfile: null,
 
   // Target photo & segmentation
   photoSrc: null,
   photoImg: null,
-  photoName: 'Church · Winter Sun',
+  photoName: '',
   photoWorkData: null, // ImageData at working resolution
   photoWorkDataUrl: null,
   photoGrayCanvas: null,
@@ -127,6 +143,15 @@ const el = {
   worksModalClose: document.getElementById('works-modal-close'),
   btnModalNewStudy: document.getElementById('btn-modal-new-study'),
 
+  stage: document.getElementById('stage'),
+  studioEmptyCard: document.getElementById('studio-empty-card'),
+  emptyPhotoDrop: document.getElementById('empty-photo-drop'),
+  emptyStyleNote: document.getElementById('empty-style-note'),
+  btnTryDemo: document.getElementById('btn-try-demo'),
+  btnEmptyWorks: document.getElementById('btn-empty-works'),
+  photoStatusName: document.getElementById('photo-status-name'),
+  styleHint: document.getElementById('style-hint'),
+
   samplePhotos: document.getElementById('sample-photos'),
   photoUpload: document.getElementById('photo-upload'),
   toggleSemantics: document.getElementById('toggle-semantics'),
@@ -173,6 +198,7 @@ const el = {
 
   canvasWell: document.getElementById('canvas-well'),
   refWrap: document.getElementById('ref-wrap'),
+  studyWrap: document.getElementById('study-wrap'),
   refCanvas: document.getElementById('ref-canvas'),
   studyCanvas: document.getElementById('study-canvas'),
   studyTag: document.getElementById('study-tag'),
@@ -294,14 +320,23 @@ function buildPerceptualGrayCanvas(imageData) {
   return c;
 }
 
-// ---------- Style References ----------
+// ---------- Style References (Per-Study Toggleable Library) ----------
 
-async function addStyleReference(src, name, { serverId = null } = {}) {
+async function addStyleReference(
+  src,
+  name,
+  { serverId = null, key = null, isBuiltIn = false, active = true } = {}
+) {
   const img = await loadImage(src);
   const { imageData, dataUrl } = imageToCanvasData(img, 360);
+  const id = `style-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const stableKey = key || (serverId ? `server:${serverId}` : `local:${id}`);
   state.styleRefs.push({
-    id: `style-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    id,
+    key: stableKey,
     serverId,
+    isBuiltIn,
+    active,
     name,
     src,
     imageData,
@@ -310,25 +345,65 @@ async function addStyleReference(src, name, { serverId = null } = {}) {
   recomputeStyleProfile();
 }
 
+function getActiveStyleRefs() {
+  return state.styleRefs.filter((s) => s.active);
+}
+
 function recomputeStyleProfile() {
-  state.styleProfile = extractStyleProfile(state.styleRefs.map((s) => s.imageData));
+  const activeImages = getActiveStyleRefs().map((s) => s.imageData);
+  state.styleProfile = extractStyleProfile(activeImages);
   renderStylePanel();
   regenerateLocalPalette();
   renderValueStrip();
+  renderStudioGuide();
 }
 
 function renderStylePanel() {
   el.styleThumbs.innerHTML = '';
+  const activeRefs = getActiveStyleRefs();
+
+  if (el.styleHint) {
+    el.styleHint.textContent =
+      activeRefs.length > 0
+        ? `${activeRefs.length} active for this study · click to toggle`
+        : '0 selected · using London Plein-Air baseline';
+  }
+  if (el.emptyStyleNote) {
+    if (activeRefs.length > 0) {
+      const names = activeRefs.map((r) => r.name).join(' + ');
+      el.emptyStyleNote.textContent = `Style target: ${names} — toggle or + Add paintings on the left.`;
+    } else {
+      el.emptyStyleNote.textContent =
+        'Style target: London Plein-Air baseline — toggle or + Add paintings on the left.';
+    }
+  }
+
   for (const ref of state.styleRefs) {
     const card = document.createElement('div');
-    card.className = 'style-thumb';
-    card.title = `${ref.name} — click to inspect`;
+    card.className = `style-thumb ${ref.active ? 'active' : 'inactive'}`;
+    card.title = ref.active
+      ? `${ref.name} (active) — click to toggle off for this study`
+      : `${ref.name} (off) — click to activate for this study`;
     card.innerHTML = `
       <img src="${ref.src}" alt="${ref.name}" />
+      <span class="thumb-check" aria-hidden="true">${ref.active ? '✓' : ''}</span>
       <span class="thumb-label">${ref.name}</span>
-      <button class="thumb-remove" title="Remove reference">&times;</button>
+      <div class="thumb-actions">
+        <button type="button" class="thumb-btn thumb-inspect" title="Inspect full painting">⤢</button>
+        ${
+          ref.isBuiltIn
+            ? ''
+            : '<button type="button" class="thumb-btn thumb-remove" title="Delete from Style Library">&times;</button>'
+        }
+      </div>
     `;
     card.addEventListener('click', async (e) => {
+      if (e.target.closest('.thumb-inspect')) {
+        el.modalTitle.textContent = ref.name;
+        el.modalImg.src = ref.src;
+        el.styleModal.classList.remove('hidden');
+        return;
+      }
       if (e.target.closest('.thumb-remove')) {
         if (ref.serverId && state.authUser) {
           try {
@@ -339,11 +414,12 @@ function renderStylePanel() {
         }
         state.styleRefs = state.styleRefs.filter((s) => s.id !== ref.id);
         recomputeStyleProfile();
+        scheduleAutosave();
         return;
       }
-      el.modalTitle.textContent = ref.name;
-      el.modalImg.src = ref.src;
-      el.styleModal.classList.remove('hidden');
+      ref.active = !ref.active;
+      recomputeStyleProfile();
+      scheduleAutosave();
     });
     el.styleThumbs.appendChild(card);
   }
@@ -959,7 +1035,32 @@ function getEffectiveFormHex(form) {
 
 // ---------- Canvas Rendering ----------
 
+function syncStageEmptyState() {
+  const hasPhoto = Boolean(state.photoImg && state.formsData);
+  el.stage.classList.toggle('no-photo', !hasPhoto);
+  el.studioEmptyCard.classList.toggle('hidden', hasPhoto);
+  el.studyWrap.hidden = !hasPhoto;
+  el.refWrap.hidden = !hasPhoto || !state.sideBySide;
+
+  if (el.photoStatusName) {
+    el.photoStatusName.textContent = hasPhoto
+      ? state.photoName || 'Loaded photo'
+      : 'Drop, paste (⌘V), or upload a photo';
+    el.photoStatusName.classList.toggle('has-photo', hasPhoto);
+    el.photoStatusName.classList.toggle('muted', !hasPhoto);
+  }
+
+  if (el.btnEmptyWorks) {
+    const showWorksBtn = Boolean(state.authUser && state.studies.length > 0);
+    el.btnEmptyWorks.classList.toggle('hidden', !showWorksBtn);
+    if (showWorksBtn) {
+      el.btnEmptyWorks.textContent = `Open My Works (${state.studies.length})`;
+    }
+  }
+}
+
 function renderAll() {
+  syncStageEmptyState();
   renderRefCanvas();
   renderStudyCanvas();
   renderPalette();
@@ -971,7 +1072,7 @@ function renderAll() {
 }
 
 function renderRefCanvas() {
-  el.refWrap.hidden = !state.sideBySide;
+  el.refWrap.hidden = !state.sideBySide || !state.photoWorkData;
   if (!state.sideBySide || !state.photoWorkData) return;
 
   const { width, height } = state.photoWorkData;
@@ -1264,6 +1365,9 @@ function renderBar(container, numsEl, split) {
 function renderValueStrip() {
   if (state.hierarchy?.photoStats) {
     renderBar(el.vsPhoto, el.vsPhotoNums, state.hierarchy.photoStats);
+  } else {
+    el.vsPhoto.innerHTML = '';
+    el.vsPhotoNums.textContent = '—';
   }
   if (state.styleProfile?.valueSplit) {
     renderBar(el.vsStyle, el.vsStyleNums, state.styleProfile.valueSplit);
@@ -1288,6 +1392,9 @@ function renderValueStrip() {
         lightPct: Math.round((light / total) * 100),
       });
     }
+  } else {
+    el.vsStudy.innerHTML = '';
+    el.vsStudyNums.textContent = '—';
   }
 }
 
@@ -1939,7 +2046,7 @@ function buildStudyPayload() {
 
   return {
     title: (state.studyTitle || state.photoName || 'Untitled Study').trim() || 'Untitled Study',
-    photo_path: state.photoSrc || './assets/samples/church-winter-sun.jpg',
+    photo_path: state.photoSrc || DEMO_PHOTO.src,
     mood_json: { ...state.mood },
     form_count: state.formCount,
     use_semantics: state.useSemantics,
@@ -1950,15 +2057,16 @@ function buildStudyPayload() {
       customMerges: state.customMerges,
       customSplits: state.customSplits,
       nextMixNum: state.nextMixNum,
+      activeStyleKeys: state.styleRefs.filter((s) => s.active).map((s) => s.key),
     },
     thumbnail_data_url: renderStudyThumbnailDataUrl(),
   };
 }
 
 function scheduleAutosave() {
-  if (!state.authUser || state.isHydrating || !state.formsData) return;
+  if (!state.authUser || state.isHydrating || !state.formsData || !state.photoSrc) return;
   // Don't persist temporary blob: URLs if upload hasn't succeeded
-  if (state.photoSrc && state.photoSrc.startsWith('blob:')) return;
+  if (state.photoSrc.startsWith('blob:')) return;
 
   setSaveStatus('Saving…', 'saving');
   clearTimeout(state.autosaveTimer);
@@ -1970,8 +2078,8 @@ function scheduleAutosave() {
 async function flushAutosave() {
   clearTimeout(state.autosaveTimer);
   state.autosaveTimer = null;
-  if (!state.authUser || state.isHydrating || !state.formsData) return;
-  if (state.photoSrc && state.photoSrc.startsWith('blob:')) return;
+  if (!state.authUser || state.isHydrating || !state.formsData || !state.photoSrc) return;
+  if (state.photoSrc.startsWith('blob:')) return;
 
   if (state.autosaveInFlight) {
     state.autosavePendingAgain = true;
@@ -2104,6 +2212,15 @@ async function openSavedStudy(studyId) {
     state.hierarchy = buildFormHierarchy(imageData, semMap);
 
     const savedState = study.state_json || {};
+    if (Array.isArray(savedState.activeStyleKeys)) {
+      const savedSet = new Set(savedState.activeStyleKeys);
+      for (const ref of state.styleRefs) {
+        ref.active = savedSet.has(ref.key);
+      }
+      state.styleProfile = extractStyleProfile(getActiveStyleRefs().map((s) => s.imageData));
+      renderStylePanel();
+    }
+
     state.customMerges = Array.isArray(savedState.customMerges) ? savedState.customMerges : [];
     state.customSplits = Array.isArray(savedState.customSplits) ? savedState.customSplits : [];
     state.selectedFormIdx = null;
@@ -2168,21 +2285,66 @@ async function openSavedStudy(studyId) {
 
 async function startFreshStudy() {
   if (state.autosaveTimer) await flushAutosave();
+  state.activeSemToken++;
   state.currentStudyId = null;
-  const baseName = state.photoName.replace(/\s*\(copy\)$/, '');
-  state.studyTitle = `${baseName} · Study`;
+  state.studyTitle = 'Untitled Study';
   el.studyTitleInput.value = state.studyTitle;
+  state.photoSrc = null;
+  state.photoImg = null;
+  state.photoName = '';
+  state.photoWorkData = null;
+  state.photoWorkDataUrl = null;
+  state.photoGrayCanvas = null;
+  state.hierarchy = null;
+  state.formsData = null;
   state.formFills.clear();
   state.customMerges = [];
   state.customSplits = [];
+  state.customMixes = Array(18).fill(null);
+  state.nextMixNum = 1;
   state.undoStack = [];
   state.selectedFormIdx = null;
+  state.hoveredFormIdx = null;
   state.brushSwatchId = null;
   state.editMode = 'none';
-  rebuildForms();
+  state.mergeFirstKey = null;
+  state.activeSplitStroke = null;
+  syncSamplePhotoPills('');
+  setSemStatus('Ready');
   setSaveStatus('New study', '');
+  setCritiqueOpen(false);
+  closeMixer();
   el.worksModal.classList.add('hidden');
+  regenerateLocalPalette();
   renderAll();
+}
+
+async function loadDemoStudy() {
+  for (const ref of state.styleRefs) {
+    if (ref.isBuiltIn) ref.active = true;
+  }
+  state.mood = { ...DEMO_PHOTO.mood };
+  syncMoodControlButtons();
+  recomputeStyleProfile();
+  syncSamplePhotoPills(DEMO_PHOTO.src);
+  await loadTargetPhoto(DEMO_PHOTO.src, DEMO_PHOTO.name);
+}
+
+async function handleIncomingPhotoFile(file, fallbackName = 'Uploaded Photo') {
+  if (!file || !file.type.startsWith('image/')) return;
+  syncSamplePhotoPills('');
+  const rawName = file.name ? file.name.replace(/\.[^.]+$/, '') : '';
+  const cleanName = rawName && rawName.toLowerCase() !== 'image' ? rawName : fallbackName;
+  let url = URL.createObjectURL(file);
+  if (state.authUser) {
+    try {
+      const uploaded = await api.uploadPhotoFile(file);
+      url = uploaded.path;
+    } catch (err) {
+      console.warn('Photo upload failed, using local preview only:', err);
+    }
+  }
+  await loadTargetPhoto(url, cleanName);
 }
 
 function formatRelativeTime(isoStr) {
@@ -2259,6 +2421,7 @@ function renderWorksModal() {
           setSaveStatus('Unsaved', '');
         }
         renderWorksModal();
+        syncStageEmptyState();
       } catch (err) {
         console.warn('Delete failed:', err);
       }
@@ -2335,19 +2498,52 @@ function bindEvents() {
   el.photoUpload.addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    el.samplePhotos.querySelectorAll('.pill').forEach((p) => p.classList.remove('active'));
-    const cleanName = file.name.replace(/\.[^.]+$/, '');
-    let url = URL.createObjectURL(file);
-    if (state.authUser) {
-      try {
-        const uploaded = await api.uploadPhotoFile(file);
-        url = uploaded.path;
-      } catch (err) {
-        console.warn('Photo upload failed, using local preview only:', err);
-      }
-    }
-    await loadTargetPhoto(url, cleanName);
+    await handleIncomingPhotoFile(file);
     e.target.value = '';
+  });
+
+  // Start screen Demo & Works buttons
+  el.btnTryDemo.addEventListener('click', loadDemoStudy);
+  el.btnEmptyWorks.addEventListener('click', openWorksModal);
+
+  // Drag & drop any reference photo onto the studio stage
+  let dragDepth = 0;
+  el.canvasWell.addEventListener('dragenter', (e) => {
+    if (!e.dataTransfer?.types?.includes('Files')) return;
+    e.preventDefault();
+    dragDepth++;
+    el.canvasWell.classList.add('drag-over');
+  });
+  el.canvasWell.addEventListener('dragover', (e) => {
+    if (!e.dataTransfer?.types?.includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  });
+  el.canvasWell.addEventListener('dragleave', (e) => {
+    if (!e.dataTransfer?.types?.includes('Files')) return;
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) el.canvasWell.classList.remove('drag-over');
+  });
+  el.canvasWell.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    dragDepth = 0;
+    el.canvasWell.classList.remove('drag-over');
+    const file = [...(e.dataTransfer?.files || [])].find((f) => f.type.startsWith('image/'));
+    if (file) await handleIncomingPhotoFile(file);
+  });
+
+  // Clipboard paste (Cmd+V / Ctrl+V) anywhere outside text inputs
+  window.addEventListener('paste', async (e) => {
+    const tag = document.activeElement?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    const items = [...(e.clipboardData?.items || [])];
+    const imgItem = items.find((item) => item.type.startsWith('image/'));
+    if (!imgItem) return;
+    const file = imgItem.getAsFile();
+    if (file) {
+      e.preventDefault();
+      await handleIncomingPhotoFile(file, 'Pasted Photo');
+    }
   });
 
   el.toggleSemantics.addEventListener('change', () => {
@@ -2388,15 +2584,19 @@ function bindEvents() {
       if (state.authUser) {
         try {
           const saved = await api.uploadStyleRefFile(file, cleanName);
-          await addStyleReference(saved.image_path, saved.name, { serverId: saved.id });
+          await addStyleReference(saved.image_path, saved.name, {
+            serverId: saved.id,
+            active: true,
+          });
           continue;
         } catch (err) {
           console.warn('Style ref upload failed, adding locally:', err);
         }
       }
       const url = URL.createObjectURL(file);
-      await addStyleReference(url, cleanName);
+      await addStyleReference(url, cleanName, { active: true });
     }
+    scheduleAutosave();
     e.target.value = '';
   });
 
@@ -2875,7 +3075,11 @@ async function init() {
   renderAuthUI();
 
   for (const s of DEFAULT_STYLES) {
-    await addStyleReference(s.src, s.name);
+    await addStyleReference(s.src, s.name, {
+      key: s.key,
+      isBuiltIn: true,
+      active: true,
+    });
   }
 
   // If signed in, load saved custom style references & resume latest saved study
@@ -2883,7 +3087,10 @@ async function init() {
     try {
       const userStyles = await api.listStyleRefs();
       for (const sr of userStyles) {
-        await addStyleReference(sr.image_path, sr.name, { serverId: sr.id });
+        await addStyleReference(sr.image_path, sr.name, {
+          serverId: sr.id,
+          active: false,
+        });
       }
       state.studies = await api.listStudies();
       renderAuthUI();
@@ -2896,7 +3103,8 @@ async function init() {
     }
   }
 
-  await loadTargetPhoto('./assets/samples/church-winter-sun.jpg', 'Church · Winter Sun');
+  // Start on the clean Start a New Study screen (with London Plein-Air style active & Demo 1 click away)
+  renderAll();
 }
 
 init();
