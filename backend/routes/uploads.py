@@ -132,13 +132,18 @@ def serve_user_media(
     user: Annotated[User, Depends(get_current_user)],
     settings: Annotated[Settings, Depends(get_settings)],
 ):
-    """Serve user-uploaded photos and thumbnails only to their owning user."""
-    if bucket not in ("uploads", "thumbnails"):
+    """Serve user-uploaded photos, thumbnails, and saved line drawings only to their owning user."""
+    bucket_dirs = {
+        "uploads": settings.uploads_dir,
+        "thumbnails": settings.thumbnails_dir,
+        "line_drawings": settings.line_drawings_dir,
+    }
+    base = bucket_dirs.get(bucket)
+    if base is None:
         raise HTTPException(status_code=404, detail="Not found.")
     if not SAFE_FILENAME_RE.match(filename):
         raise HTTPException(status_code=400, detail="Invalid filename.")
 
-    base = settings.uploads_dir if bucket == "uploads" else settings.thumbnails_dir
     file_path = base / str(user.id) / filename
     if not file_path.is_file():
         raise HTTPException(status_code=404, detail="File not found.")

@@ -33,6 +33,7 @@ def test_env(tmp_path: Path):
     )
     settings.uploads_dir.mkdir(parents=True, exist_ok=True)
     settings.thumbnails_dir.mkdir(parents=True, exist_ok=True)
+    settings.line_drawings_dir.mkdir(parents=True, exist_ok=True)
 
     app = create_app()
 

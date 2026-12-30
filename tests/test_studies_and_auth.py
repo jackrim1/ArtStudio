@@ -204,3 +204,167 @@ def test_google_oauth_callback_sets_session_and_logout(test_env, monkeypatch):
     assert client.post("/auth/logout").status_code == 200
     assert client.get("/api/me").json()["user"] is None
     assert client.get("/api/studies").status_code == 401
+
+
+def test_artworks_and_line_drawings_crud_user_isolation_and_cleanup(test_env):
+    app = test_env["app"]
+    client = test_env["client"]
+    settings = test_env["settings"]
+
+    alice = make_user(test_env["Session"], "sub-alice", "alice@example.com", "Alice")
+    bob = make_user(test_env["Session"], "sub-bob", "bob@example.com", "Bob")
+
+    # Unauthenticated blocked
+    assert client.get("/api/artworks").status_code == 401
+    assert client.get("/api/artworks/1/line-drawings").status_code == 401
+    assert (
+        client.post(
+            "/api/artworks/1/line-drawings",
+            files={"file": ("lines.png", TINY_PNG, "image/png")},
+        ).status_code
+        == 401
+    )
+
+    app.dependency_overrides[get_current_user] = lambda: alice
+
+    # Upload artwork image & create artwork
+    up = client.post(
+        "/api/uploads/photo",
+        files={"file": ("painting.png", TINY_PNG, "image/png")},
+    ).json()
+    artwork = client.post(
+        "/api/artworks",
+        json={"title": "Oil Portrait", "image_path": up["path"]},
+    ).json()
+    artwork_id = artwork["id"]
+    assert artwork["title"] == "Oil Portrait"
+
+    # Rename artwork
+    renamed = client.patch(f"/api/artworks/{artwork_id}", json={"title": "Oil Portrait v2"}).json()
+    assert renamed["title"] == "Oil Portrait v2"
+
+    # Reject invalid line drawing bytes
+    bad = client.post(
+        f"/api/artworks/{artwork_id}/line-drawings",
+        files={"file": ("bad.png", b"not-a-png", "image/png")},
+    )
+    assert bad.status_code == 400
+
+    # Save line drawing with mdia controls metadata
+    saved_res = client.post(
+        f"/api/artworks/{artwork_id}/line-drawings",
+        files={"file": ("lines.png", TINY_PNG, "image/png")},
+        data={
+            "settings_json": (
+                '{"edge_threshold":80,"feature_focus":40,'
+                '"thin_lines":true,"subject_prompt":"person . face"}'
+            )
+        },
+    )
+    assert saved_res.status_code == 201, saved_res.text
+    saved = saved_res.json()
+    assert saved["artwork_id"] == artwork_id
+    assert saved["image_path"].startswith("/api/media/line_drawings/")
+    assert saved["settings_json"]["thin_lines"] is True
+
+    # Serve saved drawing to owner
+    img_res = client.get(saved["image_path"])
+    assert img_res.status_code == 200
+    assert img_res.content == TINY_PNG
+
+    # Artwork list reflects line_drawing_count and latest_line_drawing_path
+    listed = client.get("/api/artworks").json()
+    assert listed[0]["line_drawing_count"] == 1
+    assert listed[0]["latest_line_drawing_path"] == saved["image_path"]
+
+    # Artwork detail includes line_drawings
+    detail = client.get(f"/api/artworks/{artwork_id}").json()
+    assert len(detail["line_drawings"]) == 1
+    assert detail["line_drawings"][0]["id"] == saved["id"]
+
+    # Bob cannot list, view, rename, delete, or fetch Alice's artwork or line drawings
+    app.dependency_overrides[get_current_user] = lambda: bob
+    assert client.get("/api/artworks").json() == []
+    assert client.get(f"/api/artworks/{artwork_id}").status_code == 404
+    assert client.patch(f"/api/artworks/{artwork_id}", json={"title": "Stolen"}).status_code == 404
+    assert client.get(f"/api/artworks/{artwork_id}/line-drawings").status_code == 404
+    assert client.get(saved["image_path"]).status_code == 404
+    assert client.delete(f"/api/artworks/{artwork_id}/line-drawings/{saved['id']}").status_code == 404
+    assert client.delete(f"/api/artworks/{artwork_id}").status_code == 404
+
+    # Alice deletes a drawing and file is removed
+    app.dependency_overrides[get_current_user] = lambda: alice
+    saved_file = settings.line_drawings_dir / str(alice.id) / Path(saved["image_path"]).name
+    assert saved_file.exists()
+    assert client.delete(f"/api/artworks/{artwork_id}/line-drawings/{saved['id']}").status_code == 204
+    assert not saved_file.exists()
+
+    # Save another drawing, then delete whole artwork -> artwork upload & child drawing cleaned up
+    saved2 = client.post(
+        f"/api/artworks/{artwork_id}/line-drawings",
+        files={"file": ("lines2.png", TINY_PNG, "image/png")},
+    ).json()
+    saved2_file = settings.line_drawings_dir / str(alice.id) / Path(saved2["image_path"]).name
+    artwork_file = settings.uploads_dir / str(alice.id) / Path(up["path"]).name
+    assert saved2_file.exists()
+    assert artwork_file.exists()
+    assert client.delete(f"/api/artworks/{artwork_id}").status_code == 204
+    assert not saved2_file.exists()
+    assert not artwork_file.exists()
+
+
+def test_line_drawing_generate_local_onnx_and_remote_proxy(test_env, monkeypatch):
+    import httpx
+    from backend.routes import line_drawings as ld_mod
+
+    client = test_env["client"]
+    settings = test_env["settings"]
+    captured: dict = {}
+
+    class FakeEngine:
+        def generate(self, raw_bytes, **kwargs):
+            captured["raw_len"] = len(raw_bytes)
+            captured.update(kwargs)
+            return TINY_PNG, {"cache_hit": False, "box_count": 2, "used_mask": True}
+
+    monkeypatch.setattr(ld_mod, "get_line_drawing_engine", lambda _dir: FakeEngine())
+
+    # Default path: built-in ONNX CPU engine (line_drawing_api_url is empty)
+    res = client.post(
+        "/api/line-drawing/generate?edge_threshold=72&feature_focus=55&thin_lines=true&subject_prompt=church+.+sky",
+        files={"file": ("ref.png", TINY_PNG, "image/png")},
+    )
+    assert res.status_code == 200
+    assert res.headers["content-type"] == "image/png"
+    assert res.headers["x-line-drawing-engine"] == "onnx-cpu"
+    assert res.headers["x-line-drawing-used-mask"] == "true"
+    assert res.headers["x-line-drawing-boxes"] == "2"
+    assert res.content == TINY_PNG
+    assert captured["edge_threshold"] == 72
+    assert captured["feature_focus"] == 55
+    assert captured["thin_lines"] is True
+    assert captured["subject_prompt"] == "church . sky"
+
+    # Rejects invalid image bytes before running inference
+    bad = client.post(
+        "/api/line-drawing/generate",
+        files={"file": ("bad.png", b"nope", "image/png")},
+    )
+    assert bad.status_code == 400
+
+    # Optional remote proxy override when LINE_DRAWING_API_URL is set
+    settings.line_drawing_api_url = "https://example-gpu.invalid"
+
+    async def fake_paused(**_kwargs):
+        return httpx.Response(
+            429,
+            text="modal-http: Input rate limit (0/s) exceeded for function fu-abc.",
+        )
+
+    monkeypatch.setattr(ld_mod, "_call_line_drawing_service", fake_paused)
+    paused = client.post(
+        "/api/line-drawing/generate",
+        files={"file": ("ref.png", TINY_PNG, "image/png")},
+    )
+    assert paused.status_code == 503
+    assert "paused" in paused.json()["detail"].lower()

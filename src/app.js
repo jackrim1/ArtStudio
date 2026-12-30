@@ -21,6 +21,7 @@ import {
 import { buildFormHierarchy, extractForms } from './forms.js';
 import { computeSemanticMap } from './semantics.js';
 import { analyzeStudy } from './studioGuide.js';
+import { createLineDrawingController } from './lineDrawing.js';
 import * as api from './api.js';
 
 const DEFAULT_STYLES = [
@@ -38,20 +39,67 @@ const DEFAULT_STYLES = [
   },
 ];
 
-const DEMO_PHOTO = {
-  src: './assets/samples/church-winter-sun.jpg',
-  name: 'Church · Winter Sun',
-  mood: { season: 'winter', lightColor: 'warm', overcast: 'clear' },
-};
+const DEMO_REFS = [
+  {
+    slug: 'church-winter-sun',
+    name: 'Church · Winter Sun',
+    src: './assets/samples/church-winter-sun.jpg',
+    mood: { season: 'winter', lightColor: 'warm', overcast: 'clear' },
+    subtitle: 'Winter · Warm sun',
+  },
+  {
+    slug: 'church-overcast-summer',
+    name: 'Church · Overcast',
+    src: './assets/samples/church-overcast-summer.jpg',
+    mood: { season: 'summer', lightColor: 'cool', overcast: 'overcast' },
+    subtitle: 'Summer · Overcast',
+  },
+  {
+    slug: 'london-park-photo',
+    name: 'London Park',
+    src: './assets/samples/london-park-photo.jpg',
+    mood: { season: 'spring', lightColor: 'warm', overcast: 'hazy' },
+    subtitle: 'Spring · Plein-air park',
+  },
+];
+
+const SAMPLE_ARTWORKS = [
+  {
+    slug: 'london-winter-sun',
+    title: 'London · Winter Sun',
+    image_path: './assets/styles/london-winter-sun.jpg',
+    subtitle: 'Oil painting · Plein-air street',
+  },
+  {
+    slug: 'london-overcast-brick',
+    title: 'London · Overcast Brick',
+    image_path: './assets/styles/london-overcast-brick.jpg',
+    subtitle: 'Oil painting · Plein-air street',
+  },
+];
+
+const DEMO_PHOTO = DEMO_REFS[0];
 
 const WORK_MAX_DIM = 380;
 
 const state = {
-  // Auth & persisted studies (FastAPI backend)
+  // Multi-view shell: 'index' | 'studio' | 'line-drawing'
+  activeView: 'index',
+  indexTab: 'photos', // 'photos' | 'artworks'
+  activeLocalId: null,
+  activeDemoKey: null,
+  localPhotos: [], // Unsigned-in uploaded photos: { localId, title, photo_path, created_at }
+  localArtworks: [], // Unsigned-in uploaded artworks: { localId, title, image_path, created_at }
+  sessionLineDrawings: new Map(), // key -> LineDrawingOut[] (used while signed out)
+  suppressHashChange: false,
+  modalLineDrawingAction: null,
+
+  // Auth & persisted data (FastAPI backend)
   authUser: null,
   googleOauthConfigured: false,
   backendAvailable: true,
-  studies: [], // StudySummary[]
+  studies: [], // StudySummary[] (Photos / Art Tutor)
+  artworks: [], // ArtworkSummary[] (Artworks / Line Drawing)
   currentStudyId: null,
   studyTitle: 'Untitled Study',
   isHydrating: false,
@@ -123,8 +171,44 @@ const state = {
   spotlightTimer: null,
 };
 
+let lineDrawingCtrl = null;
+
 // DOM Elements
 const el = {
+  indexView: document.getElementById('index-view'),
+  studioView: document.getElementById('studio-view'),
+  lineDrawingView: document.getElementById('line-drawing-view'),
+
+  indexMain: document.getElementById('index-main'),
+  tabPhotos: document.getElementById('tab-photos'),
+  tabArtworks: document.getElementById('tab-artworks'),
+  tabPhotosCount: document.getElementById('tab-photos-count'),
+  tabArtworksCount: document.getElementById('tab-artworks-count'),
+  indexAddPhotoBtn: document.getElementById('index-add-photo-btn'),
+  indexAddArtworkBtn: document.getElementById('index-add-artwork-btn'),
+  indexPhotoUpload: document.getElementById('index-photo-upload'),
+  indexArtworkUpload: document.getElementById('index-artwork-upload'),
+  indexAccountSignedOut: document.getElementById('index-account-signed-out'),
+  indexAccountSignedIn: document.getElementById('index-account-signed-in'),
+  indexUserAvatar: document.getElementById('index-user-avatar'),
+  indexUserName: document.getElementById('index-user-name'),
+  indexBtnLogout: document.getElementById('index-btn-logout'),
+  indexAuthNotice: document.getElementById('index-auth-notice'),
+  indexPhotosPane: document.getElementById('index-photos-pane'),
+  indexArtworksPane: document.getElementById('index-artworks-pane'),
+  indexPhotosCount: document.getElementById('index-photos-count'),
+  indexPhotosGrid: document.getElementById('index-photos-grid'),
+  indexDemoPhotosGrid: document.getElementById('index-demo-photos-grid'),
+  indexArtworksCount: document.getElementById('index-artworks-count'),
+  indexArtworksGrid: document.getElementById('index-artworks-grid'),
+  indexSampleArtworksGrid: document.getElementById('index-sample-artworks-grid'),
+  indexGuestNote: document.getElementById('index-guest-note'),
+
+  btnBrandHome: document.getElementById('btn-brand-home'),
+  btnBackIndex: document.getElementById('btn-back-index'),
+  btnGotoArtworks: document.getElementById('btn-goto-artworks'),
+  ldBtnGotoPhotos: document.getElementById('ld-btn-goto-photos'),
+
   accountSignedOut: document.getElementById('account-signed-out'),
   accountSignedIn: document.getElementById('account-signed-in'),
   btnGoogleSignin: document.getElementById('btn-google-signin'),
@@ -270,6 +354,7 @@ const el = {
   styleModal: document.getElementById('style-modal'),
   modalTitle: document.getElementById('modal-title'),
   modalImg: document.getElementById('modal-img'),
+  modalLineDrawingBtn: document.getElementById('modal-line-drawing-btn'),
   modalClose: document.getElementById('modal-close'),
 };
 
@@ -399,9 +484,7 @@ function renderStylePanel() {
     `;
     card.addEventListener('click', async (e) => {
       if (e.target.closest('.thumb-inspect')) {
-        el.modalTitle.textContent = ref.name;
-        el.modalImg.src = ref.src;
-        el.styleModal.classList.remove('hidden');
+        openLightboxModal(ref.src, ref.name);
         return;
       }
       if (e.target.closest('.thumb-remove')) {
@@ -1054,7 +1137,7 @@ function syncStageEmptyState() {
     const showWorksBtn = Boolean(state.authUser && state.studies.length > 0);
     el.btnEmptyWorks.classList.toggle('hidden', !showWorksBtn);
     if (showWorksBtn) {
-      el.btnEmptyWorks.textContent = `Open My Works (${state.studies.length})`;
+      el.btnEmptyWorks.textContent = `All Photos (${state.studies.length})`;
     }
   }
 }
@@ -1963,18 +2046,30 @@ function renderAuthUI() {
   const signedIn = Boolean(state.authUser);
   el.accountSignedOut.classList.toggle('hidden', signedIn);
   el.accountSignedIn.classList.toggle('hidden', !signedIn);
+  el.indexAccountSignedOut.classList.toggle('hidden', signedIn);
+  el.indexAccountSignedIn.classList.toggle('hidden', !signedIn);
+  el.indexGuestNote.classList.toggle('hidden', signedIn);
   el.studyTitleInput.classList.toggle('hidden', !signedIn);
   el.saveStatusPill.classList.toggle('hidden', !signedIn);
 
   if (signedIn) {
-    el.userName.textContent = state.authUser.name || state.authUser.email;
+    const displayName = state.authUser.name || state.authUser.email;
+    el.userName.textContent = displayName;
+    el.indexUserName.textContent = displayName;
     if (state.authUser.avatar_url) {
       el.userAvatar.src = state.authUser.avatar_url;
       el.userAvatar.classList.remove('hidden');
+      el.indexUserAvatar.src = state.authUser.avatar_url;
+      el.indexUserAvatar.classList.remove('hidden');
     } else {
       el.userAvatar.classList.add('hidden');
+      el.indexUserAvatar.classList.add('hidden');
     }
     el.worksCountBadge.textContent = state.studies.length ? `(${state.studies.length})` : '';
+  }
+
+  if (lineDrawingCtrl) {
+    lineDrawingCtrl.setSignedIn(signedIn);
   }
 
   // Show helpful one-line notice if OAuth redirect returned an error
@@ -1986,11 +2081,15 @@ function renderAuthUI() {
       oauth_failed: 'Google sign-in was cancelled or failed. Try again.',
       missing_profile: 'Google did not return an email/profile for this account.',
     };
-    el.authNotice.textContent = msgs[authErr] || 'Sign-in could not be completed.';
+    const msg = msgs[authErr] || 'Sign-in could not be completed.';
+    el.authNotice.textContent = msg;
     el.authNotice.classList.remove('hidden');
+    el.indexAuthNotice.textContent = msg;
+    el.indexAuthNotice.classList.remove('hidden');
     window.history.replaceState({}, '', '/');
   } else {
     el.authNotice.classList.add('hidden');
+    el.indexAuthNotice.classList.add('hidden');
   }
 }
 
@@ -2107,12 +2206,15 @@ async function flushAutosave() {
       mood_json: saved.mood_json,
       form_count: saved.form_count,
       ground_hex: saved.ground_hex,
+      line_drawing_count: saved.line_drawing_count || 0,
+      latest_line_drawing_path: saved.latest_line_drawing_path || null,
       created_at: saved.created_at,
       updated_at: saved.updated_at,
     };
     state.studies = [summary, ...state.studies.filter((s) => s.id !== saved.id)];
     el.worksCountBadge.textContent = `(${state.studies.length})`;
     setSaveStatus('Saved ✓', 'saved');
+    if (state.activeView === 'index') renderIndexView();
     if (!el.worksModal.classList.contains('hidden')) renderWorksModal();
   } catch (err) {
     console.warn('Autosave failed:', err);
@@ -2127,7 +2229,7 @@ async function flushAutosave() {
 }
 
 function syncMoodControlButtons() {
-  document.querySelectorAll('.seg-group').forEach((group) => {
+  document.querySelectorAll('.seg-group[data-control]').forEach((group) => {
     const key = group.dataset.control;
     const val = state.mood[key];
     group.querySelectorAll('.seg').forEach((btn) => {
@@ -2287,6 +2389,10 @@ async function startFreshStudy() {
   if (state.autosaveTimer) await flushAutosave();
   state.activeSemToken++;
   state.currentStudyId = null;
+  state.activeLocalId = null;
+  state.activeDemoKey = null;
+  setActiveView('studio');
+  setHashSilently('#/studio');
   state.studyTitle = 'Untitled Study';
   el.studyTitleInput.value = state.studyTitle;
   state.photoSrc = null;
@@ -2332,6 +2438,8 @@ async function loadDemoStudy() {
 
 async function handleIncomingPhotoFile(file, fallbackName = 'Uploaded Photo') {
   if (!file || !file.type.startsWith('image/')) return;
+  state.activeLocalId = null;
+  state.activeDemoKey = null;
   syncSamplePhotoPills('');
   const rawName = file.name ? file.name.replace(/\.[^.]+$/, '') : '';
   const cleanName = rawName && rawName.toLowerCase() !== 'image' ? rawName : fallbackName;
@@ -2432,16 +2540,687 @@ function renderWorksModal() {
 }
 
 async function openWorksModal() {
-  if (!state.authUser) return;
-  if (state.autosaveTimer) await flushAutosave();
-  try {
-    state.studies = await api.listStudies();
-    el.worksCountBadge.textContent = state.studies.length ? `(${state.studies.length})` : '';
-  } catch (err) {
-    console.warn('Could not fetch studies:', err);
+  await showIndexView();
+}
+
+// ---------- Multi-View Navigation, Index Page & Line Drawing Integration ----------
+
+const PENCIL_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+  <path d="M13.488 2.513a1.75 1.75 0 0 0-2.475 0L6.75 6.774a2.75 2.75 0 0 0-.596.892l-.848 2.047a.75.75 0 0 0 .98.98l2.047-.848a2.75 2.75 0 0 0 .892-.596l4.261-4.263a1.75 1.75 0 0 0 0-2.474ZM4.75 7.5a.75.75 0 0 0 0 1.5h.5a.75.75 0 0 0 0-1.5h-.5ZM3 9.25a.75.75 0 0 1 .75-.75h.5a.75.75 0 0 1 0 1.5h-.5A.75.75 0 0 1 3 9.25ZM3.75 11a.75.75 0 0 0 0 1.5h5.5a.75.75 0 0 0 0-1.5h-5.5Z" />
+</svg>`;
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function setHashSilently(hash) {
+  const normalized = hash.startsWith('#') ? hash : `#${hash}`;
+  if (window.location.hash === normalized) return;
+  state.suppressHashChange = true;
+  window.location.hash = normalized;
+  setTimeout(() => {
+    state.suppressHashChange = false;
+  }, 0);
+}
+
+function setActiveView(view) {
+  state.activeView = view;
+  el.indexView.classList.toggle('hidden', view !== 'index');
+  el.studioView.classList.toggle('hidden', view !== 'studio');
+  el.lineDrawingView.classList.toggle('hidden', view !== 'line-drawing');
+  if (view !== 'studio') {
+    setCritiqueOpen(false);
+    closeMixer();
   }
-  renderWorksModal();
-  el.worksModal.classList.remove('hidden');
+}
+
+function openLightboxModal(src, title, { onLineDrawing = null } = {}) {
+  el.modalTitle.textContent = title || 'Preview';
+  el.modalImg.src = src;
+  state.modalLineDrawingAction = onLineDrawing;
+  el.modalLineDrawingBtn.classList.toggle('hidden', !onLineDrawing);
+  el.styleModal.classList.remove('hidden');
+}
+
+function getSessionKeyForArtwork(ref) {
+  if (ref.localId) return `local-art:${ref.localId}`;
+  if (ref.sampleKey) return `sample-art:${ref.sampleKey}`;
+  return `src:${ref.imageSrc}`;
+}
+
+function getSessionDrawings(key) {
+  return state.sessionLineDrawings.get(key) || [];
+}
+
+function buildPhotoCard({
+  title,
+  photoSrc,
+  meta,
+  studyThumbPath = null,
+  canDuplicate = false,
+  canDelete = false,
+  onOpenTutor,
+  onDuplicate,
+  onDelete,
+}) {
+  const safeTitle = escapeHtml(title);
+  const safeMeta = escapeHtml(meta);
+
+  const card = document.createElement('article');
+  card.className = 'ref-card';
+  card.innerHTML = `
+    <button type="button" class="ref-card-thumb" title="Open ${safeTitle} in Art Tutor">
+      <img class="ref-thumb-photo" src="${escapeHtml(photoSrc)}" alt="${safeTitle}" loading="lazy" />
+      <div class="ref-thumb-hover-cta"><span>Open Art Tutor →</span></div>
+      ${
+        studyThumbPath
+          ? `<div class="ref-study-pip" title="Colour study progress"><img src="${escapeHtml(studyThumbPath)}" alt="" /></div>`
+          : ''
+      }
+    </button>
+    <div class="ref-card-body">
+      <div class="photo-card-footer">
+        <div class="ref-card-head">
+          <button type="button" class="ref-card-title-btn" title="Open ${safeTitle} in Art Tutor">${safeTitle}</button>
+          <div class="ref-card-meta">${safeMeta}</div>
+        </div>
+        ${
+          canDuplicate || canDelete
+            ? `<div class="photo-card-inline-actions">
+                ${
+                  canDuplicate
+                    ? '<button type="button" class="ref-card-icon-btn act-dup" title="Duplicate study">⧉</button>'
+                    : ''
+                }
+                ${
+                  canDelete
+                    ? '<button type="button" class="ref-card-icon-btn act-del" title="Delete">&times;</button>'
+                    : ''
+                }
+              </div>`
+            : ''
+        }
+      </div>
+    </div>
+  `;
+
+  card.querySelector('.ref-card-thumb').addEventListener('click', onOpenTutor);
+  card.querySelector('.ref-card-title-btn').addEventListener('click', onOpenTutor);
+  card.querySelector('.act-dup')?.addEventListener('click', onDuplicate);
+  card.querySelector('.act-del')?.addEventListener('click', onDelete);
+  return card;
+}
+
+function buildArtworkCard({
+  title,
+  imageSrc,
+  meta,
+  lineDrawingCount = 0,
+  canDelete = false,
+  onInspect,
+  onOpenLines,
+  onDelete,
+}) {
+  const safeTitle = escapeHtml(title);
+  const safeMeta = escapeHtml(meta);
+  const linesLabel = lineDrawingCount > 0 ? `Line Drawing (${lineDrawingCount})` : 'Line Drawing';
+
+  const card = document.createElement('article');
+  card.className = 'ref-card';
+  card.innerHTML = `
+    <button type="button" class="ref-card-thumb" title="Inspect ${safeTitle}">
+      <img class="ref-thumb-photo" src="${escapeHtml(imageSrc)}" alt="${safeTitle}" loading="lazy" />
+      <div class="ref-thumb-hover-cta"><span>Inspect Artwork ⤢</span></div>
+      ${
+        lineDrawingCount > 0
+          ? `<span class="ref-badge-lines">${lineDrawingCount} line ${lineDrawingCount === 1 ? 'guide' : 'guides'}</span>`
+          : ''
+      }
+    </button>
+    <div class="ref-card-body">
+      <div class="ref-card-head">
+        <button type="button" class="ref-card-title-btn" title="Open ${safeTitle} Line Drawing">${safeTitle}</button>
+        <div class="ref-card-meta">${safeMeta}</div>
+      </div>
+      <div class="ref-card-actions">
+        <button type="button" class="btn btn-line-drawing act-lines" title="Create line drawing from ${safeTitle}">
+          ${PENCIL_ICON_SVG}
+          <span>${linesLabel}</span>
+        </button>
+        ${
+          canDelete
+            ? '<button type="button" class="ref-card-icon-btn act-del" title="Delete artwork">&times;</button>'
+            : ''
+        }
+      </div>
+    </div>
+  `;
+
+  card.querySelector('.ref-card-thumb').addEventListener('click', onInspect);
+  card.querySelector('.ref-card-title-btn').addEventListener('click', onOpenLines);
+  card.querySelector('.act-lines').addEventListener('click', onOpenLines);
+  card.querySelector('.act-del')?.addEventListener('click', onDelete);
+  return card;
+}
+
+function syncIndexTabUI() {
+  const isPhotos = state.indexTab === 'photos';
+  el.tabPhotos.classList.toggle('active', isPhotos);
+  el.tabArtworks.classList.toggle('active', !isPhotos);
+  el.indexPhotosPane.classList.toggle('hidden', !isPhotos);
+  el.indexArtworksPane.classList.toggle('hidden', isPhotos);
+  el.indexAddPhotoBtn.classList.toggle('hidden', !isPhotos);
+  el.indexAddArtworkBtn.classList.toggle('hidden', isPhotos);
+
+  const photoCount = state.authUser ? state.studies.length : state.localPhotos.length;
+  const artworkCount = state.authUser ? state.artworks.length : state.localArtworks.length;
+  el.tabPhotosCount.textContent = photoCount ? `(${photoCount})` : '';
+  el.tabArtworksCount.textContent = artworkCount ? `(${artworkCount})` : '';
+}
+
+function renderPhotosGrid() {
+  el.indexPhotosGrid.innerHTML = '';
+
+  const uploadTile = document.createElement('label');
+  uploadTile.className = 'ref-upload-card';
+  uploadTile.htmlFor = 'index-photo-upload';
+  uploadTile.innerHTML = `
+    <span class="dropzone-icon" aria-hidden="true">+</span>
+    <strong>Add a reference photo</strong>
+    <span class="tiny muted">Click, drop photos here, or press ⌘V</span>
+  `;
+  el.indexPhotosGrid.appendChild(uploadTile);
+
+  const photoCount = state.authUser ? state.studies.length : state.localPhotos.length;
+  el.indexPhotosCount.textContent = photoCount ? `(${photoCount})` : '';
+
+  if (state.authUser) {
+    for (const s of state.studies) {
+      const mood = s.mood_json || {};
+      const moodLabel = [mood.season, mood.lightColor, mood.overcast].filter(Boolean).join(' · ');
+      const meta = [moodLabel || 'Photo', formatRelativeTime(s.updated_at)].filter(Boolean).join(' · ');
+      const studyThumb = s.thumbnail_path
+        ? `${s.thumbnail_path}?v=${encodeURIComponent(s.updated_at)}`
+        : null;
+
+      el.indexPhotosGrid.appendChild(
+        buildPhotoCard({
+          title: s.title,
+          photoSrc: s.photo_path,
+          meta,
+          studyThumbPath: studyThumb,
+          canDuplicate: true,
+          canDelete: true,
+          onOpenTutor: () => openStudioForStudy(s.id),
+          onDuplicate: async () => {
+            try {
+              await api.duplicateStudy(s.id);
+              state.studies = await api.listStudies();
+              el.worksCountBadge.textContent = state.studies.length ? `(${state.studies.length})` : '';
+              renderIndexView();
+            } catch (err) {
+              console.warn('Duplicate failed:', err);
+            }
+          },
+          onDelete: async () => {
+            if (!confirm(`Delete "${s.title}"?`)) return;
+            try {
+              await api.deleteStudy(s.id);
+              state.studies = state.studies.filter((item) => item.id !== s.id);
+              el.worksCountBadge.textContent = state.studies.length ? `(${state.studies.length})` : '';
+              if (state.currentStudyId === s.id) {
+                state.currentStudyId = null;
+                setSaveStatus('Unsaved', '');
+              }
+              renderIndexView();
+              syncStageEmptyState();
+            } catch (err) {
+              console.warn('Delete failed:', err);
+            }
+          },
+        })
+      );
+    }
+  } else {
+    for (const ref of state.localPhotos) {
+      el.indexPhotosGrid.appendChild(
+        buildPhotoCard({
+          title: ref.title,
+          photoSrc: ref.photo_path,
+          meta: `Session photo · ${formatRelativeTime(ref.created_at)}`,
+          canDelete: true,
+          onOpenTutor: () =>
+            openStudioForReference({
+              src: ref.photo_path,
+              name: ref.title,
+              localId: ref.localId,
+            }),
+          onDelete: () => {
+            state.localPhotos = state.localPhotos.filter((r) => r.localId !== ref.localId);
+            renderIndexView();
+          },
+        })
+      );
+    }
+  }
+
+  el.indexDemoPhotosGrid.innerHTML = '';
+  for (const demo of DEMO_REFS) {
+    el.indexDemoPhotosGrid.appendChild(
+      buildPhotoCard({
+        title: demo.name,
+        photoSrc: demo.src,
+        meta: demo.subtitle,
+        onOpenTutor: () =>
+          openStudioForReference({
+            src: demo.src,
+            name: demo.name,
+            mood: demo.mood,
+            demoKey: demo.slug,
+          }),
+      })
+    );
+  }
+}
+
+function renderArtworksGrid() {
+  el.indexArtworksGrid.innerHTML = '';
+
+  const uploadTile = document.createElement('label');
+  uploadTile.className = 'ref-upload-card';
+  uploadTile.htmlFor = 'index-artwork-upload';
+  uploadTile.innerHTML = `
+    <span class="dropzone-icon" aria-hidden="true">+</span>
+    <strong>Add an artwork</strong>
+    <span class="tiny muted">Click, drop finished paintings, or press ⌘V</span>
+  `;
+  el.indexArtworksGrid.appendChild(uploadTile);
+
+  const artworkCount = state.authUser ? state.artworks.length : state.localArtworks.length;
+  el.indexArtworksCount.textContent = artworkCount ? `(${artworkCount})` : '';
+
+  if (state.authUser) {
+    for (const art of state.artworks) {
+      const openLines = () => openLineDrawingForArtwork(art.id);
+      el.indexArtworksGrid.appendChild(
+        buildArtworkCard({
+          title: art.title,
+          imageSrc: art.image_path,
+          meta: `Artwork · ${formatRelativeTime(art.updated_at)}`,
+          lineDrawingCount: art.line_drawing_count || 0,
+          canDelete: true,
+          onInspect: () => openLightboxModal(art.image_path, art.title, { onLineDrawing: openLines }),
+          onOpenLines: openLines,
+          onDelete: async () => {
+            if (!confirm(`Delete "${art.title}" and its saved line drawings?`)) return;
+            try {
+              await api.deleteArtwork(art.id);
+              state.artworks = state.artworks.filter((a) => a.id !== art.id);
+              renderIndexView();
+            } catch (err) {
+              console.warn('Delete artwork failed:', err);
+            }
+          },
+        })
+      );
+    }
+  } else {
+    for (const art of state.localArtworks) {
+      const drawings = getSessionDrawings(`local-art:${art.localId}`);
+      const openLines = () =>
+        openLineDrawingForLocalArtwork({
+          title: art.title,
+          imageSrc: art.image_path,
+          localId: art.localId,
+        });
+      el.indexArtworksGrid.appendChild(
+        buildArtworkCard({
+          title: art.title,
+          imageSrc: art.image_path,
+          meta: `Session artwork · ${formatRelativeTime(art.created_at)}`,
+          lineDrawingCount: drawings.length,
+          canDelete: true,
+          onInspect: () => openLightboxModal(art.image_path, art.title, { onLineDrawing: openLines }),
+          onOpenLines: openLines,
+          onDelete: () => {
+            state.localArtworks = state.localArtworks.filter((a) => a.localId !== art.localId);
+            state.sessionLineDrawings.delete(`local-art:${art.localId}`);
+            renderIndexView();
+          },
+        })
+      );
+    }
+  }
+
+  el.indexSampleArtworksGrid.innerHTML = '';
+  for (const sample of SAMPLE_ARTWORKS) {
+    const drawings = getSessionDrawings(`sample-art:${sample.slug}`);
+    const openLines = () =>
+      openLineDrawingForLocalArtwork({
+        title: sample.title,
+        imageSrc: sample.image_path,
+        sampleKey: sample.slug,
+      });
+    el.indexSampleArtworksGrid.appendChild(
+      buildArtworkCard({
+        title: sample.title,
+        imageSrc: sample.image_path,
+        meta: sample.subtitle,
+        lineDrawingCount: drawings.length,
+        onInspect: () => openLightboxModal(sample.image_path, sample.title, { onLineDrawing: openLines }),
+        onOpenLines: openLines,
+      })
+    );
+  }
+}
+
+function renderIndexView() {
+  syncIndexTabUI();
+  renderPhotosGrid();
+  renderArtworksGrid();
+}
+
+async function showIndexView({ tab = null, pushHash = true } = {}) {
+  if (state.autosaveTimer) await flushAutosave();
+  if (tab === 'photos' || tab === 'artworks') {
+    state.indexTab = tab;
+  }
+  if (state.authUser) {
+    try {
+      const [studies, artworks] = await Promise.all([api.listStudies(), api.listArtworks()]);
+      state.studies = studies;
+      state.artworks = artworks;
+      el.worksCountBadge.textContent = state.studies.length ? `(${state.studies.length})` : '';
+    } catch (err) {
+      console.warn('Could not refresh library:', err);
+    }
+  }
+  setActiveView('index');
+  renderIndexView();
+  if (pushHash) {
+    setHashSilently(state.indexTab === 'artworks' ? '#/artworks' : '#/photos');
+  }
+}
+
+async function openStudioForStudy(studyId, { pushHash = true } = {}) {
+  state.activeLocalId = null;
+  state.activeDemoKey = null;
+  setActiveView('studio');
+  if (pushHash) setHashSilently(`#/study/${studyId}`);
+  await openSavedStudy(studyId);
+}
+
+async function openStudioForReference(
+  { src, name, mood = null, localId = null, demoKey = null },
+  { pushHash = true } = {}
+) {
+  if (state.autosaveTimer) await flushAutosave();
+  state.activeLocalId = localId;
+  state.activeDemoKey = demoKey;
+  setActiveView('studio');
+  if (pushHash) {
+    setHashSilently(demoKey ? `#/demo/${demoKey}` : '#/studio');
+  }
+
+  for (const ref of state.styleRefs) {
+    if (ref.isBuiltIn) ref.active = true;
+  }
+  if (mood) {
+    state.mood = { ...mood };
+    syncMoodControlButtons();
+  }
+  recomputeStyleProfile();
+  syncSamplePhotoPills(src);
+  await loadTargetPhoto(src, name);
+}
+
+async function openLineDrawingForArtwork(artworkId, { pushHash = true } = {}) {
+  if (state.autosaveTimer) await flushAutosave();
+  if (!state.authUser) {
+    await showIndexView({ tab: 'artworks' });
+    return;
+  }
+  state.indexTab = 'artworks';
+  setActiveView('line-drawing');
+  if (pushHash) setHashSilently(`#/artwork/${artworkId}/lines`);
+
+  try {
+    const art = await api.getArtwork(artworkId);
+    lineDrawingCtrl.open(
+      {
+        artworkId: art.id,
+        title: art.title,
+        imageSrc: art.image_path,
+      },
+      art.line_drawings || [],
+      { isSignedIn: true }
+    );
+  } catch (err) {
+    console.warn('Could not load artwork for line drawing:', err);
+    await showIndexView({ tab: 'artworks' });
+  }
+}
+
+async function openLineDrawingForLocalArtwork(
+  { title, imageSrc, artworkId = null, localId = null, sampleKey = null },
+  { pushHash = true } = {}
+) {
+  if (state.autosaveTimer) await flushAutosave();
+  if (artworkId && state.authUser) {
+    await openLineDrawingForArtwork(artworkId, { pushHash });
+    return;
+  }
+  state.indexTab = 'artworks';
+  setActiveView('line-drawing');
+  if (pushHash) {
+    setHashSilently(sampleKey ? `#/sample-artwork/${sampleKey}/lines` : '#/artwork/lines');
+  }
+  const key = getSessionKeyForArtwork({ localId, sampleKey, imageSrc });
+  lineDrawingCtrl.open(
+    { artworkId: null, localId, sampleKey, title, imageSrc },
+    getSessionDrawings(key),
+    { isSignedIn: Boolean(state.authUser) }
+  );
+}
+
+async function handleIndexPhotoFiles(files, fallbackName = 'Uploaded Photo') {
+  const imageFiles = [...(files || [])].filter((f) => f && f.type.startsWith('image/'));
+  if (!imageFiles.length) return;
+
+  for (const file of imageFiles) {
+    const rawName = file.name ? file.name.replace(/\.[^.]+$/, '') : '';
+    const cleanName = rawName && rawName.toLowerCase() !== 'image' ? rawName : fallbackName;
+
+    if (state.authUser) {
+      try {
+        const uploaded = await api.uploadPhotoFile(file);
+        const created = await api.createStudy({
+          title: cleanName,
+          photo_path: uploaded.path,
+          mood_json: { ...state.mood },
+          form_count: 12,
+          use_semantics: true,
+          ground_hex: state.groundHex || '#d8b49b',
+          state_json: {},
+        });
+        const summary = {
+          id: created.id,
+          title: created.title,
+          photo_path: created.photo_path,
+          thumbnail_path: created.thumbnail_path,
+          mood_json: created.mood_json,
+          form_count: created.form_count,
+          ground_hex: created.ground_hex,
+          created_at: created.created_at,
+          updated_at: created.updated_at,
+        };
+        state.studies = [summary, ...state.studies.filter((s) => s.id !== created.id)];
+        el.worksCountBadge.textContent = `(${state.studies.length})`;
+        continue;
+      } catch (err) {
+        console.warn('Could not save uploaded photo to backend:', err);
+      }
+    }
+
+    const localId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    state.localPhotos.unshift({
+      localId,
+      title: cleanName,
+      photo_path: URL.createObjectURL(file),
+      created_at: new Date().toISOString(),
+    });
+  }
+  renderIndexView();
+}
+
+async function handleIndexArtworkFiles(files, fallbackName = 'Uploaded Artwork') {
+  const imageFiles = [...(files || [])].filter((f) => f && f.type.startsWith('image/'));
+  if (!imageFiles.length) return;
+
+  for (const file of imageFiles) {
+    const rawName = file.name ? file.name.replace(/\.[^.]+$/, '') : '';
+    const cleanName = rawName && rawName.toLowerCase() !== 'image' ? rawName : fallbackName;
+
+    if (state.authUser) {
+      try {
+        const uploaded = await api.uploadPhotoFile(file);
+        const created = await api.createArtwork({
+          title: cleanName,
+          image_path: uploaded.path,
+        });
+        const summary = {
+          id: created.id,
+          title: created.title,
+          image_path: created.image_path,
+          line_drawing_count: 0,
+          latest_line_drawing_path: null,
+          created_at: created.created_at,
+          updated_at: created.updated_at,
+        };
+        state.artworks = [summary, ...state.artworks.filter((a) => a.id !== created.id)];
+        continue;
+      } catch (err) {
+        console.warn('Could not save uploaded artwork to backend:', err);
+      }
+    }
+
+    const localId = `local-art-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    state.localArtworks.unshift({
+      localId,
+      title: cleanName,
+      image_path: URL.createObjectURL(file),
+      created_at: new Date().toISOString(),
+    });
+  }
+  renderIndexView();
+}
+
+async function handleSaveLineDrawing(ref, blob, settings) {
+  if (state.authUser) {
+    let artworkId = ref.artworkId;
+    if (!artworkId) {
+      // Promote a sample or unsaved artwork into a saved Artwork first
+      let imagePath = ref.imageSrc;
+      if (imagePath.startsWith('blob:')) {
+        const imgRes = await fetch(imagePath);
+        const imgBlob = await imgRes.blob();
+        const uploaded = await api.uploadPhotoFile(
+          new File([imgBlob], `${ref.title || 'artwork'}.png`, {
+            type: imgBlob.type || 'image/png',
+          })
+        );
+        imagePath = uploaded.path;
+      }
+      const created = await api.createArtwork({
+        title: ref.title || 'Artwork',
+        image_path: imagePath,
+      });
+      artworkId = created.id;
+      ref.artworkId = artworkId;
+      ref.imageSrc = imagePath;
+      setHashSilently(`#/artwork/${artworkId}/lines`);
+    }
+
+    const saved = await api.saveLineDrawing(artworkId, blob, settings);
+    state.artworks = await api.listArtworks();
+    return saved;
+  }
+
+  // Signed-out session save
+  const key = getSessionKeyForArtwork(ref);
+  const existing = getSessionDrawings(key);
+  const savedLocal = {
+    id: `local-ld-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    artwork_id: null,
+    image_path: URL.createObjectURL(blob),
+    settings_json: settings,
+    created_at: new Date().toISOString(),
+  };
+  state.sessionLineDrawings.set(key, [savedLocal, ...existing]);
+  return savedLocal;
+}
+
+async function handleDeleteLineDrawing(ref, drawingId) {
+  if (state.authUser && ref.artworkId) {
+    await api.deleteLineDrawing(ref.artworkId, drawingId);
+    state.artworks = await api.listArtworks();
+    return;
+  }
+  const key = getSessionKeyForArtwork(ref);
+  const next = getSessionDrawings(key).filter((item) => item.id !== drawingId);
+  state.sessionLineDrawings.set(key, next);
+}
+
+async function handleRouteFromHash() {
+  if (state.suppressHashChange) return;
+  const hash = window.location.hash || '#/photos';
+
+  if (hash === '#/artworks') {
+    await showIndexView({ tab: 'artworks', pushHash: false });
+    return;
+  }
+
+  const artworkLinesMatch = hash.match(/^#\/artwork\/(\d+)\/lines$/);
+  if (artworkLinesMatch && state.authUser) {
+    await openLineDrawingForArtwork(Number(artworkLinesMatch[1]), { pushHash: false });
+    return;
+  }
+
+  const sampleArtLinesMatch = hash.match(/^#\/sample-artwork\/([a-z0-9-]+)\/lines$/);
+  if (sampleArtLinesMatch) {
+    const sample = SAMPLE_ARTWORKS.find((a) => a.slug === sampleArtLinesMatch[1]);
+    if (sample) {
+      await openLineDrawingForLocalArtwork(
+        { title: sample.title, imageSrc: sample.image_path, sampleKey: sample.slug },
+        { pushHash: false }
+      );
+      return;
+    }
+  }
+
+  const studyMatch = hash.match(/^#\/study\/(\d+)$/);
+  if (studyMatch && state.authUser) {
+    await openStudioForStudy(Number(studyMatch[1]), { pushHash: false });
+    return;
+  }
+
+  const demoMatch = hash.match(/^#\/demo\/([a-z0-9-]+)$/);
+  if (demoMatch) {
+    const demo = DEMO_REFS.find((d) => d.slug === demoMatch[1]);
+    if (demo) {
+      await openStudioForReference(
+        { src: demo.src, name: demo.name, mood: demo.mood, demoKey: demo.slug },
+        { pushHash: false }
+      );
+      return;
+    }
+  }
+
+  await showIndexView({ tab: 'photos', pushHash: false });
 }
 
 // ---------- Collapsible Sidebar Sections (Persisted) ----------
@@ -2502,9 +3281,64 @@ function bindEvents() {
     e.target.value = '';
   });
 
+  // Top Photos / Artworks index tabs
+  el.tabPhotos.addEventListener('click', () => showIndexView({ tab: 'photos' }));
+  el.tabArtworks.addEventListener('click', () => showIndexView({ tab: 'artworks' }));
+
+  // Index page uploads (Photos & Artworks file pickers + drag-and-drop)
+  el.indexPhotoUpload.addEventListener('change', async (e) => {
+    const files = e.target.files;
+    if (!files?.length) return;
+    await handleIndexPhotoFiles(files);
+    e.target.value = '';
+  });
+
+  el.indexArtworkUpload.addEventListener('change', async (e) => {
+    const files = e.target.files;
+    if (!files?.length) return;
+    await handleIndexArtworkFiles(files);
+    e.target.value = '';
+  });
+
+  let indexDragDepth = 0;
+  el.indexMain.addEventListener('dragenter', (e) => {
+    if (!e.dataTransfer?.types?.includes('Files')) return;
+    e.preventDefault();
+    indexDragDepth++;
+    el.indexMain.classList.add('drag-over');
+  });
+  el.indexMain.addEventListener('dragover', (e) => {
+    if (!e.dataTransfer?.types?.includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  });
+  el.indexMain.addEventListener('dragleave', (e) => {
+    if (!e.dataTransfer?.types?.includes('Files')) return;
+    indexDragDepth = Math.max(0, indexDragDepth - 1);
+    if (indexDragDepth === 0) el.indexMain.classList.remove('drag-over');
+  });
+  el.indexMain.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    indexDragDepth = 0;
+    el.indexMain.classList.remove('drag-over');
+    if (e.dataTransfer?.files?.length) {
+      if (state.indexTab === 'artworks') {
+        await handleIndexArtworkFiles(e.dataTransfer.files);
+      } else {
+        await handleIndexPhotoFiles(e.dataTransfer.files);
+      }
+    }
+  });
+
+  // Studio ↔ Photos ↔ Artworks ↔ Line Drawing navigation
+  el.btnBrandHome.addEventListener('click', () => showIndexView({ tab: 'photos' }));
+  el.btnBackIndex.addEventListener('click', () => showIndexView({ tab: 'photos' }));
+  el.btnGotoArtworks.addEventListener('click', () => showIndexView({ tab: 'artworks' }));
+  el.ldBtnGotoPhotos.addEventListener('click', () => showIndexView({ tab: 'photos' }));
+
   // Start screen Demo & Works buttons
   el.btnTryDemo.addEventListener('click', loadDemoStudy);
-  el.btnEmptyWorks.addEventListener('click', openWorksModal);
+  el.btnEmptyWorks.addEventListener('click', () => showIndexView({ tab: 'photos' }));
 
   // Drag & drop any reference photo onto the studio stage
   let dragDepth = 0;
@@ -2536,13 +3370,22 @@ function bindEvents() {
   window.addEventListener('paste', async (e) => {
     const tag = document.activeElement?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    if (state.activeView === 'line-drawing') return;
     const items = [...(e.clipboardData?.items || [])];
     const imgItem = items.find((item) => item.type.startsWith('image/'));
     if (!imgItem) return;
     const file = imgItem.getAsFile();
     if (file) {
       e.preventDefault();
-      await handleIncomingPhotoFile(file, 'Pasted Photo');
+      if (state.activeView === 'index') {
+        if (state.indexTab === 'artworks') {
+          await handleIndexArtworkFiles([file], 'Pasted Artwork');
+        } else {
+          await handleIndexPhotoFiles([file], 'Pasted Photo');
+        }
+      } else {
+        await handleIncomingPhotoFile(file, 'Pasted Photo');
+      }
     }
   });
 
@@ -2600,7 +3443,7 @@ function bindEvents() {
     e.target.value = '';
   });
 
-  document.querySelectorAll('.seg-group').forEach((group) => {
+  document.querySelectorAll('.seg-group[data-control]').forEach((group) => {
     group.addEventListener('click', (e) => {
       const btn = e.target.closest('.seg');
       if (!btn) return;
@@ -2612,22 +3455,26 @@ function bindEvents() {
     });
   });
 
-  // Auth & Works modal wiring
-  el.btnLogout.addEventListener('click', async () => {
+  // Auth & Works wiring
+  const doLogout = async () => {
     if (state.autosaveTimer) await flushAutosave();
     try {
       await api.logout();
     } finally {
-      window.location.reload();
+      window.location.href = '/';
     }
-  });
-  el.btnOpenWorks.addEventListener('click', openWorksModal);
+  };
+  el.btnLogout.addEventListener('click', doLogout);
+  el.indexBtnLogout.addEventListener('click', doLogout);
+  el.btnOpenWorks.addEventListener('click', () => showIndexView());
   el.worksModalClose.addEventListener('click', () => el.worksModal.classList.add('hidden'));
   el.worksModal.addEventListener('click', (e) => {
     if (e.target === el.worksModal) el.worksModal.classList.add('hidden');
   });
   el.btnNewStudy.addEventListener('click', startFreshStudy);
   el.btnModalNewStudy.addEventListener('click', startFreshStudy);
+
+  window.addEventListener('hashchange', handleRouteFromHash);
 
   el.studyTitleInput.addEventListener('input', () => {
     state.studyTitle = el.studyTitleInput.value;
@@ -3023,9 +3870,21 @@ function bindEvents() {
     scheduleAutosave();
   });
 
-  el.modalClose.addEventListener('click', () => el.styleModal.classList.add('hidden'));
+  el.modalLineDrawingBtn.addEventListener('click', () => {
+    const action = state.modalLineDrawingAction;
+    el.styleModal.classList.add('hidden');
+    state.modalLineDrawingAction = null;
+    if (action) action();
+  });
+  el.modalClose.addEventListener('click', () => {
+    el.styleModal.classList.add('hidden');
+    state.modalLineDrawingAction = null;
+  });
   el.styleModal.addEventListener('click', (e) => {
-    if (e.target === el.styleModal) el.styleModal.classList.add('hidden');
+    if (e.target === el.styleModal) {
+      el.styleModal.classList.add('hidden');
+      state.modalLineDrawingAction = null;
+    }
   });
 
   window.addEventListener('keydown', (e) => {
@@ -3033,8 +3892,17 @@ function bindEvents() {
       return;
     }
     if (e.key === 'Escape') {
-      exitAllModes();
-    } else if (e.code === 'Space' && !state.peekPhoto) {
+      if (!el.styleModal.classList.contains('hidden')) {
+        el.styleModal.classList.add('hidden');
+        return;
+      }
+      if (state.activeView === 'studio') {
+        exitAllModes();
+      }
+      return;
+    }
+    if (state.activeView !== 'studio') return;
+    if (e.code === 'Space' && !state.peekPhoto) {
       e.preventDefault();
       state.peekPhoto = true;
       renderStudyCanvas();
@@ -3049,7 +3917,7 @@ function bindEvents() {
   });
 
   window.addEventListener('keyup', (e) => {
-    if (e.code === 'Space' && state.peekPhoto) {
+    if (state.activeView === 'studio' && e.code === 'Space' && state.peekPhoto) {
       state.peekPhoto = false;
       renderStudyCanvas();
     }
@@ -3065,6 +3933,14 @@ async function init() {
   } catch {
     // ignore
   }
+
+  lineDrawingCtrl = createLineDrawingController({
+    onBack: () => showIndexView({ tab: 'artworks' }),
+    onSaveDrawing: handleSaveLineDrawing,
+    onDeleteDrawing: handleDeleteLineDrawing,
+    onInspectImage: (src, title) => openLightboxModal(src, title || 'Line Drawing'),
+  });
+
   bindEvents();
 
   // Check FastAPI auth status cleanly
@@ -3082,29 +3958,30 @@ async function init() {
     });
   }
 
-  // If signed in, load saved custom style references & resume latest saved study
+  // If signed in, load saved custom style references, studies (Photos) & artworks
   if (state.authUser) {
     try {
-      const userStyles = await api.listStyleRefs();
+      const [userStyles, studies, artworks] = await Promise.all([
+        api.listStyleRefs(),
+        api.listStudies(),
+        api.listArtworks(),
+      ]);
       for (const sr of userStyles) {
         await addStyleReference(sr.image_path, sr.name, {
           serverId: sr.id,
           active: false,
         });
       }
-      state.studies = await api.listStudies();
+      state.studies = studies;
+      state.artworks = artworks;
       renderAuthUI();
-      if (state.studies.length > 0) {
-        await openSavedStudy(state.studies[0].id);
-        return;
-      }
     } catch (err) {
       console.warn('Could not load saved user data:', err);
     }
   }
 
-  // Start on the clean Start a New Study screen (with London Plein-Air style active & Demo 1 click away)
-  renderAll();
+  // Open deep-linked hash route or default to the Index Page
+  await handleRouteFromHash();
 }
 
 init();

@@ -4,15 +4,125 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Art Studio — Painterly Colour &amp; Value Trainer</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='16' rx='4' fill='%23d9a68b'/%3E%3Crect y='16' width='16' height='16' rx='4' fill='%237492b5'/%3E%3Crect x='16' y='16' width='16' height='16' rx='4' fill='%23ce5f44'/%3E%3C/svg%3E"
+    />
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
-    <div class="app-shell">
+    <!-- VIEW 1: INDEX PAGE (Top switcher: Photos -> Art Tutor | Artworks -> Line Drawing) -->
+    <div class="index-shell" id="index-view">
+      <header class="index-header">
+        <div class="index-brand">
+          <div class="brand-mark" aria-hidden="true">
+            <span style="background:#d9a68b"></span>
+            <span style="background:#7492b5"></span>
+            <span style="background:#ce5f44"></span>
+          </div>
+          <div>
+            <h1>Art Studio</h1>
+            <p class="muted">Art tutor &amp; line drawing studio</p>
+          </div>
+        </div>
+
+        <nav class="index-nav-tabs" aria-label="Library sections">
+          <button type="button" class="index-tab active" id="tab-photos" data-tab="photos">
+            <span>Photos</span>
+            <span class="index-tab-count" id="tab-photos-count"></span>
+          </button>
+          <button type="button" class="index-tab" id="tab-artworks" data-tab="artworks">
+            <span>Artworks</span>
+            <span class="index-tab-count" id="tab-artworks-count"></span>
+          </button>
+        </nav>
+
+        <div class="index-header-right">
+          <label class="btn btn-accent" id="index-add-photo-btn" for="index-photo-upload">+ Add Photo</label>
+          <input id="index-photo-upload" type="file" accept="image/*" multiple hidden />
+
+          <label class="btn btn-accent hidden" id="index-add-artwork-btn" for="index-artwork-upload">+ Add Artwork</label>
+          <input id="index-artwork-upload" type="file" accept="image/*" multiple hidden />
+
+          <div class="index-account-signed-out" id="index-account-signed-out">
+            <a class="btn btn-google btn-google-compact" id="index-google-signin" href="/auth/google">
+              <span class="google-g" aria-hidden="true">G</span>
+              Sign in with Google
+            </a>
+          </div>
+          <div class="index-account-signed-in hidden" id="index-account-signed-in">
+            <img class="user-avatar hidden" id="index-user-avatar" alt="" />
+            <span class="user-name" id="index-user-name"></span>
+            <button type="button" class="btn btn-xs btn-subtle" id="index-btn-logout">Sign out</button>
+          </div>
+        </div>
+      </header>
+
+      <div class="index-main" id="index-main">
+        <div class="auth-notice index-auth-notice hidden" id="index-auth-notice"></div>
+
+        <!-- PHOTOS INDEX (Reference photographs -> Art Tutor) -->
+        <div class="index-pane" id="index-photos-pane">
+          <section class="index-section" id="index-user-section">
+            <div class="index-section-head">
+              <div class="index-section-title">
+                <h2>Your Photos <span class="muted" id="index-photos-count"></span></h2>
+                <p class="tiny muted">Click any reference photograph to open the Art Tutor</p>
+              </div>
+              <span class="tiny muted index-paste-hint">Drop photos anywhere or press <kbd>⌘V</kbd> / <kbd>Ctrl+V</kbd></span>
+            </div>
+            <div class="ref-grid" id="index-photos-grid"></div>
+          </section>
+
+          <section class="index-section" id="index-demo-section">
+            <div class="index-section-head">
+              <div class="index-section-title">
+                <h2>Demo Photos</h2>
+                <p class="tiny muted">Practice colour &amp; value judgement with bundled reference photographs</p>
+              </div>
+            </div>
+            <div class="ref-grid" id="index-demo-photos-grid"></div>
+          </section>
+        </div>
+
+        <!-- ARTWORKS INDEX (Finished paintings/artworks -> Line Drawing tool) -->
+        <div class="index-pane hidden" id="index-artworks-pane">
+          <section class="index-section" id="index-artworks-user-section">
+            <div class="index-section-head">
+              <div class="index-section-title">
+                <h2>Your Artworks <span class="muted" id="index-artworks-count"></span></h2>
+                <p class="tiny muted">Upload finished paintings or studies to extract construction line drawings</p>
+              </div>
+              <span class="tiny muted index-paste-hint">Drop artworks anywhere or press <kbd>⌘V</kbd> / <kbd>Ctrl+V</kbd></span>
+            </div>
+            <div class="ref-grid" id="index-artworks-grid"></div>
+          </section>
+
+          <section class="index-section" id="index-sample-artworks-section">
+            <div class="index-section-head">
+              <div class="index-section-title">
+                <h2>Sample Artworks</h2>
+                <p class="tiny muted">Try line drawing extraction on bundled plein-air oil paintings</p>
+              </div>
+            </div>
+            <div class="ref-grid" id="index-sample-artworks-grid"></div>
+          </section>
+        </div>
+
+        <p class="index-guest-note tiny muted hidden" id="index-guest-note">
+          Sign in with Google to save your photos, Art Tutor studies, artworks, and line drawings across sessions.
+        </p>
+      </div>
+    </div>
+
+    <!-- VIEW 2: ART TUTOR (Colour & Value Studio) -->
+    <div class="app-shell hidden" id="studio-view">
       <!-- LEFT RAIL: Photo, Style Anchors, Mood Controls -->
       <aside class="panel panel-left">
         <header class="brand">
           <div class="brand-top">
-            <div class="brand-id">
+            <button type="button" class="brand-id brand-home-btn" id="btn-brand-home" title="Back to Photos">
               <div class="brand-mark" aria-hidden="true">
                 <span style="background:#d9a68b"></span>
                 <span style="background:#7492b5"></span>
@@ -20,9 +130,18 @@
               </div>
               <div>
                 <h1>Art Studio</h1>
-                <p class="muted">Visual colour &amp; value studio</p>
+                <p class="muted">Art tutor · colour &amp; value</p>
               </div>
-            </div>
+            </button>
+          </div>
+
+          <div class="studio-nav-row">
+            <button type="button" class="btn btn-xs btn-subtle" id="btn-back-index">
+              ← Photos
+            </button>
+            <button type="button" class="btn btn-xs btn-subtle" id="btn-goto-artworks">
+              Artworks
+            </button>
           </div>
 
           <!-- Account / Works Bar -->
@@ -41,7 +160,7 @@
               </div>
               <div class="works-row">
                 <button type="button" class="btn btn-xs btn-accent" id="btn-open-works">
-                  My Works <span id="works-count-badge"></span>
+                  All Works <span id="works-count-badge"></span>
                 </button>
                 <button type="button" class="btn btn-xs btn-subtle" id="btn-new-study" title="Start a fresh blank study">
                   + New
@@ -511,6 +630,165 @@
       </aside>
     </div>
 
+    <!-- VIEW 3: LINE DRAWING WORKSPACE (mdia-style line extraction for finished artworks) -->
+    <div class="ld-shell hidden" id="line-drawing-view">
+      <header class="ld-header">
+        <div class="ld-header-left">
+          <button type="button" class="btn btn-xs btn-subtle" id="ld-btn-back">← Artworks</button>
+          <span class="ld-header-sep" aria-hidden="true"></span>
+          <div class="ld-title-group">
+            <span class="ld-title-kicker">Line Drawing</span>
+            <h2 id="ld-ref-title">Artwork</h2>
+          </div>
+        </div>
+        <div class="ld-header-right">
+          <button type="button" class="btn btn-xs btn-subtle" id="ld-btn-goto-photos">
+            Photos (Art Tutor)
+          </button>
+        </div>
+      </header>
+
+      <div class="ld-workspace">
+        <!-- Left: Artwork / Result Stage + Saved Line Drawings Strip -->
+        <section class="ld-stage-col">
+          <div class="ld-stage-bar">
+            <div class="seg-group ld-view-modes" id="ld-view-modes">
+              <button type="button" class="seg active" data-mode="side-by-side">Side-by-Side</button>
+              <button type="button" class="seg" data-mode="lines">Line Drawing</button>
+              <button type="button" class="seg" data-mode="overlay">Overlay</button>
+              <button type="button" class="seg" data-mode="original">Original</button>
+            </div>
+            <label class="slider-pill hidden" id="ld-overlay-opacity-wrap" title="Blend line drawing over the artwork">
+              <span>Line opacity</span>
+              <input id="ld-overlay-opacity" type="range" min="15" max="100" value="75" />
+              <strong id="ld-overlay-opacity-val">75%</strong>
+            </label>
+          </div>
+
+          <div class="ld-stage-well" id="ld-stage-well">
+            <figure class="ld-image-pane" id="ld-ref-pane">
+              <span class="canvas-tag">Artwork</span>
+              <div class="ld-img-frame">
+                <img id="ld-ref-img" src="" alt="Artwork" />
+              </div>
+            </figure>
+
+            <figure class="ld-image-pane hidden" id="ld-result-pane">
+              <span class="canvas-tag" id="ld-result-caption">Line Drawing</span>
+              <div class="ld-img-frame ld-img-frame-paper">
+                <img id="ld-result-img" src="" alt="Generated line drawing" title="Click to inspect full size" />
+              </div>
+            </figure>
+
+            <figure class="ld-image-pane hidden" id="ld-overlay-pane">
+              <span class="canvas-tag">Line Overlay on Artwork</span>
+              <div class="ld-overlay-frame">
+                <img id="ld-overlay-base-img" src="" alt="Artwork" />
+                <img id="ld-overlay-lines-img" class="ld-overlay-lines" src="" alt="Line drawing overlay" />
+              </div>
+            </figure>
+          </div>
+
+          <p class="ld-stage-hint tiny muted" id="ld-stage-hint">
+            Adjust the controls on the right and click <strong>Generate drawing guide</strong> to extract construction lines from this artwork.
+          </p>
+
+          <div class="ld-saved-bar">
+            <div class="ld-saved-head">
+              <h3>Saved Line Drawings <span class="muted" id="ld-saved-count"></span></h3>
+            </div>
+            <div class="ld-saved-list" id="ld-saved-list"></div>
+          </div>
+        </section>
+
+        <!-- Right: mdia Line Drawing Controls Panel -->
+        <aside class="ld-controls-panel">
+          <div class="ld-panel-head">
+            <h3>Drawing Controls</h3>
+            <p class="tiny muted">Same controls as mdia’s line drawing extractor</p>
+          </div>
+
+          <div class="ld-control-group">
+            <div class="ld-slider-head">
+              <label for="ld-threshold">Edge sensitivity</label>
+              <span id="ld-threshold-val" class="ld-val-num">80</span>
+            </div>
+            <input id="ld-threshold" type="range" min="0" max="100" value="80" class="ld-range" />
+            <div class="ld-axis-labels">
+              <span>Strong edges only</span>
+              <span>All edges</span>
+            </div>
+          </div>
+
+          <div class="ld-control-group">
+            <div class="ld-slider-head">
+              <label for="ld-focus">Shape focus</label>
+              <span id="ld-focus-val" class="ld-val-num">40</span>
+            </div>
+            <input id="ld-focus" type="range" min="0" max="100" value="40" class="ld-range" />
+            <div class="ld-axis-labels">
+              <span>Small details</span>
+              <span>Big shapes</span>
+            </div>
+          </div>
+
+          <div class="ld-toggle-row">
+            <div>
+              <div class="ld-toggle-label">Thin lines</div>
+              <div class="tiny muted">Reduce to 1px — slower</div>
+            </div>
+            <button type="button"
+                    id="ld-thin-lines"
+                    class="ld-switch"
+                    role="switch"
+                    aria-checked="false"
+                    aria-label="Thin lines">
+              <span class="ld-switch-knob"></span>
+            </button>
+          </div>
+
+          <div class="ld-control-group">
+            <label class="ld-input-label" for="ld-subject">What to look for</label>
+            <input id="ld-subject"
+                   type="text"
+                   class="ld-text-input"
+                   value="person . face . body . clothing"
+                   placeholder="Leave blank for whole image, or e.g. person . face" />
+            <div class="ld-prompt-presets" id="ld-prompt-presets">
+              <button type="button" class="pill" data-prompt="">Whole image</button>
+              <button type="button" class="pill" data-prompt="person . face . body . clothing">Portrait</button>
+              <button type="button" class="pill" data-prompt="building . church . house">Building</button>
+              <button type="button" class="pill" data-prompt="trees . buildings . people . windows">Street &amp; trees</button>
+            </div>
+            <p class="tiny muted ld-field-hint">Separate subjects with a dot — or pick Whole image for instant full-scene lines.</p>
+          </div>
+
+          <button type="button" class="btn btn-accent ld-generate-btn" id="ld-btn-generate">
+            Generate drawing guide
+          </button>
+
+          <p class="ld-status hidden" id="ld-status" role="status"></p>
+
+          <div class="ld-local-preview-row hidden" id="ld-local-preview-row">
+            <button type="button" class="btn btn-subtle ld-local-preview-btn" id="ld-btn-local-preview">
+              Try quick browser edge preview (UX test)
+            </button>
+            <p class="tiny muted">Uses local Sobel edge tracing so you can test Compare, Overlay, Save &amp; Download if the server extractor is offline.</p>
+          </div>
+
+          <div class="ld-result-actions hidden" id="ld-result-actions">
+            <div class="ld-result-btn-row">
+              <button type="button" class="btn btn-accent" id="ld-btn-save">Save to artwork</button>
+              <a class="btn btn-subtle ld-download-btn" id="ld-download-link" download="line-drawing.png">
+                Download PNG
+              </a>
+            </div>
+            <p class="tiny muted ld-save-hint" id="ld-save-hint"></p>
+          </div>
+        </aside>
+      </div>
+    </div>
+
     <!-- My Works Saved Studies Gallery Modal -->
     <div class="modal hidden" id="works-modal" role="dialog" aria-label="My Works">
       <div class="modal-card works-modal-card">
@@ -528,12 +806,17 @@
       </div>
     </div>
 
-    <!-- Lightbox modal for inspecting a reference painting large -->
+    <!-- Lightbox modal for inspecting a reference painting / artwork large -->
     <div class="modal hidden" id="style-modal">
       <div class="modal-card">
         <div class="modal-head">
           <h3 id="modal-title">Style Reference</h3>
-          <button id="modal-close" class="btn btn-xs btn-subtle">Close</button>
+          <div class="modal-head-actions">
+            <button type="button" id="modal-line-drawing-btn" class="btn btn-xs btn-accent hidden">
+              ✎ Line Drawing
+            </button>
+            <button id="modal-close" class="btn btn-xs btn-subtle">Close</button>
+          </div>
         </div>
         <img id="modal-img" alt="Style reference painting" />
       </div>

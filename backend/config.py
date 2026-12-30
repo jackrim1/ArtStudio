@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     session_secret: str = "dev-only-change-me-in-env"
     database_url: str = f"sqlite:///{ROOT_DIR / 'data' / 'colour_eye.db'}"
     app_base_url: str = "http://localhost:8000"
+    line_drawing_api_url: str = ""
+    line_drawing_models_dir: str = ""
 
     @property
     def resolved_database_url(self) -> str:
@@ -43,6 +45,16 @@ class Settings(BaseSettings):
     @property
     def thumbnails_dir(self) -> Path:
         return self.data_dir / "thumbnails"
+
+    @property
+    def line_drawings_dir(self) -> Path:
+        return self.data_dir / "line_drawings"
+
+    @property
+    def models_dir(self) -> Path:
+        if self.line_drawing_models_dir.strip():
+            return Path(self.line_drawing_models_dir.strip())
+        return self.data_dir / "models"
 
 
 @lru_cache

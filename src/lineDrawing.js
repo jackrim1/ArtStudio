@@ -1,0 +1,671 @@
+/**
+ * Line Drawing Workspace controller — ports mdia's line-drawing extraction tool
+ * (Edge sensitivity, Shape focus, Thin lines, Subject prompt) into Art Studio.
+ */
+
+import * as api from './api.js';
+
+const SETTINGS_KEY = 'art-studio-line-drawing-settings';
+const LEGACY_SETTINGS_KEY = 'line-drawing-settings';
+
+const DEFAULT_SETTINGS = {
+  edgeThreshold: 80,
+  featureFocus: 40,
+  thinLines: false,
+  subjectPrompt: 'person . face . body . clothing',
+};
+
+function clamp(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function loadSavedSettings() {
+  try {
+    const raw =
+      localStorage.getItem(SETTINGS_KEY) || localStorage.getItem(LEGACY_SETTINGS_KEY) || '{}';
+    const parsed = JSON.parse(raw);
+    return {
+      edgeThreshold:
+        parsed.edgeThreshold !== undefined ? clamp(Number(parsed.edgeThreshold) || 0, 0, 100) : DEFAULT_SETTINGS.edgeThreshold,
+      featureFocus:
+        parsed.featureFocus !== undefined ? clamp(Number(parsed.featureFocus) || 0, 0, 100) : DEFAULT_SETTINGS.featureFocus,
+      thinLines: Boolean(parsed.thinLines),
+      subjectPrompt:
+        typeof parsed.subjectPrompt === 'string' ? parsed.subjectPrompt : DEFAULT_SETTINGS.subjectPrompt,
+    };
+  } catch {
+    return { ...DEFAULT_SETTINGS };
+  }
+}
+
+function persistSettings(settings) {
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+/**
+ * Lightweight browser-side Sobel edge preview used ONLY when the user explicitly
+ * clicks "Try quick local edge preview" after a GPU service error (e.g. Modal paused).
+ */
+async function generateLocalEdgePreviewBlob(photoSrc, { edgeThreshold, featureFocus, thinLines }) {
+  const img = await new Promise((resolve, reject) => {
+    const el = new Image();
+    el.crossOrigin = 'anonymous';
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Could not load reference image for preview.'));
+    el.src = photoSrc;
+  });
+
+  const maxDim = 960;
+  const scale = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
+  const w = Math.max(32, Math.round(img.naturalWidth * scale));
+  const h = Math.max(32, Math.round(img.naturalHeight * scale));
+
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0, w, h);
+  const src = ctx.getImageData(0, 0, w, h).data;
+
+  // Luminance buffer
+  let gray = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) {
+    const p = i * 4;
+    gray[i] = 0.299 * src[p] + 0.587 * src[p + 1] + 0.114 * src[p + 2];
+  }
+
+  // Separable box-blur passes driven by Shape focus (0 = fine detail, 100 = big shapes)
+  const passes = Math.max(1, Math.round(1 + (featureFocus / 100) * 5));
+  const radius = Math.max(1, Math.round(1 + (featureFocus / 100) * 3));
+  const tmp = new Float32Array(w * h);
+
+  for (let pass = 0; pass < passes; pass++) {
+    // Horizontal
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      let sum = 0;
+      let count = 0;
+      for (let x = 0; x <= radius && x < w; x++) {
+        sum += gray[row + x];
+        count++;
+      }
+      for (let x = 0; x < w; x++) {
+        tmp[row + x] = sum / count;
+        const addX = x + radius + 1;
+        const remX = x - radius;
+        if (addX < w) {
+          sum += gray[row + addX];
+          count++;
+        }
+        if (remX >= 0) {
+          sum -= gray[row + remX];
+          count--;
+        }
+      }
+    }
+    // Vertical
+    for (let x = 0; x < w; x++) {
+      let sum = 0;
+      let count = 0;
+      for (let y = 0; y <= radius && y < h; y++) {
+        sum += tmp[y * w + x];
+        count++;
+      }
+      for (let y = 0; y < h; y++) {
+        gray[y * w + x] = sum / count;
+        const addY = y + radius + 1;
+        const remY = y - radius;
+        if (addY < h) {
+          sum += tmp[addY * w + x];
+          count++;
+        }
+        if (remY >= 0) {
+          sum -= tmp[remY * w + x];
+          count--;
+        }
+      }
+    }
+  }
+
+  // Sobel gradient magnitude + direction
+  const mag = new Float32Array(w * h);
+  const gxBuf = new Float32Array(w * h);
+  const gyBuf = new Float32Array(w * h);
+  let maxMag = 1;
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x;
+      const gx =
+        -gray[i - w - 1] + gray[i - w + 1] -
+        2 * gray[i - 1] + 2 * gray[i + 1] -
+        gray[i + w - 1] + gray[i + w + 1];
+      const gy =
+        -gray[i - w - 1] - 2 * gray[i - w] - gray[i - w + 1] +
+        gray[i + w - 1] + 2 * gray[i + w] + gray[i + w + 1];
+      const m = Math.hypot(gx, gy);
+      mag[i] = m;
+      gxBuf[i] = gx;
+      gyBuf[i] = gy;
+      if (m > maxMag) maxMag = m;
+    }
+  }
+
+  // Threshold: edgeThreshold 0 = strong edges only (high cutoff), 100 = all edges (low cutoff)
+  const cutoff = (0.34 - (edgeThreshold / 100) * 0.29) * maxMag;
+  const out = ctx.createImageData(w, h);
+  const outData = out.data;
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      const p = i * 4;
+      let m = mag[i];
+
+      // Optional non-maximum suppression when Thin lines is enabled
+      if (thinLines && m >= cutoff && x > 0 && x < w - 1 && y > 0 && y < h - 1) {
+        const angle = ((Math.atan2(gyBuf[i], gxBuf[i]) * 180) / Math.PI + 180) % 180;
+        let n1 = 0;
+        let n2 = 0;
+        if (angle < 22.5 || angle >= 157.5) {
+          n1 = mag[i - 1];
+          n2 = mag[i + 1];
+        } else if (angle < 67.5) {
+          n1 = mag[i - w + 1];
+          n2 = mag[i + w - 1];
+        } else if (angle < 112.5) {
+          n1 = mag[i - w];
+          n2 = mag[i + w];
+        } else {
+          n1 = mag[i - w - 1];
+          n2 = mag[i + w + 1];
+        }
+        if (m < n1 || m < n2) m = 0;
+      }
+
+      const ink = m >= cutoff ? clamp(255 - ((m - cutoff) / (maxMag - cutoff + 1e-3)) * 520, 18, 255) : 255;
+      const v = Math.round(ink);
+      outData[p] = v;
+      outData[p + 1] = v;
+      outData[p + 2] = v;
+      outData[p + 3] = 255;
+    }
+  }
+  ctx.putImageData(out, 0, 0);
+
+  return new Promise((resolve, reject) => {
+    c.toBlob((blob) => {
+      if (blob) resolve(blob);
+      else reject(new Error('Could not encode local preview PNG.'));
+    }, 'image/png');
+  });
+}
+
+function formatSettingsBadge(settings) {
+  if (!settings || typeof settings !== 'object') return '';
+  const parts = [];
+  if (settings.edge_threshold !== undefined) parts.push(`Edge ${settings.edge_threshold}`);
+  if (settings.feature_focus !== undefined) parts.push(`Focus ${settings.feature_focus}`);
+  if (settings.thin_lines) parts.push('Thin');
+  if (settings.source === 'local_preview') parts.push('Local preview');
+  return parts.join(' · ');
+}
+
+function safeDownloadName(title) {
+  const slug = (title || 'line-drawing')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  return `${slug || 'line-drawing'}-lines.png`;
+}
+
+export function createLineDrawingController({
+  onBack,
+  onSaveDrawing,
+  onDeleteDrawing,
+  onInspectImage,
+}) {
+  const dom = {
+    refTitle: document.getElementById('ld-ref-title'),
+    btnBack: document.getElementById('ld-btn-back'),
+
+    modeGroup: document.getElementById('ld-view-modes'),
+    overlayOpacityWrap: document.getElementById('ld-overlay-opacity-wrap'),
+    overlayOpacity: document.getElementById('ld-overlay-opacity'),
+    overlayOpacityVal: document.getElementById('ld-overlay-opacity-val'),
+
+    stageWell: document.getElementById('ld-stage-well'),
+    refPane: document.getElementById('ld-ref-pane'),
+    refImg: document.getElementById('ld-ref-img'),
+    resultPane: document.getElementById('ld-result-pane'),
+    resultImg: document.getElementById('ld-result-img'),
+    resultCaption: document.getElementById('ld-result-caption'),
+    overlayPane: document.getElementById('ld-overlay-pane'),
+    overlayBaseImg: document.getElementById('ld-overlay-base-img'),
+    overlayLinesImg: document.getElementById('ld-overlay-lines-img'),
+    stageHint: document.getElementById('ld-stage-hint'),
+
+    savedCount: document.getElementById('ld-saved-count'),
+    savedList: document.getElementById('ld-saved-list'),
+
+    threshold: document.getElementById('ld-threshold'),
+    thresholdVal: document.getElementById('ld-threshold-val'),
+    focus: document.getElementById('ld-focus'),
+    focusVal: document.getElementById('ld-focus-val'),
+    thinLines: document.getElementById('ld-thin-lines'),
+    subject: document.getElementById('ld-subject'),
+    promptPresets: document.getElementById('ld-prompt-presets'),
+
+    btnGenerate: document.getElementById('ld-btn-generate'),
+    status: document.getElementById('ld-status'),
+    localPreviewRow: document.getElementById('ld-local-preview-row'),
+    btnLocalPreview: document.getElementById('ld-btn-local-preview'),
+
+    resultActions: document.getElementById('ld-result-actions'),
+    btnSave: document.getElementById('ld-btn-save'),
+    downloadLink: document.getElementById('ld-download-link'),
+    saveHint: document.getElementById('ld-save-hint'),
+  };
+
+  let currentRef = null; // { artworkId, localId, sampleKey, title, imageSrc }
+  let savedDrawings = []; // LineDrawingOut[]
+  let activeResultUrl = null; // currently shown line drawing URL (generated blob URL or saved image_path)
+  let activeResultCaption = 'Line Drawing';
+  let activeSavedId = null; // id of selected saved drawing if viewing a saved one
+  let pendingBlob = null; // unsaved generated Blob
+  let pendingBlobUrl = null;
+  let pendingSettings = null;
+  let viewMode = 'side-by-side'; // 'side-by-side' | 'lines' | 'overlay' | 'original'
+  let overlayOpacity = 75;
+  let isGenerating = false;
+
+  const settings = loadSavedSettings();
+
+  function syncPromptPresetPills() {
+    if (!dom.promptPresets) return;
+    const cur = settings.subjectPrompt.trim().toLowerCase();
+    dom.promptPresets.querySelectorAll('.pill').forEach((btn) => {
+      btn.classList.toggle('active', (btn.dataset.prompt || '').trim().toLowerCase() === cur);
+    });
+  }
+
+  function applySettingsToDom() {
+    dom.threshold.value = String(settings.edgeThreshold);
+    dom.thresholdVal.textContent = String(settings.edgeThreshold);
+    dom.focus.value = String(settings.featureFocus);
+    dom.focusVal.textContent = String(settings.featureFocus);
+    dom.thinLines.setAttribute('aria-checked', String(settings.thinLines));
+    dom.thinLines.classList.toggle('checked', settings.thinLines);
+    dom.subject.value = settings.subjectPrompt;
+    syncPromptPresetPills();
+  }
+
+  function revokePendingUrl() {
+    if (pendingBlobUrl) {
+      URL.revokeObjectURL(pendingBlobUrl);
+      pendingBlobUrl = null;
+    }
+  }
+
+  function setStatus(text, kind = '') {
+    dom.status.textContent = text;
+    dom.status.className = `ld-status ${kind}`.trim();
+    dom.status.classList.toggle('hidden', !text);
+  }
+
+  function renderStage() {
+    if (!currentRef) return;
+    const hasResult = Boolean(activeResultUrl);
+
+    dom.refImg.src = currentRef.imageSrc;
+    dom.overlayBaseImg.src = currentRef.imageSrc;
+
+    // Disable result-only modes when no line drawing exists yet
+    dom.modeGroup.querySelectorAll('.seg').forEach((btn) => {
+      const m = btn.dataset.mode;
+      const needsResult = m !== 'original';
+      btn.disabled = needsResult && !hasResult;
+      const effectiveMode = hasResult ? viewMode : 'original';
+      btn.classList.toggle('active', m === effectiveMode);
+    });
+
+    const effectiveMode = hasResult ? viewMode : 'original';
+    dom.overlayOpacityWrap.classList.toggle('hidden', effectiveMode !== 'overlay');
+
+    dom.stageWell.classList.toggle('mode-side-by-side', effectiveMode === 'side-by-side');
+    dom.refPane.classList.toggle('hidden', effectiveMode === 'lines' || effectiveMode === 'overlay');
+    dom.resultPane.classList.toggle('hidden', effectiveMode === 'original' || effectiveMode === 'overlay');
+    dom.overlayPane.classList.toggle('hidden', effectiveMode !== 'overlay');
+    dom.stageHint.classList.toggle('hidden', hasResult);
+
+    if (hasResult) {
+      dom.resultImg.src = activeResultUrl;
+      dom.overlayLinesImg.src = activeResultUrl;
+      dom.overlayLinesImg.style.opacity = String(overlayOpacity / 100);
+      dom.resultCaption.textContent = activeResultCaption;
+      dom.downloadLink.href = activeResultUrl;
+      dom.downloadLink.download = safeDownloadName(currentRef.title);
+    }
+
+    // Show result actions whenever a drawing is displayed (Save enabled only for unsaved blobs)
+    dom.resultActions.classList.toggle('hidden', !hasResult);
+    dom.btnSave.classList.toggle('hidden', !pendingBlob);
+    if (pendingBlob) {
+      dom.btnSave.disabled = false;
+      dom.btnSave.textContent = 'Save to artwork';
+    }
+  }
+
+  function renderSavedStrip() {
+    dom.savedCount.textContent = savedDrawings.length ? `(${savedDrawings.length})` : '';
+    dom.savedList.innerHTML = '';
+
+    if (!savedDrawings.length) {
+      dom.savedList.innerHTML =
+        '<p class="tiny muted ld-saved-empty">No saved line drawings for this artwork yet. Generate one and click <strong>Save to artwork</strong> to keep it here.</p>';
+      return;
+    }
+
+    for (const d of savedDrawings) {
+      const card = document.createElement('div');
+      card.className = `ld-saved-card${activeSavedId === d.id ? ' active' : ''}`;
+      const badge = formatSettingsBadge(d.settings_json);
+
+      card.innerHTML = `
+        <button type="button" class="ld-saved-thumb-btn" title="View this line drawing">
+          <img src="${d.image_path}" alt="Saved line drawing" />
+        </button>
+        <div class="ld-saved-meta">
+          <span class="ld-saved-badge" title="${badge}">${badge || 'Saved guide'}</span>
+          <div class="ld-saved-card-actions">
+            <button type="button" class="ld-icon-btn act-inspect" title="Inspect large">⤢</button>
+            <a class="ld-icon-btn" href="${d.image_path}" download="${safeDownloadName(currentRef?.title)}" title="Download PNG">↓</a>
+            <button type="button" class="ld-icon-btn act-del" title="Delete">&times;</button>
+          </div>
+        </div>
+      `;
+
+      card.querySelector('.ld-saved-thumb-btn').addEventListener('click', () => {
+        activeSavedId = d.id;
+        activeResultUrl = d.image_path;
+        activeResultCaption = badge ? `Saved · ${badge}` : 'Saved Line Drawing';
+        pendingBlob = null;
+        if (viewMode === 'original') viewMode = 'side-by-side';
+        renderStage();
+        renderSavedStrip();
+      });
+
+      card.querySelector('.act-inspect').addEventListener('click', () => {
+        onInspectImage?.(d.image_path, `${currentRef?.title || 'Artwork'} · Line Drawing`);
+      });
+
+      card.querySelector('.act-del').addEventListener('click', async () => {
+        if (!confirm('Delete this saved line drawing?')) return;
+        try {
+          await onDeleteDrawing?.(currentRef, d.id);
+          savedDrawings = savedDrawings.filter((item) => item.id !== d.id);
+          if (activeSavedId === d.id) {
+            activeSavedId = null;
+            if (savedDrawings.length > 0) {
+              const next = savedDrawings[0];
+              activeSavedId = next.id;
+              activeResultUrl = next.image_path;
+              const nextBadge = formatSettingsBadge(next.settings_json);
+              activeResultCaption = nextBadge ? `Saved · ${nextBadge}` : 'Saved Line Drawing';
+            } else {
+              activeResultUrl = null;
+            }
+          }
+          renderStage();
+          renderSavedStrip();
+        } catch (err) {
+          setStatus(`Could not delete: ${err.message}`, 'error');
+        }
+      });
+
+      dom.savedList.appendChild(card);
+    }
+  }
+
+  async function runGenerate() {
+    if (!currentRef || isGenerating) return;
+    isGenerating = true;
+    dom.btnGenerate.disabled = true;
+    dom.localPreviewRow.classList.add('hidden');
+    setStatus('Fetching artwork…', 'busy');
+
+    try {
+      const imgRes = await fetch(currentRef.imageSrc, { credentials: 'same-origin' });
+      if (!imgRes.ok) throw new Error(`Could not fetch artwork image (${imgRes.status}).`);
+      const blob = await imgRes.blob();
+
+      setStatus(
+        settings.subjectPrompt.trim()
+          ? 'Detecting subject & extracting lines…'
+          : 'Extracting full-image lines…',
+        'busy'
+      );
+
+      const t0 = performance.now();
+      const { blob: resultBlob, meta } = await api.generateLineDrawing(blob, {
+        edgeThreshold: settings.edgeThreshold,
+        featureFocus: settings.featureFocus,
+        subjectPrompt: settings.subjectPrompt,
+        thinLines: settings.thinLines,
+      });
+      const elapsedSec = ((meta.elapsedMs ?? (performance.now() - t0)) / 1000).toFixed(2);
+
+      revokePendingUrl();
+      pendingBlob = resultBlob;
+      pendingBlobUrl = URL.createObjectURL(resultBlob);
+      pendingSettings = {
+        edge_threshold: settings.edgeThreshold,
+        feature_focus: settings.featureFocus,
+        thin_lines: settings.thinLines,
+        subject_prompt: settings.subjectPrompt,
+        source: meta.engine || 'onnx-cpu',
+      };
+      activeSavedId = null;
+      activeResultUrl = pendingBlobUrl;
+      activeResultCaption = `Generated · Edge ${settings.edgeThreshold} · Focus ${settings.featureFocus}${
+        settings.thinLines ? ' · Thin' : ''
+      }`;
+      if (viewMode === 'original') viewMode = 'side-by-side';
+
+      let maskNote = ' · full scene';
+      if (meta.usedMask) {
+        maskNote = ` · isolated ${meta.boxes} ${meta.boxes === 1 ? 'subject' : 'subjects'}`;
+      } else if (meta.boxes > 0) {
+        maskNote = ` · matched ${meta.boxes} ${meta.boxes === 1 ? 'subject' : 'subjects'} (full scene)`;
+      } else if (settings.subjectPrompt.trim()) {
+        maskNote = ' · no subject match (showing full scene)';
+      }
+      const cacheNote = meta.cacheHit ? ' (cached)' : '';
+      setStatus(`Done in ${elapsedSec}s${maskNote}${cacheNote}`, 'ok');
+      renderStage();
+      renderSavedStrip();
+    } catch (err) {
+      setStatus(err.message || 'Line drawing generation failed.', 'error');
+      dom.localPreviewRow.classList.remove('hidden');
+    } finally {
+      isGenerating = false;
+      dom.btnGenerate.disabled = false;
+    }
+  }
+
+  async function runLocalPreview() {
+    if (!currentRef || isGenerating) return;
+    isGenerating = true;
+    dom.btnGenerate.disabled = true;
+    dom.btnLocalPreview.disabled = true;
+    setStatus('Tracing edges locally in browser…', 'busy');
+
+    try {
+      const resultBlob = await generateLocalEdgePreviewBlob(currentRef.imageSrc, settings);
+      revokePendingUrl();
+      pendingBlob = resultBlob;
+      pendingBlobUrl = URL.createObjectURL(resultBlob);
+      pendingSettings = {
+        edge_threshold: settings.edgeThreshold,
+        feature_focus: settings.featureFocus,
+        thin_lines: settings.thinLines,
+        subject_prompt: settings.subjectPrompt,
+        source: 'local_preview',
+      };
+      activeSavedId = null;
+      activeResultUrl = pendingBlobUrl;
+      activeResultCaption = `Local preview · Edge ${settings.edgeThreshold} · Focus ${settings.featureFocus}${
+        settings.thinLines ? ' · Thin' : ''
+      }`;
+      if (viewMode === 'original') viewMode = 'side-by-side';
+      setStatus('Showing quick browser edge preview (server line extractor was unavailable).', 'info');
+      renderStage();
+      renderSavedStrip();
+    } catch (err) {
+      setStatus(`Local preview failed: ${err.message}`, 'error');
+    } finally {
+      isGenerating = false;
+      dom.btnGenerate.disabled = false;
+      dom.btnLocalPreview.disabled = false;
+    }
+  }
+
+  async function runSave() {
+    if (!currentRef || !pendingBlob) return;
+    dom.btnSave.disabled = true;
+    dom.btnSave.textContent = 'Saving…';
+
+    try {
+      const saved = await onSaveDrawing(currentRef, pendingBlob, pendingSettings || {});
+      if (saved) {
+        if (saved.artwork_id && !currentRef.artworkId) {
+          currentRef.artworkId = saved.artwork_id;
+        }
+        savedDrawings = [saved, ...savedDrawings.filter((item) => item.id !== saved.id)];
+        pendingBlob = null;
+        revokePendingUrl();
+        activeSavedId = saved.id;
+        activeResultUrl = saved.image_path;
+        const badge = formatSettingsBadge(saved.settings_json);
+        activeResultCaption = badge ? `Saved · ${badge}` : 'Saved Line Drawing';
+        setStatus('Saved to artwork.', 'ok');
+        renderStage();
+        renderSavedStrip();
+      }
+    } catch (err) {
+      setStatus(`Save failed: ${err.message}`, 'error');
+      dom.btnSave.disabled = false;
+      dom.btnSave.textContent = 'Save to artwork';
+    }
+  }
+
+  // Bind control events once
+  applySettingsToDom();
+
+  dom.btnBack.addEventListener('click', () => onBack?.());
+
+  dom.threshold.addEventListener('input', () => {
+    settings.edgeThreshold = Number(dom.threshold.value);
+    dom.thresholdVal.textContent = String(settings.edgeThreshold);
+    persistSettings(settings);
+  });
+
+  dom.focus.addEventListener('input', () => {
+    settings.featureFocus = Number(dom.focus.value);
+    dom.focusVal.textContent = String(settings.featureFocus);
+    persistSettings(settings);
+  });
+
+  dom.thinLines.addEventListener('click', () => {
+    settings.thinLines = !settings.thinLines;
+    dom.thinLines.setAttribute('aria-checked', String(settings.thinLines));
+    dom.thinLines.classList.toggle('checked', settings.thinLines);
+    persistSettings(settings);
+  });
+
+  dom.subject.addEventListener('input', () => {
+    settings.subjectPrompt = dom.subject.value;
+    syncPromptPresetPills();
+    persistSettings(settings);
+  });
+
+  dom.promptPresets?.addEventListener('click', (e) => {
+    const btn = e.target.closest('.pill');
+    if (!btn) return;
+    settings.subjectPrompt = btn.dataset.prompt ?? '';
+    dom.subject.value = settings.subjectPrompt;
+    syncPromptPresetPills();
+    persistSettings(settings);
+  });
+
+  dom.modeGroup.addEventListener('click', (e) => {
+    const btn = e.target.closest('.seg');
+    if (!btn || btn.disabled) return;
+    viewMode = btn.dataset.mode;
+    renderStage();
+  });
+
+  dom.overlayOpacity.addEventListener('input', () => {
+    overlayOpacity = Number(dom.overlayOpacity.value);
+    dom.overlayOpacityVal.textContent = `${overlayOpacity}%`;
+    dom.overlayLinesImg.style.opacity = String(overlayOpacity / 100);
+  });
+
+  dom.btnGenerate.addEventListener('click', runGenerate);
+  dom.btnLocalPreview.addEventListener('click', runLocalPreview);
+  dom.btnSave.addEventListener('click', runSave);
+
+  dom.resultImg.addEventListener('click', () => {
+    if (activeResultUrl) {
+      onInspectImage?.(activeResultUrl, `${currentRef?.title || 'Artwork'} · Line Drawing`);
+    }
+  });
+
+  return {
+    open(ref, drawings = [], { isSignedIn = false } = {}) {
+      revokePendingUrl();
+      currentRef = { ...ref };
+      savedDrawings = Array.isArray(drawings) ? [...drawings] : [];
+      pendingBlob = null;
+      pendingSettings = null;
+      activeSavedId = null;
+      activeResultUrl = null;
+      dom.localPreviewRow.classList.add('hidden');
+      setStatus('');
+
+      dom.refTitle.textContent = currentRef.title || 'Artwork';
+      dom.saveHint.textContent = isSignedIn
+        ? 'Saves directly onto this artwork.'
+        : 'Sign in with Google to persist saved drawings across sessions (saved for this session only while signed out).';
+
+      // Auto-select latest saved drawing if present so user sees it right away
+      if (savedDrawings.length > 0) {
+        const latest = savedDrawings[0];
+        activeSavedId = latest.id;
+        activeResultUrl = latest.image_path;
+        const badge = formatSettingsBadge(latest.settings_json);
+        activeResultCaption = badge ? `Saved · ${badge}` : 'Saved Line Drawing';
+        viewMode = 'side-by-side';
+      } else {
+        viewMode = 'original';
+      }
+
+      renderStage();
+      renderSavedStrip();
+    },
+
+    getCurrentRef() {
+      return currentRef;
+    },
+
+    setSignedIn(isSignedIn) {
+      dom.saveHint.textContent = isSignedIn
+        ? 'Saves directly onto this artwork.'
+        : 'Sign in with Google to persist saved drawings across sessions (saved for this session only while signed out).';
+    },
+  };
+}
