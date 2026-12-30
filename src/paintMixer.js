@@ -81,7 +81,7 @@ export function createPaintMixerController({ mountEl }) {
     opt3Playing: true,
     opt3StageIdx: 0,
     opt3TipOnTip: false,
-    opt3ShowGhosts: true,
+    opt3ShowGhosts: false,
     opt3ShowA1Plate: false,
     opt3CapInstalled: false,
     opt3ManualDrumDeg: null,

@@ -816,7 +816,7 @@ export function createOption3CarouselRenderer({
   const crossGeo = build2020Geometry(250);
   const towerGeo = build2020Geometry(430);
   const topCrossGeo = build2020Geometry(290);
-  const cantGeo = build2020Geometry(205);
+  const cantGeo = build2020Geometry(142);
 
   [-135, 135].forEach((x) => {
     // Base side rails along Z (y=10, top=20)
@@ -868,7 +868,7 @@ export function createOption3CarouselRenderer({
   frameGroup.add(topBar);
 
   const cantArm = new THREE.Mesh(cantGeo, mats.alu);
-  cantArm.position.set(0, 430, -12.5); // spans z=-115..+90
+  cantArm.position.set(0, 422, -44); // spans z=-115..+27, bolts cleanly into rear of topMount
   cantArm.castShadow = true;
   frameGroup.add(cantArm);
 
@@ -1732,16 +1732,9 @@ export function createOption3CarouselRenderer({
     });
   }
 
-  function renderCallouts(callouts) {
-    const w = container.clientWidth || 760;
-    const h = container.clientHeight || 500;
-    overlayEl.innerHTML = callouts.map((c) => {
-      const v = c.worldPos.clone().project(camera);
-      if (v.z < -1 || v.z > 1) return '';
-      const x = Math.max(8, Math.min(w - 236, (v.x * 0.5 + 0.5) * w + 8));
-      const y = Math.max(8, Math.min(h - 32, (-v.y * 0.5 + 0.5) * h - 14));
-      return `<div class="mx-iso-pin pin-${c.kind}" style="left:${x.toFixed(0)}px;top:${y.toFixed(0)}px"><span class="mx-iso-pin-dot"></span><span>${c.label}</span></div>`;
-    }).join('');
+  function renderCallouts() {
+    // Intentionally cleared: floating pills over the 3D canvas obstructed the clutch & drop animation on mobile.
+    overlayEl.innerHTML = '';
   }
 
   // Main 60fps render & kinematics loop
@@ -1961,9 +1954,8 @@ export function createOption3CarouselRenderer({
     camera.position.copy(camAnim.target).addScaledVector(camDir, 900);
     camera.lookAt(camAnim.target);
 
-    // Highlighting & floating callouts
+    // Highlighting (no floating overlay pills over the 3D canvas)
     clearHighlights();
-    const callouts = [];
     const pulse = 0.4 + 0.35 * Math.sin(tElapsed * 6.5);
 
     if (viewState.mode === 'limitations') {
@@ -1971,29 +1963,12 @@ export function createOption3CarouselRenderer({
       if (lim) {
         const col = lim.severity === 'warn' ? 0xf59e0b : 0x38bdf8;
         lim.highlight.forEach((pid) => applyHighlightToPart(pid, col, pulse));
-        const anchorObj = anchors.get(lim.highlight[0]);
-        if (anchorObj) {
-          const wp = new THREE.Vector3();
-          anchorObj.getWorldPosition(wp);
-          callouts.push({ worldPos: wp, kind: lim.severity === 'warn' ? 'warn' : 'info', label: lim.title });
-        }
       }
     } else if (viewState.mode === 'assembly') {
       const st = OPT3_ASSEMBLY_STEPS[viewState.assemblyStepIdx];
       (st?.highlight || []).forEach((pid) => applyHighlightToPart(pid, 0xd49574, 0.38));
     } else if (activeStage) {
       activeStage.focusParts.forEach((pid) => applyHighlightToPart(pid, 0x38bdf8, 0.22));
-      if (springCompMm > 0.5) {
-        const wp = new THREE.Vector3();
-        bendixSpringMesh.getWorldPosition(wp);
-        callouts.push({ worldPos: wp, kind: 'warn', label: `Bendix Spring −${springCompMm.toFixed(1)} mm (Tip-on-Tip Absorbed!)` });
-      } else if (showCapFault) {
-        const wp = new THREE.Vector3();
-        tipCone.getWorldPosition(wp);
-        callouts.push({ worldPos: wp, kind: 'err', label: 'StallGuard Fault: Forgotten Cap!' });
-      } else if (viewState.showGhosts && viewState.manualDrumDeg === null) {
-        callouts.push({ worldPos: new THREE.Vector3(0, 344, R_PITCH), kind: 'info', label: 'ALL 6 heads flush at y=344 mm' });
-      }
     }
 
     if (viewState.selectedPart) applyHighlightToPart(viewState.selectedPart, 0xd49574, 0.28);
@@ -2002,7 +1977,7 @@ export function createOption3CarouselRenderer({
 
     if (now - lastOverlay > 70) {
       lastOverlay = now;
-      renderCallouts(callouts);
+      renderCallouts();
     }
     if (onStateTick && now - lastUiTick > 140) {
       lastUiTick = now;
