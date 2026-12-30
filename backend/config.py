@@ -22,8 +22,8 @@ class Settings(BaseSettings):
     line_drawing_api_url: str = ""
     line_drawing_models_dir: str = ""
     gemini_api_key: str = ""
-    gemini_planner_model: str = "gemini-2.5-pro"
-    gemini_image_fast_model: str = "gemini-2.5-flash-image"
+    gemini_planner_model: str = "gemini-3.1-pro-preview"
+    gemini_image_fast_model: str = "gemini-3.1-flash-image"
     gemini_image_pro_model: str = "gemini-3-pro-image-preview"
     layer_sim_daily_limit: int = 15
 

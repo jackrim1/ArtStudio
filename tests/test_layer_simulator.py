@@ -200,6 +200,40 @@ def test_vlm_analyze_and_peel_unit_with_mock_transport():
     assert "aspect_ratio" in meta
 
 
+def test_vlm_404_retired_model_auto_fallback():
+    painting = _make_synthetic_painting(200, 150)
+    seen_urls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_urls.append(str(request.url))
+        if "gemini-2.5-pro" in str(request.url):
+            return httpx.Response(
+                404,
+                json={"error": {"code": 404, "message": "This model models/gemini-2.5-pro is no longer available."}},
+            )
+        plan = {
+            "artist_summary": "Fallback planner succeeded.",
+            "ground": {"name": "Raw Sienna", "hex": "#C99A6E", "visible_evidence": "Corners"},
+            "stages": [
+                {"stage_index": 0, "title": "Stage 0 · Ground", "technique": "toned_ground", "drying_before": "let_dry"},
+                {"stage_index": 1, "title": "Stage 1 · Wash", "technique": "thin_wash", "drying_before": "wet_on_wet"},
+                {"stage_index": 2, "title": "Stage 2 · Details", "technique": "linear_overstroke", "drying_before": "let_dry", "reverse_peel_prompt": "Remove lines."},
+            ],
+        }
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": json.dumps(plan)}]}}]})
+
+    res = analyze_painting_layers_vlm(
+        painting,
+        api_key="test-key",
+        planner_model="gemini-2.5-pro",
+        target_stages=3,
+        transport=httpx.MockTransport(handler),
+    )
+    assert len(res["stages"]) == 3
+    assert any("gemini-2.5-pro" in u for u in seen_urls)
+    assert any("gemini-3.1-pro-preview" in u for u in seen_urls)
+
+
 def test_layer_plans_full_api_lifecycle_isolation_quota_and_cleanup(test_env, monkeypatch):
     app = test_env["app"]
     client = test_env["client"]

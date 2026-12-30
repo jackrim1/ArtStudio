@@ -449,11 +449,20 @@ def normalize_plan_payload(raw_plan: dict[str, Any], target_stages: int = 5) -> 
     }
 
 
+def _dedupe_models(primary: str, fallbacks: tuple[str, ...]) -> list[str]:
+    ordered: list[str] = []
+    for name in (primary, *fallbacks):
+        clean = name.strip()
+        if clean and clean not in ordered:
+            ordered.append(clean)
+    return ordered
+
+
 def analyze_painting_layers_vlm(
     artwork_rgb: np.ndarray,
     *,
     api_key: str,
-    planner_model: str = "gemini-2.5-pro",
+    planner_model: str = "gemini-3.1-pro-preview",
     target_stages: int = 5,
     swatches: list[dict[str, Any]] | None = None,
     transport: httpx.BaseTransport | None = None,
@@ -522,15 +531,24 @@ def analyze_painting_layers_vlm(
         },
     }
 
-    url = f"{GEMINI_API_BASE}/{planner_model}:generateContent"
     headers = {"x-goog-api-key": api_key.strip(), "Content-Type": "application/json"}
+    candidates = _dedupe_models(
+        planner_model,
+        ("gemini-3.1-pro-preview", "gemini-3.8-flash", "gemini-pro-latest", "gemini-flash-latest"),
+    )
 
-    with httpx.Client(timeout=75.0, transport=transport) as client:
-        res = client.post(url, headers=headers, json=body)
+    res: httpx.Response | None = None
+    with httpx.Client(timeout=120.0, transport=transport) as client:
+        for model_name in candidates:
+            url = f"{GEMINI_API_BASE}/{model_name}:generateContent"
+            res = client.post(url, headers=headers, json=body)
+            if res.status_code != 404:
+                break
 
-    if res.status_code >= 400:
-        detail = res.text[:300]
-        raise LayerSimError(f"Gemini planner failed ({res.status_code}): {detail}")
+    if res is None or res.status_code >= 400:
+        status_code = res.status_code if res is not None else 0
+        detail = res.text[:300] if res is not None else "No response"
+        raise LayerSimError(f"Gemini planner failed ({status_code}): {detail}")
 
     data = res.json()
     try:
@@ -565,7 +583,7 @@ def peel_painting_stage_vlm(
     *,
     ground_hex: str = "#C99A6E",
     api_key: str,
-    image_model: str = "gemini-2.5-flash-image",
+    image_model: str = "gemini-3.1-flash-image",
     transport: httpx.BaseTransport | None = None,
 ) -> tuple[np.ndarray, dict[str, Any]]:
     """
@@ -608,16 +626,26 @@ def peel_painting_stage_vlm(
             "generationConfig": gen_cfg,
         }
 
-    url = f"{GEMINI_API_BASE}/{image_model}:generateContent"
     headers = {"x-goog-api-key": api_key.strip(), "Content-Type": "application/json"}
+    candidates = _dedupe_models(
+        image_model,
+        ("gemini-3-pro-image", "gemini-3.1-flash-image", "gemini-2.5-flash-image"),
+    )
 
+    res: httpx.Response | None = None
     with httpx.Client(timeout=120.0, transport=transport) as client:
-        res = client.post(url, headers=headers, json=_build_body(include_image_config=True))
-        if res.status_code == 400 and "imageConfig" in res.text:
-            res = client.post(url, headers=headers, json=_build_body(include_image_config=False))
+        for model_name in candidates:
+            url = f"{GEMINI_API_BASE}/{model_name}:generateContent"
+            res = client.post(url, headers=headers, json=_build_body(include_image_config=True))
+            if res.status_code == 400 and "imageConfig" in res.text:
+                res = client.post(url, headers=headers, json=_build_body(include_image_config=False))
+            if res.status_code != 404:
+                break
 
-    if res.status_code >= 400:
-        raise LayerSimError(f"Gemini image edit failed ({res.status_code}): {res.text[:300]}")
+    if res is None or res.status_code >= 400:
+        status_code = res.status_code if res is not None else 0
+        detail = res.text[:300] if res is not None else "No response"
+        raise LayerSimError(f"Gemini image edit failed ({status_code}): {detail}")
 
     out_bytes = _extract_inline_image_bytes(res.json())
     edited_rgb = np.array(Image.open(io.BytesIO(out_bytes)).convert("RGB"), dtype=np.uint8)
