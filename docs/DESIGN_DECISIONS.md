@@ -77,10 +77,17 @@ We evaluated four architectures (Swatch-Pin Coach, AI Paint-Over → Deconstruct
 - **Relative SQLite path resolution:** `Settings.resolved_database_url` resolves `sqlite:///./...` relative to `ROOT_DIR` rather than process CWD so `uvicorn` works cleanly from any working directory.
 - **Autosave:** Debounced `1.1s` autosave (`POST /api/studies` on first edit, `PUT /api/studies/{id}` thereafter) paired with a **`Duplicate`** action in **My Works** so users can safely branch experiments into different seasons/lighting without overwriting an earlier study.
 
+### F. Evolution to a Multi-Tool Studio (Artworks 3-Step Pipeline & Paint Mixer Beta)
+The original MVP kept AI generation and physical paint mixing strictly out of scope so the **Photos (Art Tutor)** exercise stayed focused. Once that core loop matured and deployed to `artstudio.cloud`, two separate opt-in workflows were added without altering the manual photo-study experience:
+- **Artworks 3-Step Breakdown (`1. Line Drawing` → `2. Paint-by-Numbers` → `3. Layer Simulator`):** Helps painters dissect *finished artworks* into construction lines (local ONNX Runtime CPU engine), vibrant perceptual colour masses (3-ring OKLab gamut-wheel + Ward RAG), and realistic oil-painting layer progressions (Two-Phase Gemini Vision strategist + geometry-locked reverse peel chain, saved permanently with a bundled `$0` demo). Full ADRs live in **[docs/layer_simulator/DESIGN_DECISIONS.md](layer_simulator/DESIGN_DECISIONS.md)**.
+- **Paint Mixer *(Beta)* (`#/mixer`):** Integrates the automated 6-syringe oil paint dispenser (31-band Kubelka-Munk + Saunderson + CIEDE2000 solver, offline-vendored Three.js Virtual Shed Bench, and outbound Shed Agent) so colour chips from the Layer Simulator link straight to syringe ratios. Full ADRs live in **[docs/paint_mixer/DESIGN_DECISIONS.md](paint_mixer/DESIGN_DECISIONS.md)**.
+
 ---
 
-## 4. Planned Next Steps (Not Yet Implemented)
+## 4. Deployment Status & Future Considerations
 
-- **Branding pass:** Update UI heading/title strings from *Colour Eye* to **Art Studio** (`artstudio.cloud`).
-- **UX rationalisation pass:** Revisit panel layout / collapsible groupings once real painting sessions reveal which controls are used most vs. least.
-- **Production deployment (`artstudio.cloud`):** Swap `DATABASE_URL` to PostgreSQL, `APP_BASE_URL` to `https://artstudio.cloud`, move media storage from local `data/` to Cloudflare R2 / S3, and publish the Google OAuth app out of Testing mode.
+- **Live on Fly.io (`https://artstudio.cloud`):** Deployed single-machine (`--ha=false --remote-only`, `lhr` region) with SQLite + user media on the persistent `artstudio_data` volume (`/app/data`), Google OAuth Sign-In, and Paid Tier 1 `GEMINI_API_KEY` active for Step 3 Layer Simulator.
+- **Future considerations:**
+  - **UX rationalisation pass:** Revisit panel density once real studio sessions show which controls are used most vs. least.
+  - **Multi-node scaling (if ever needed):** Swap `DATABASE_URL` to PostgreSQL and media storage from `/app/data` to Cloudflare R2 / S3 before removing `--ha=false`.
+  - **Paint Mixer v2:** Single-blob motorised convergence once the v1 waiting-palette hardware build is proven.
