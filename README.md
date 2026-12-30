@@ -35,6 +35,10 @@ Rather than generating finished AI paintings *for* you, **Art Studio** trains **
 - **Live Local Studio Guide & 5-Check Critique ([src/studioGuide.js](src/studioGuide.js)):**
   - Zero-API, area-weighted real-time coaching (`Shadow Lift`, `Quiet Grey Balance`, `Edge Separation` via shared-border adjacency, `Warm / Cool Split`, `Dark Anchor & Spark`).
   - Hovering any cue or critique item spotlights the exact shape(s) directly on your canvas and shows inline swatch comparisons.
+- **Automated Oil Paint Mixer *(Beta)* ([backend/mixer_engine.py](backend/mixer_engine.py), [src/paintMixer.js](src/paintMixer.js), [src/mixerIsometric.js](src/mixerIsometric.js)):**
+  - Vectorized 31-band (400–700 nm) **Kubelka-Munk + Saunderson** + **CIEDE2000** + **SciPy SLSQP** pigment recipe solver with reference photo sampling, OKLCH sliders, and gravimetric / tinting / spectral calibration with 1-click rollback.
+  - **Virtual Shed Bench (3D):** Offline-vendored **Three.js** orthographic CAD model of the full 6-channel syringe dispenser (`2020` frame, `TR8×2` leadscrews, `F8-16M` thrust bearings, `BIGTREETECH Manta M8P + CB1 + TMC2209`, `24 V` brick, `0.01 g` pocket scale, `STOP6` arm switch) with live step-through dispensing, 7-step exploded **Assembly Helper**, **Troubleshooting Spotlight**, and click-to-inspect **Part Inspector**.
+  - **Zero-Port-Forwarding Shed Hardware Bridge ([hardware/shed_agent.py](hardware/shed_agent.py)):** Outbound HTTPS shed daemon (`--simulate` or `--moonraker`) plus starter Klipper config ([hardware/klipper/printer.cfg.example](hardware/klipper/printer.cfg.example)).
 - **Google Sign-In, Autosave & `My Works` Gallery ([backend/](backend/), [src/api.js](src/api.js)):**
   - Google OAuth 2.0 login with signed `HttpOnly` cookie sessions.
   - Debounced autosave (`1.1s`) storing study state, custom mixes, merges/splits, uploaded photos, and clean canvas PNG thumbnails.
@@ -55,19 +59,26 @@ FastAPI serves both the JSON/OAuth API (`/api/*`, `/auth/*`) and the vanilla JS 
 │   ├── main.py              # FastAPI app, SessionMiddleware, routers & static mount
 │   ├── config.py            # Typed pydantic-settings config + relative SQLite resolver
 │   ├── db.py                # SQLAlchemy 2.0 engine & per-request get_db dependency
-│   ├── models.py            # User, Study, StyleReference ORM models
+│   ├── models.py            # User, Study, Artwork, LineDrawing & Paint Mixer ORM models
 │   ├── schemas.py           # Pydantic v2 request/response DTOs
 │   ├── auth.py              # Google OAuth 2.0 (Authlib) + get_current_user dependency
+│   ├── mixer_engine.py      # 31-band Kubelka-Munk + Saunderson + CIEDE2000 SLSQP solver
+│   ├── mixer_hardware.py    # Virtual Shed Simulator, Moonraker & Shed Agent adapters
 │   └── routes/
 │       ├── studies.py       # Studies CRUD + Duplicate + thumbnail lifecycle
+│       ├── mixer.py         # Paint Mixer recipes, calibrations, simulator & agent API
 │       └── uploads.py       # Magic-byte image uploads, custom styles & owner-only media
+├── hardware/
+│   ├── shed_agent.py        # Outbound HTTPS shed bridge (--simulate / --moonraker)
+│   └── klipper/             # Starter Manta M8P V2.0 + TMC2209 printer.cfg.example
 ├── tests/                   # pytest suite using FastAPI TestClient & dependency_overrides
 ├── docs/
-│   └── DESIGN_DECISIONS.md  # Full narrative of artistic problem, trade-offs & lessons learned
+│   ├── DESIGN_DECISIONS.md  # Artistic problem, trade-offs & studio history
+│   └── paint_mixer/         # Paint Mixer design history + v1 hardware/software specs
 ├── AGENTS.md                # Quick-start guide & guardrails for future LLMs / AI agents
 ├── index.html               # Single-page studio shell
 ├── styles.css               # Studio-neutral dark-mid grey theme & honeycomb hex palette
-├── assets/                  # Bundled sample photos & London street reference paintings
+├── assets/                  # Bundled sample photos, paintings & vendored Three.js module
 └── src/
     ├── app.js               # Studio state, canvas rendering, mixer, autosave & UI wiring
     ├── api.js               # Thin Fetch wrapper for FastAPI routes
@@ -75,7 +86,9 @@ FastAPI serves both the JSON/OAuth API (`/api/*`, `/auth/*`) and the vanilla JS 
     ├── styleEngine.js       # Reference painting extractor & Season/Light/Overcast palette
     ├── forms.js             # Bilateral smooth, SLIC, Ward RAG, adjacency & 1-stroke split
     ├── semantics.js         # Lazy in-browser SegFormer (ADE20K) semantic class mapper
-    └── studioGuide.js       # Local dynamic guide & 5-check painter critique engine
+    ├── studioGuide.js       # Local dynamic guide & 5-check painter critique engine
+    ├── paintMixer.js        # Paint Mixer (Beta) & Virtual Shed Bench controller
+    └── mixerIsometric.js    # Three.js orthographic CAD 3D machine, assembly & fault view
 ```
 
 ---
@@ -134,4 +147,5 @@ Hosted on **Fly.io** (`artstudio-cloud` in `lhr` / London) with a persistent 1 G
 ## Further Reading
 
 - **[docs/DESIGN_DECISIONS.md](docs/DESIGN_DECISIONS.md)** — Detailed record of the artistic origin, deliberate non-goals, colour science, segmentation evolution, UX lessons, and backend decisions.
+- **[docs/paint_mixer/DESIGN_DECISIONS.md](docs/paint_mixer/DESIGN_DECISIONS.md)** — Paint Mixer (Beta) project history, zero-solder hardware trade-offs, Kubelka-Munk solver, and 3D Virtual Shed Bench engineering notes (alongside the v1 [requirements](docs/paint_mixer/v1_requirements.md), [build & sourcing guide](docs/paint_mixer/v1_build_and_sourcing_guide.md), and [control interface spec](docs/paint_mixer/v1_control_interface_spec.md)).
 - **[AGENTS.md](AGENTS.md)** — Concise codebase contract and invariants for future LLM sessions.

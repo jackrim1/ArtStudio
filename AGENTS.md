@@ -13,7 +13,7 @@ Run from the repo root (`/Users/j/code/colour-eye`):
 - **Run backend tests:** `.venv/bin/pytest -v`
 - **Run migrations:** `.venv/bin/alembic upgrade head`
 - **Create migration after changing `backend/models.py`:** `.venv/bin/alembic revision --autogenerate -m "describe change"`
-- **JS syntax check:** `node --check src/color.js src/styleEngine.js src/semantics.js src/forms.js src/studioGuide.js src/api.js src/paintMixer.js src/app.js`
+- **JS syntax check:** `node --check src/color.js src/styleEngine.js src/semantics.js src/forms.js src/studioGuide.js src/api.js src/mixerIsometric.js src/paintMixer.js src/app.js`
 - **Deploy to Fly.io (`artstudio.cloud`):** `fly deploy --ha=false --remote-only` *(always keep `--ha=false` so SQLite stays on a single machine + `artstudio_data` volume)*
 
 ## Core Invariants (Do Not Break)
@@ -32,7 +32,7 @@ Run from the repo root (`/Users/j/code/colour-eye`):
 - `src/studioGuide.js` — Local area-weighted 5-check painter critique & stage-aware next-step cue.
 - `src/api.js` — Fetch wrapper for FastAPI routes (degrades gracefully if backend is absent).
 - `src/app.js` — Main UI controller, canvas renderer, hexagon palette + `Your Mixes`, 2D OKLCH mixer, debounced autosave, `My Works` modal.
-- `src/paintMixer.js` — Automated oil paint mixer tab, Kubelka-Munk recipe preview, Virtual Shed Bench simulator, syringe rack & calibration UI.
+- `src/paintMixer.js`, `src/mixerIsometric.js` — Automated oil paint mixer tab, Kubelka-Munk recipe preview, 3D isometric animated blueprint/assembly/troubleshooting canvas, Virtual Shed Bench simulator, syringe rack & calibration UI.
 - `backend/mixer_engine.py`, `backend/mixer_hardware.py`, `backend/routes/mixer.py` — NumPy/SciPy Kubelka-Munk + CIEDE2000 solver, virtual shed simulator, calibration fitters, and outbound Shed Agent protocol (`/api/mixer/*`).
 - `hardware/shed_agent.py`, `hardware/klipper/printer.cfg.example` — Standalone shed CB1 outbound agent (`--simulate` & Moonraker) + Manta M8P V2.0 Klipper config template.
 - `backend/config.py`, `backend/db.py`, `backend/models.py`, `backend/schemas.py`, `backend/auth.py`, `backend/routes/*.py`, `backend/main.py` — FastAPI CRUD + Google OAuth backend.

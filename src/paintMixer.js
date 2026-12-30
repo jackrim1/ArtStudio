@@ -1,11 +1,17 @@
 /**
  * Paint Mixer tab controller for Art Studio (artstudio.cloud).
- * Zero-build ES module reusing ./color.js OKLCH math + FastAPI /api/mixer/* backend.
- * Works both signed-in (SQLite persisted + Shed Agent device token) and as an interactive
- * in-memory guest simulator before signing in.
+ * Zero-build ES module reusing ./color.js OKLCH math + FastAPI /api/mixer/* backend
+ * + Three.js CAD Isometric 3D machine (./mixerIsometric.js) unified with the Virtual Shed Bench.
  */
 
 import { hexToOklch, oklchToHex } from './color.js';
+import {
+  ASSEMBLY_STEPS,
+  BENCH_PROCESS_STAGES,
+  FAULT_SCENARIOS,
+  PART_CATALOG,
+  createIsometricBlueprintRenderer,
+} from './mixerIsometric.js';
 import * as api from './api.js';
 
 function esc(str) {
@@ -31,7 +37,7 @@ export function createPaintMixerController({ mountEl }) {
     illuminant: 'D65',
     recipe: null,
     activeSession: null,
-    banner: null, // { kind: 'ok'|'warn'|'err', text: string }
+    banner: null,
     freshToken: null,
     config: null,
     pigments: [],
@@ -45,10 +51,34 @@ export function createPaintMixerController({ mountEl }) {
     abortLocal: false,
     samplerImage: null,
     samplerAperture: 5,
+
+    // Unified Virtual Shed Bench + 3D Isometric Accompaniment state
+    isoMode: 'bench', // 'bench' | 'assembly' | 'troubleshoot'
+    isoCamera: 'whole', // 'whole' | 'cassette' | 'electronics'
+    isoChannelIdx: 0,
+    isoAssemblyStep: 0,
+    isoExplode: 0.0,
+    isoFaultId: 'forgotten_cap',
+    isoSelectedPart: null,
+
+    // Interactive Step-Through Runner on Virtual Shed Bench
+    benchRunMode: 'step', // 'step' | 'continuous'
+    stepQueue: [], // [{ stageId, channelId?, channelIdx?, item?, label, camera }]
+    stepCursor: -1,
+    stepAutoFollowCam: true,
+    stepWifiDroppedMidway: false,
   };
+
+  let isoRenderer = null;
+  let isoHostEl = null;
 
   function setBanner(kind, text) {
     mState.banner = text ? { kind, text } : null;
+  }
+
+  function pushLocalWireLog(dir, msg) {
+    if (!mState.config) return;
+    mState.config.wire_log = [...(mState.config.wire_log || []), { ts: nowHms(), dir, msg }].slice(-60);
   }
 
   function applyStatePayload(data) {
@@ -87,7 +117,7 @@ export function createPaintMixerController({ mountEl }) {
         try {
           const data = await api.fetchMixerBootstrap();
           applyStatePayload(data);
-          render();
+          refreshUI();
         } catch {
           // ignore transient poll hiccup
         }
@@ -111,7 +141,7 @@ export function createPaintMixerController({ mountEl }) {
     } catch (err) {
       setBanner('err', err.message || 'Could not solve colour recipe.');
     }
-    render();
+    refreshUI();
   }
 
   function schedulePreview(delay = 140) {
@@ -119,20 +149,230 @@ export function createPaintMixerController({ mountEl }) {
     mState.previewTimer = setTimeout(() => refreshPreview(), delay);
   }
 
-  // Interactive visual animation of the 4-phase paste cycle in the browser
+  // --- Step-Through Bench Process Engine (Drives Both Bench Controls & 3D Isometric Model!) ---
+
+  function buildBenchStepQueue() {
+    const items = (mState.recipe?.items || []).filter((it) => Number(it.volume_ml) > 0);
+    const steps = [
+      { stageId: 'wifi', label: '1. Receive Wi-Fi Command', camera: 'electronics', channelIdx: 0 },
+      { stageId: 'power', label: '2. Energize 24V & TMC2209', camera: 'electronics', channelIdx: 0 },
+    ];
+    let n = 3;
+    items.forEach((it) => {
+      const chIdx = Math.max(0, mState.channels.findIndex((c) => c.id === it.channel_id));
+      steps.push({
+        stageId: 'priming',
+        label: `${n++}. ${it.channel_label} Prime (+0.8 mm)`,
+        camera: 'cassette',
+        channelId: it.channel_id,
+        channelIdx: chIdx,
+        item: it,
+      });
+      steps.push({
+        stageId: 'extruding',
+        label: `${n++}. ${it.channel_label} Extrude (${Number(it.volume_ml).toFixed(2)} mL)`,
+        camera: 'cassette',
+        channelId: it.channel_id,
+        channelIdx: chIdx,
+        item: it,
+      });
+      steps.push({
+        stageId: 'dwelling',
+        label: `${n++}. ${it.channel_label} Dwell (450 ms)`,
+        camera: 'cassette',
+        channelId: it.channel_id,
+        channelIdx: chIdx,
+        item: it,
+      });
+      steps.push({
+        stageId: 'retracting',
+        label: `${n++}. ${it.channel_label} Anti-Ooze Retract`,
+        camera: 'cassette',
+        channelId: it.channel_id,
+        channelIdx: chIdx,
+        item: it,
+      });
+    });
+    steps.push({ stageId: 'waiting', label: `${n}. Waiting on Palette Tray`, camera: 'whole', channelIdx: 0 });
+    return steps;
+  }
+
+  function clearChannelPhases() {
+    mState.channels.forEach((c) => {
+      if (c.phase !== 'fault') c.phase = 'idle';
+    });
+  }
+
+  function startBenchStepThrough() {
+    const cfg = mState.config;
+    if (!cfg.wifi_online) {
+      setBanner('err', 'Shed Wi-Fi is OFFLINE! Look at the flashing red antenna on the 3D machine — click Restore Wi-Fi to run.');
+      mState.isoMode = 'troubleshoot';
+      mState.isoFaultId = 'wifi_drop';
+      mState.isoCamera = 'electronics';
+      syncIsoState();
+      refreshUI();
+      return;
+    }
+    if (cfg.shed_armed_state !== 'armed') {
+      setBanner('warn', `Shed is currently "${cfg.shed_armed_state}". Press the green STOP6 Arm Button on the bench first.`);
+      refreshUI();
+      return;
+    }
+    if (!mState.recipe?.items?.length) {
+      setBanner('warn', 'No active channels in the current colour recipe.');
+      refreshUI();
+      return;
+    }
+
+    mState.isoMode = 'bench';
+    mState.stepQueue = buildBenchStepQueue();
+    mState.stepCursor = -1;
+    mState.stepWifiDroppedMidway = false;
+    mState.channels.forEach((c) => {
+      c.phase = 'idle';
+    });
+    cfg.shed_armed_state = 'dispensing';
+    setBanner('ok', `Step-Through started for ${mState.recipe.target_hex} (${mState.recipe.requested_volume_ml} mL). Click "Next Step →" to walk every physical phase.`);
+    advanceBenchStep();
+  }
+
+  function advanceBenchStep() {
+    if (!mState.stepQueue.length) {
+      startBenchStepThrough();
+      return;
+    }
+    const nextIdx = mState.stepCursor + 1;
+    if (nextIdx >= mState.stepQueue.length) {
+      mState.stepCursor = -1;
+      mState.stepQueue = [];
+      clearChannelPhases();
+      syncIsoState();
+      refreshUI();
+      return;
+    }
+
+    const step = mState.stepQueue[nextIdx];
+    const cfg = mState.config;
+    clearChannelPhases();
+
+    // Check Wi-Fi online during initial command stage
+    if (step.stageId === 'wifi' && !cfg.wifi_online) {
+      setBanner('err', 'Wi-Fi offline — shed antenna cannot receive the command!');
+      mState.isoMode = 'troubleshoot';
+      mState.isoFaultId = 'wifi_drop';
+      mState.isoCamera = 'electronics';
+      syncIsoState();
+      refreshUI();
+      return;
+    }
+
+    mState.stepCursor = nextIdx;
+    mState.isoChannelIdx = step.channelIdx ?? 0;
+    if (mState.stepAutoFollowCam) {
+      mState.isoCamera = step.camera;
+    }
+
+    const ch = step.channelId ? mState.channels.find((c) => c.id === step.channelId) : null;
+
+    if (step.stageId === 'wifi') {
+      pushLocalWireLog('TX', `HTTPS -> CB1: DISPENSE_JOB target=${mState.recipe.target_hex} vol=${mState.recipe.requested_volume_ml}mL`);
+    } else if (step.stageId === 'power') {
+      pushLocalWireLog('TX', 'Manta M8P: 24V DCIN OK -> TMC2209 UART run_current=0.90A');
+    } else if (ch && step.stageId === 'priming') {
+      ch.phase = 'priming';
+      pushLocalWireLog('TX', `DISPENSE_CHANNEL ${ch.label} PRIME_MM=${ch.prime_mm}`);
+      // Live forgotten-cap StallGuard fault right during step-through!
+      if (ch.cap_installed) {
+        ch.phase = 'fault';
+        cfg.shed_armed_state = 'fault';
+        const msg = `StallGuard Fault on ${ch.label}: Forgotten crimson tip cap blocked extrusion! Pressure relieved.`;
+        pushLocalWireLog('ERR', msg);
+        setBanner('err', msg);
+        mState.stepQueue = [];
+        mState.stepCursor = -1;
+        mState.isoMode = 'troubleshoot';
+        mState.isoFaultId = 'forgotten_cap';
+        mState.isoCamera = 'cassette';
+        syncIsoState();
+        refreshUI();
+        return;
+      }
+    } else if (ch && step.stageId === 'extruding') {
+      ch.phase = 'extruding';
+      const vol = Number(step.item.volume_ml);
+      const stroke = Number(step.item.stroke_mm);
+      ch.current_position_mm = Number(Math.min(ch.max_stroke_mm, ch.current_position_mm + stroke).toFixed(3));
+      const used = Math.max(0, (ch.current_position_mm - ch.primed_origin_mm) * ch.ml_per_mm);
+      ch.remaining_ml = Number(Math.max(0, ch.syringe_capacity_ml - used).toFixed(3));
+      ch.remaining_pct = Number(Math.max(0, Math.min(100, (ch.remaining_ml / ch.syringe_capacity_ml) * 100)).toFixed(1));
+      cfg.palette_blobs = [
+        ...(cfg.palette_blobs || []),
+        {
+          channel_label: ch.label,
+          position: ch.position,
+          pigment_name: step.item.pigment_name,
+          hex: step.item.display_hex,
+          volume_ml: Number(vol.toFixed(3)),
+          dispensed_at: nowHms(),
+        },
+      ].slice(-18);
+      pushLocalWireLog('RX', `${ch.label} EXTRUDE ${vol.toFixed(3)} mL (${stroke.toFixed(2)} mm) -> mound deposited on tray`);
+    } else if (ch && step.stageId === 'dwelling') {
+      ch.phase = 'dwelling';
+      if (!cfg.wifi_online) mState.stepWifiDroppedMidway = true;
+      pushLocalWireLog('RX', `${ch.label} DWELL ${ch.dwell_ms} ms (barrel pressure equalizing)`);
+    } else if (ch && step.stageId === 'retracting') {
+      ch.phase = 'retracting';
+      if (!cfg.wifi_online) mState.stepWifiDroppedMidway = true;
+      pushLocalWireLog('RX', `${ch.label} RETRACT -${ch.retract_mm} mm (anti-ooze cutoff, hold_current -> 0A)`);
+      if (mState.stepWifiDroppedMidway) {
+        const msg = `Wi-Fi dropped mid-job — ${ch.label} safely completed on-device anti-ooze retraction and halted remaining channels!`;
+        pushLocalWireLog('SYS', msg);
+        setBanner('warn', msg);
+        cfg.shed_armed_state = 'fault';
+        mState.stepQueue = [];
+        mState.stepCursor = -1;
+        syncIsoState();
+        refreshUI();
+        return;
+      }
+    } else if (step.stageId === 'waiting') {
+      cfg.shed_armed_state = 'waiting_on_palette';
+      pushLocalWireLog('SYS', 'All active channels complete -> Mix Waiting on 4–6 mm Palette Tray; agent sleeping.');
+      setBanner('ok', 'Step-Through complete! All measured blobs are sitting on the neutral grey tray.');
+    }
+
+    syncIsoState();
+    refreshUI();
+  }
+
+  function resetBenchStepThrough() {
+    mState.stepQueue = [];
+    mState.stepCursor = -1;
+    mState.stepWifiDroppedMidway = false;
+    mState.channels.forEach((c) => {
+      c.phase = 'idle';
+    });
+    if (mState.config && (mState.config.shed_armed_state === 'dispensing' || mState.config.shed_armed_state === 'fault')) {
+      mState.config.shed_armed_state = 'armed';
+    }
+    syncIsoState();
+    refreshUI();
+  }
+
+  // --- Continuous Dispense Animation ---
+
   async function animateLocalSimDispense(mode = 'remote_tray', stepOnly = false) {
     const cfg = mState.config;
     if (!cfg.wifi_online) {
       setBanner('err', 'Simulated shed Wi-Fi is offline. Restore Wi-Fi in Virtual Shed Bench.');
-      render();
+      refreshUI();
       return;
     }
     if (mode === 'remote_tray' && cfg.shed_armed_state !== 'armed') {
-      setBanner(
-        'warn',
-        `Shed is not armed for remote dispensing (state: ${cfg.shed_armed_state}). Uncap syringes, seat waiting tray, and click Arm Shed.`
-      );
-      render();
+      setBanner('warn', `Shed is not armed for remote dispensing (state: ${cfg.shed_armed_state}). Press STOP6 Arm Shed first.`);
+      refreshUI();
       return;
     }
     if (!mState.recipe?.items?.length) return;
@@ -153,64 +393,56 @@ export function createPaintMixerController({ mountEl }) {
       dispensed_at: null,
     };
     mState.activeSession = simSession;
-    render();
+    refreshUI();
 
     const speed = Math.max(0.5, Number(cfg.speed_multiplier || 3.0));
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms / speed));
     const targetItems = stepOnly ? [items[0]] : items;
 
     for (const item of targetItems) {
-      const ch = mState.channels.find((c) => c.id === item.channel_id);
+      const chIdx = mState.channels.findIndex((c) => c.id === item.channel_id);
+      const ch = mState.channels[chIdx];
       if (!ch) continue;
-      const log = (dir, msg) => {
-        cfg.wire_log = [...(cfg.wire_log || []), { ts: nowHms(), dir, msg }].slice(-60);
-      };
-      log(
+      mState.isoChannelIdx = Math.max(0, chIdx);
+      pushLocalWireLog(
         'TX',
         `DISPENSE_CHANNEL CHANNEL=${ch.driver_axis_key} PRIME=${ch.prime_mm} EXTRUDE=${item.stroke_mm} DWELL=${ch.dwell_ms} RETRACT=${ch.retract_mm}`
       );
 
-      // Phase 1: Priming
       ch.phase = 'priming';
       item.dispense_status = 'priming';
-      render();
-      await sleep(360);
-      if (mState.abortLocal) {
-        return finishLocalAbort(simSession, ch, item, log);
-      }
+      syncIsoState('priming');
+      refreshUI();
+      await sleep(380);
+      if (mState.abortLocal) return finishLocalAbort(simSession, ch, item);
 
-      // Forgotten-cap StallGuard fault check
       if (ch.cap_installed) {
         ch.phase = 'fault';
         item.dispense_status = 'faulted';
         simSession.status = 'faulted';
         simSession.fault_message = `Blocked nozzle / forgotten tip cap detected by StallGuard on ${ch.label}! Pressure relieved.`;
         cfg.shed_armed_state = 'fault';
-        log('RX', `FAULT StallGuard spike on ${ch.label} — cap installed!`);
+        pushLocalWireLog('ERR', `FAULT StallGuard spike on ${ch.label} — cap installed!`);
         mState.dispensingLocal = false;
+        mState.isoMode = 'troubleshoot';
+        mState.isoFaultId = 'forgotten_cap';
         setBanner('err', simSession.fault_message);
-        render();
+        syncIsoState(null);
+        refreshUI();
         return;
       }
 
-      // Phase 2: Extruding
       ch.phase = 'extruding';
       item.dispense_status = 'extruding';
-      render();
-      await sleep(550);
-      if (mState.abortLocal) {
-        return finishLocalAbort(simSession, ch, item, log);
-      }
+      syncIsoState('extruding');
+      refreshUI();
+      await sleep(600);
+      if (mState.abortLocal) return finishLocalAbort(simSession, ch, item);
 
-      ch.current_position_mm = Number(
-        Math.min(ch.max_stroke_mm, ch.current_position_mm + item.stroke_mm).toFixed(3)
-      );
+      ch.current_position_mm = Number(Math.min(ch.max_stroke_mm, ch.current_position_mm + item.stroke_mm).toFixed(3));
       const used = Math.max(0, (ch.current_position_mm - ch.primed_origin_mm) * ch.ml_per_mm);
       ch.remaining_ml = Number(Math.max(0, ch.syringe_capacity_ml - used).toFixed(3));
-      ch.remaining_pct = Number(
-        Math.max(0, Math.min(100, (ch.remaining_ml / ch.syringe_capacity_ml) * 100)).toFixed(1)
-      );
-
+      ch.remaining_pct = Number(Math.max(0, Math.min(100, (ch.remaining_ml / ch.syringe_capacity_ml) * 100)).toFixed(1));
       cfg.palette_blobs = [
         ...(cfg.palette_blobs || []),
         {
@@ -223,18 +455,18 @@ export function createPaintMixerController({ mountEl }) {
         },
       ].slice(-18);
 
-      // Phase 3: Dwell
       ch.phase = 'dwelling';
       item.dispense_status = 'dwelling';
-      render();
-      await sleep(320);
+      syncIsoState('dwelling');
+      refreshUI();
+      await sleep(340);
 
-      // Phase 4: Atomic Anti-Ooze Retract (completes even if Wi-Fi dropped!)
       const droppedMidMove = !cfg.wifi_online;
       ch.phase = 'retracting';
       item.dispense_status = 'retracting';
-      render();
-      await sleep(260);
+      syncIsoState('retracting');
+      refreshUI();
+      await sleep(280);
 
       ch.phase = 'idle';
       item.dispense_status = 'completed';
@@ -243,15 +475,16 @@ export function createPaintMixerController({ mountEl }) {
         simSession.status = 'faulted';
         simSession.fault_message = `Wi-Fi dropped mid-dispense — ${ch.label} completed local anti-ooze retract safely; remaining channels halted.`;
         cfg.shed_armed_state = 'fault';
-        log('SYS', simSession.fault_message);
+        pushLocalWireLog('SYS', simSession.fault_message);
         mState.dispensingLocal = false;
         setBanner('warn', simSession.fault_message);
-        render();
+        syncIsoState(null);
+        refreshUI();
         return;
       }
 
-      log('RX', `OK ${ch.label} COMPLETE pos=${ch.current_position_mm}mm remaining=${ch.remaining_ml}mL`);
-      render();
+      pushLocalWireLog('RX', `OK ${ch.label} COMPLETE pos=${ch.current_position_mm}mm remaining=${ch.remaining_ml}mL`);
+      refreshUI();
     }
 
     mState.dispensingLocal = false;
@@ -261,20 +494,22 @@ export function createPaintMixerController({ mountEl }) {
     if (!mState.authenticated) {
       mState.sessions = [simSession, ...mState.sessions].slice(0, 20);
     }
+    syncIsoState('waiting');
     setBanner('ok', 'Dispense complete — measured oil paint is waiting on the 4–6 mm palette tray.');
-    render();
+    refreshUI();
   }
 
-  function finishLocalAbort(simSession, ch, item, log) {
+  function finishLocalAbort(simSession, ch, item) {
     ch.phase = 'idle';
     item.dispense_status = 'aborted';
     simSession.status = 'aborted';
     simSession.fault_message = 'Stopped via Emergency Stop.';
     mState.config.shed_armed_state = 'disarmed';
-    log('RX', 'ABORTED — pressure relieved');
+    pushLocalWireLog('RX', 'ABORTED — pressure relieved');
     mState.dispensingLocal = false;
+    syncIsoState(null);
     setBanner('err', 'EMERGENCY STOP triggered — motion halted and pressure relieved.');
-    render();
+    refreshUI();
   }
 
   async function handleDispense(mode = 'remote_tray') {
@@ -284,23 +519,19 @@ export function createPaintMixerController({ mountEl }) {
       return;
     }
 
-    // When signed in + simulator mode, animate locally AND persist cleanly to backend!
     if (mState.config?.adapter_type === 'simulator') {
       const prevCapState = mState.channels.some((c) => c.cap_installed);
       const prevWifi = mState.config.wifi_online;
       if (prevWifi && mState.config.shed_armed_state === 'armed') {
         await animateLocalSimDispense(mode, mode === 'stepped');
         if (mState.abortLocal) {
-          const st = await api.abortMixerHardware();
-          applyStatePayload(st);
-          render();
+          applyStatePayload(await api.abortMixerHardware());
+          refreshUI();
           return;
         }
-        // Reset local state before committing authoritative server session if no mid-move drop
         if (!mState.config.wifi_online) return;
       }
       try {
-        // Restore armed if local animation already flipped it, so backend accepts commit
         if (mState.config.shed_armed_state === 'waiting_on_palette' && !prevCapState) {
           await api.armMixerShed();
         }
@@ -313,19 +544,17 @@ export function createPaintMixerController({ mountEl }) {
         });
         mState.activeSession = res.session;
         applyStatePayload(res.state);
-        if (res.session.status === 'faulted') {
-          setBanner('err', res.session.fault_message || 'Dispense faulted.');
-        } else {
-          setBanner('ok', 'Dispense recorded — waiting on shed palette tray.');
-        }
+        setBanner(
+          res.session.status === 'faulted' ? 'err' : 'ok',
+          res.session.status === 'faulted' ? res.session.fault_message : 'Dispense recorded — waiting on shed palette tray.'
+        );
       } catch (err) {
         setBanner('err', err.message || 'Dispense failed.');
       }
-      render();
+      refreshUI();
       return;
     }
 
-    // Shed Agent or Direct Moonraker mode (signed in)
     try {
       const res = await api.createMixerSession({
         target_hex: mState.targetHex,
@@ -339,21 +568,22 @@ export function createPaintMixerController({ mountEl }) {
       setBanner(
         'ok',
         res.session.status === 'queued_for_agent'
-          ? `Job #${res.session.id} queued for outbound Shed Agent — polling for progress…`
+          ? `Job #${res.session.id} queued for outbound Shed Agent — polling for live progress…`
           : `Dispense finished (${res.session.status}).`
       );
     } catch (err) {
       setBanner('err', err.message || 'Could not dispense.');
     }
-    render();
+    refreshUI();
   }
 
   async function handleEmergencyStop() {
     mState.abortLocal = true;
+    mState.stepQueue = [];
+    mState.stepCursor = -1;
     if (mState.authenticated) {
       try {
-        const st = await api.abortMixerHardware();
-        applyStatePayload(st);
+        applyStatePayload(await api.abortMixerHardware());
       } catch (err) {
         setBanner('err', err.message);
       }
@@ -362,13 +592,35 @@ export function createPaintMixerController({ mountEl }) {
       mState.channels.forEach((c) => {
         c.phase = 'idle';
       });
-      mState.config.wire_log = [
-        ...(mState.config.wire_log || []),
-        { ts: nowHms(), dir: 'TX', msg: 'PRIORITY ABORT / M112 (Emergency Stop)' },
-      ].slice(-60);
+      pushLocalWireLog('TX', 'PRIORITY ABORT / M112 (Emergency Stop)');
     }
+    syncIsoState(null);
     setBanner('err', 'EMERGENCY STOP sent — all steppers halted and shed disarmed.');
-    render();
+    refreshUI();
+  }
+
+  function syncIsoState(stageOverride = undefined) {
+    if (!isoRenderer) return;
+    const currentStep = mState.stepCursor >= 0 ? mState.stepQueue[mState.stepCursor] : null;
+    const stageId = stageOverride !== undefined ? stageOverride : (currentStep?.stageId || null);
+    isoRenderer.sync({
+      mode: mState.isoMode,
+      cameraPreset: mState.isoCamera,
+      stageId,
+      activeChannelIdx: mState.isoChannelIdx,
+      assemblyStepIdx: mState.isoAssemblyStep,
+      explode: mState.isoExplode,
+      faultId: mState.isoFaultId,
+      selectedPart: mState.isoSelectedPart,
+    });
+  }
+
+  function destroyIso() {
+    if (isoRenderer) {
+      isoRenderer.destroy();
+      isoRenderer = null;
+      isoHostEl = null;
+    }
   }
 
   // --- Render Helpers ---
@@ -414,14 +666,14 @@ export function createPaintMixerController({ mountEl }) {
           ${
             mState.authenticated
               ? 'Defaulting to Virtual Shed Simulator mode until you pair your shed machine.'
-              : 'Try live Kubelka-Munk recipes and the Virtual Shed Bench right now; sign in with Google to save calibrations and pair hardware.'
+              : 'Try live Kubelka-Munk recipes and the 3D Virtual Shed Bench right now; sign in with Google to save calibrations and pair hardware.'
           }
         </span>
       </div>
       <div class="mx-topbar">
         <div class="mx-subtabs">
           <button type="button" class="pill ${mState.subTab === 'studio' ? 'active' : ''}" data-mx-subtab="studio">Studio Mixer</button>
-          <button type="button" class="pill ${mState.subTab === 'simulator' ? 'active' : ''}" data-mx-subtab="simulator">Virtual Shed Bench</button>
+          <button type="button" class="pill ${mState.subTab === 'simulator' ? 'active' : ''}" data-mx-subtab="simulator">Virtual Shed Bench (3D)</button>
           <button type="button" class="pill ${mState.subTab === 'rack' ? 'active' : ''}" data-mx-subtab="rack">Syringe Rack</button>
           <button type="button" class="pill ${mState.subTab === 'calibration' ? 'active' : ''}" data-mx-subtab="calibration">Calibration</button>
           <button type="button" class="pill ${mState.subTab === 'recipes' ? 'active' : ''}" data-mx-subtab="recipes">Saved (${mState.sessions.length})</button>
@@ -441,94 +693,253 @@ export function createPaintMixerController({ mountEl }) {
             </div>`
           : ''
       }
-      ${
-        mState.banner
-          ? `<div class="mx-banner mx-banner-${esc(mState.banner.kind)}"><span>${esc(mState.banner.text)}</span></div>`
-          : ''
-      }
+      ${mState.banner ? `<div class="mx-banner mx-banner-${esc(mState.banner.kind)}"><span>${esc(mState.banner.text)}</span></div>` : ''}
     `;
   }
 
-  function renderVirtualBench(compact = false) {
-    const cfg = mState.config;
-    const blobs = cfg.palette_blobs || [];
-    const syringes = mState.channels
-      .map((ch) => {
-        const fill = Math.max(0, Math.min(100, Number(ch.remaining_pct || 0)));
-        const phase = ch.phase || 'idle';
-        return `
-          <div class="mx-syr-card phase-${esc(phase)}">
-            <div class="mx-syr-head">
-              <strong>${esc(ch.label)}</strong>
-              <span class="mx-phase">${esc(phase)}</span>
-            </div>
-            <div class="mx-barrel ${compact ? 'compact' : ''}">
-              <div class="mx-plunger" style="height:${(100 - fill).toFixed(1)}%"><div class="mx-rod"></div></div>
-              <div class="mx-paint" style="height:${fill.toFixed(1)}%; background:${ch.enabled ? esc(ch.pigment?.display_hex || '#555') : '#292a2e'}">
-                <div class="mx-stopper"></div>
-              </div>
-            </div>
-            <div class="mx-nozzle ${ch.cap_installed ? 'capped' : ''}"></div>
-            ${ch.cap_installed ? '<span class="mx-cap-flag">CAP ON</span>' : ''}
-            <div class="mx-syr-meta">
-              <div class="mx-syr-ci">${esc(ch.pigment?.colour_index || '—')}</div>
-              <div>${Number(ch.remaining_ml || 0).toFixed(1)} mL</div>
-            </div>
+  function renderBenchSideInspector() {
+    const part = mState.isoSelectedPart ? PART_CATALOG[mState.isoSelectedPart] : null;
+    const partCard = part
+      ? `
+      <div class="mx-iso-part-card">
+        <div class="mx-card-head" style="margin-bottom:4px">
+          <h4>Part Inspector: ${esc(part.name)}</h4>
+          <div class="mx-btn-row">
             ${
-              compact
-                ? ''
-                : `<button type="button" class="btn btn-xs ${ch.cap_installed ? 'mx-btn-danger' : 'btn-subtle'} mx-cap-btn" data-mx-cap="${ch.id}">
-                    ${ch.cap_installed ? 'Remove Cap' : 'Put Cap On'}
-                  </button>`
+              part.faultId
+                ? `<button type="button" class="btn btn-xs btn-subtle" id="mx-iso-jump-fault" data-fault="${esc(part.faultId)}">Troubleshoot →</button>`
+                : ''
             }
-          </div>`;
-      })
+            <button type="button" class="btn btn-xs btn-subtle" id="mx-iso-clear-sel">Clear</button>
+          </div>
+        </div>
+        <p class="tiny" style="margin:0 0 4px 0"><strong>Hardware:</strong> ${esc(part.spec)}</p>
+        <p class="tiny muted" style="margin:0">${esc(part.role)}</p>
+      </div>`
+      : `
+      <div class="mx-iso-part-card">
+        <h4 style="margin:0 0 4px 0">Part Inspector</h4>
+        <p class="tiny muted" style="margin:0">Click any physical component on the 3D machine (NEMA 17, F8-16M bearing, syringe, Manta M8P, scale, or STOP6 button) to inspect its hardware spec and jump straight to troubleshooting.</p>
+      </div>`;
+
+    if (mState.isoMode === 'assembly') {
+      const st = ASSEMBLY_STEPS[mState.isoAssemblyStep];
+      const dots = ASSEMBLY_STEPS.map(
+        (s, i) =>
+          `<button type="button" class="mx-step-dot ${i === mState.isoAssemblyStep ? 'active' : ''}" data-iso-astep="${i}">${s.stepNum}</button>`
+      ).join('');
+      return `
+        <div class="mx-card mx-iso-side">
+          <div class="mx-card-head">
+            <h3>Assembly Helper (Step ${st.stepNum}/${ASSEMBLY_STEPS.length})</h3>
+            <div class="mx-btn-row">
+              <button type="button" class="btn btn-xs btn-subtle" id="mx-iso-aprev">← Prev</button>
+              <button type="button" class="btn btn-xs btn-accent" id="mx-iso-anext">Next →</button>
+            </div>
+          </div>
+          <div class="mx-step-dots">${dots}</div>
+          <label class="mx-slider-row" style="margin:6px 0">
+            <span>Exploded 3D View <strong class="mono" id="mx-iso-explode-val">${Math.round(mState.isoExplode * 100)}%</strong></span>
+            <input id="mx-iso-explode" type="range" min="0" max="1" step="0.05" value="${mState.isoExplode.toFixed(2)}" />
+          </label>
+          <h4 class="mx-iso-step-title">${esc(st.title)}</h4>
+          <div class="mx-iso-parts-list">
+            <div class="tiny muted">Parts for this step:</div>
+            <ul>${st.parts.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>
+          </div>
+          <p class="tiny" style="margin:4px 0"><strong>Tool:</strong> ${esc(st.tool)}</p>
+          <div class="mx-iso-mech-note"><strong>Build tip:</strong> ${esc(st.tip)}</div>
+          ${partCard}
+        </div>`;
+    }
+
+    if (mState.isoMode === 'troubleshoot') {
+      const f = FAULT_SCENARIOS.find((x) => x.id === mState.isoFaultId) || FAULT_SCENARIOS[0];
+      const liveAlerts = [];
+      if (!mState.config.wifi_online) liveAlerts.push('Wi-Fi OFFLINE');
+      mState.channels.forEach((c) => {
+        if (c.cap_installed) liveAlerts.push(`${c.label} Cap ON`);
+      });
+      if (mState.config.shed_armed_state === 'fault') liveAlerts.push('Active Fault');
+
+      const list = FAULT_SCENARIOS.map(
+        (sc) =>
+          `<button type="button" class="mx-fault-item ${sc.id === f.id ? 'active' : ''} sev-${esc(sc.severity)}" data-iso-fault="${esc(sc.id)}">${esc(sc.title)}</button>`
+      ).join('');
+
+      return `
+        <div class="mx-card mx-iso-side">
+          <h3>Troubleshooting Spotlight</h3>
+          ${
+            liveAlerts.length
+              ? `<div class="mx-banner mx-banner-err"><strong>Live alerts:</strong> ${liveAlerts.map(esc).join(' · ')}</div>`
+              : '<p class="tiny muted" style="margin:0">Pick any symptom to pulse the faulty physical component(s) in 3D.</p>'
+          }
+          <div class="mx-fault-list">${list}</div>
+          <div class="mx-iso-fault-detail">
+            <h4>${esc(f.title)}</h4>
+            <p class="tiny" style="margin:4px 0"><strong>Symptom:</strong> ${esc(f.symptom)}</p>
+            <div class="tiny" style="margin:4px 0"><strong>Likely causes:</strong><ul>${f.causes.map((c) => `<li>${esc(c)}</li>`).join('')}</ul></div>
+            <div class="mx-iso-mech-note"><strong>Fix:</strong> ${esc(f.fix)}</div>
+          </div>
+          ${partCard}
+        </div>`;
+    }
+
+    // Default: Bench Live & Step-Through Accompaniment
+    const activeStep = mState.stepCursor >= 0 ? mState.stepQueue[mState.stepCursor] : null;
+    const stageInfo = activeStep
+      ? BENCH_PROCESS_STAGES.find((s) => s.id === activeStep.stageId)
+      : BENCH_PROCESS_STAGES[0];
+    const progressTxt = activeStep ? `Step ${mState.stepCursor + 1} of ${mState.stepQueue.length}` : 'Ready to Step Through';
+
+    const timelinePills = mState.stepQueue.length
+      ? `<div class="mx-step-pills">${mState.stepQueue
+          .map(
+            (st, idx) =>
+              `<span class="mx-step-chip ${idx === mState.stepCursor ? 'current' : idx < mState.stepCursor ? 'done' : ''}">${esc(st.label)}</span>`
+          )
+          .join('')}</div>`
+      : '';
+
+    return `
+      <div class="mx-card mx-iso-side">
+        <div class="mx-card-head">
+          <div>
+            <h3>Bench Step-Through (${esc(progressTxt)})</h3>
+            <p class="tiny muted">Active recipe: <span class="mx-inline-sw" style="background:${esc(mState.targetHex)}"></span><strong>${esc(mState.targetHex)}</strong> (${mState.volumeMl} mL)</p>
+          </div>
+        </div>
+
+        <div class="mx-btn-row">
+          ${
+            activeStep
+              ? `<button type="button" class="btn btn-accent" id="mx-bench-next-step">Next Physical Step →</button>
+                 <button type="button" class="btn btn-xs btn-subtle" id="mx-bench-reset-step">Reset</button>`
+              : `<button type="button" class="btn btn-accent" id="mx-bench-start-step">Step Through Mix →</button>
+                 <button type="button" class="btn btn-subtle" id="mx-bench-run-auto">Run Continuous</button>`
+          }
+        </div>
+
+        ${timelinePills}
+
+        <div class="mx-iso-step-box">
+          <h4 class="mx-iso-step-title">${esc(activeStep ? activeStep.label : 'Ready on Virtual Shed Bench')}</h4>
+          <p class="mx-iso-copy">${esc(stageInfo.summary)}</p>
+          <div class="mx-iso-mech-note" style="margin-top:8px"><strong>What happens mechanically:</strong> ${esc(stageInfo.mechanical)}</div>
+        </div>
+
+        <p class="tiny muted" style="margin:0">
+          Tip: Put a red cap on a syringe below or click <strong>Simulate Wi-Fi Drop</strong> mid-step to watch how the physical hardware reacts in 3D!
+        </p>
+
+        ${partCard}
+      </div>`;
+  }
+
+  function renderBenchBottomControls() {
+    const cfg = mState.config;
+    const origin = window.location.origin;
+    const tokenHint = mState.freshToken || (cfg.has_agent_token ? `${cfg.agent_token_prefix}••••••••` : 'GENERATE_TOKEN_FIRST');
+
+    const chControls = mState.channels
+      .map(
+        (ch, idx) => `
+        <div class="mx-bench-ch ${ch.cap_installed ? 'capped' : ''} ${ch.phase !== 'idle' ? 'active' : ''}">
+          <div class="mx-syr-head">
+            <strong>${esc(ch.label)}</strong>
+            <span class="mx-phase">${esc(ch.phase || 'idle')}</span>
+          </div>
+          <div class="mx-bench-ch-pig">
+            <span class="mx-inline-sw" style="background:${esc(ch.pigment?.display_hex || '#555')}"></span>
+            <span class="tiny">${esc(ch.pigment?.colour_index || '—')} · ${Number(ch.remaining_ml || 0).toFixed(1)} mL</span>
+          </div>
+          <div class="mx-btn-row" style="margin-top:6px">
+            <button type="button" class="btn btn-xs ${ch.cap_installed ? 'mx-btn-danger' : 'btn-subtle'}" data-mx-cap="${ch.id}" style="flex:1">
+              ${ch.cap_installed ? 'Remove Cap' : 'Put Cap On'}
+            </button>
+            <button type="button" class="btn btn-xs btn-subtle" data-iso-focus-ch="${idx}" title="Zoom 3D camera onto ${esc(ch.label)}">Zoom</button>
+          </div>
+        </div>`
+      )
       .join('');
 
-    const trayCols = mState.channels
-      .map((ch) => {
-        const chBlobs = blobs.filter((b) => Number(b.position) === Number(ch.position));
-        const dots = chBlobs
-          .map((b) => {
-            const px = Math.round(Math.max(12, Math.min(34, 12 + Number(b.volume_ml || 0) * 20)));
-            return `<span class="mx-blob" style="width:${px}px;height:${px}px;background:${esc(b.hex)}" title="${esc(b.channel_label)} ${esc(b.pigment_name)}: ${b.volume_ml} mL"></span>`;
-          })
-          .join('');
-        return `<div class="mx-tray-slot">${dots}</div>`;
-      })
+    const logs = (cfg.wire_log || [])
+      .slice()
+      .reverse()
+      .map(
+        (e) =>
+          `<div class="mx-log-row"><span class="muted">${esc(e.ts)}</span> <span class="mx-dir-${esc(e.dir)}">[${esc(e.dir)}]</span> ${esc(e.msg)}</div>`
+      )
       .join('');
 
     return `
+      <!-- Live Physical Bench Controls (Directly synced to the 3D machine above!) -->
       <div class="mx-card">
         <div class="mx-card-head">
           <div>
-            <h3>${compact ? 'Virtual Shed Live Preview' : '6-Syringe Bank & 4–6 mm Waiting Palette Tray'}</h3>
-            <p class="tiny muted">
-              State: <strong>${esc(cfg.shed_armed_state)}</strong> ·
-              Wi-Fi: <strong class="${cfg.wifi_online ? 'mx-ok' : 'mx-err'}">${cfg.wifi_online ? `ONLINE (${cfg.latency_ms} ms)` : 'OFFLINE'}</strong>
-              ${compact ? ' · <a href="#/mixer" class="mx-link" data-mx-subtab="simulator">Open Fault Bench →</a>' : ''}
-            </p>
+            <h3>Physical Shed Bench Controls</h3>
+            <p class="tiny muted">Every switch, cap, and test shot below animates live on the 3D machine above.</p>
           </div>
-          ${
-            compact
-              ? ''
-              : `<div class="mx-btn-row">
-                  <button type="button" class="btn btn-xs btn-subtle" id="mx-sim-wifi">${cfg.wifi_online ? 'Simulate Wi-Fi Drop' : 'Restore Wi-Fi'}</button>
-                  <button type="button" class="btn btn-xs btn-accent" id="mx-sim-arm">${cfg.shed_armed_state === 'armed' ? 'STOP6: Disarm' : 'STOP6: Arm Shed'}</button>
-                  <button type="button" class="btn btn-xs btn-subtle" id="mx-sim-clear-tray">Clear Palette</button>
-                </div>`
-          }
-        </div>
-        <div class="mx-syr-grid">${syringes}</div>
-        <div class="mx-tray-wrap">
-          <div class="mx-tray-label">
-            <span>Waiting Palette Tray (4–6 mm below tips · neutral #777777)</span>
-            <span>${blobs.length} blob${blobs.length === 1 ? '' : 's'}</span>
+          <div class="mx-btn-row">
+            <button type="button" class="btn btn-xs ${cfg.wifi_online ? 'btn-subtle' : 'mx-btn-danger'}" id="mx-sim-wifi">${cfg.wifi_online ? 'Simulate Wi-Fi Drop' : 'Restore Wi-Fi'}</button>
+            <button type="button" class="btn btn-xs btn-accent" id="mx-sim-arm">${cfg.shed_armed_state === 'armed' ? 'STOP6: Disarm' : 'STOP6: Arm Shed'}</button>
+            <button type="button" class="btn btn-xs btn-subtle" id="mx-sim-clear-tray">Clear Palette (${(cfg.palette_blobs || []).length})</button>
+            <button type="button" class="btn btn-xs btn-subtle" id="mx-bench-weigh-ch1">Weigh 0.20 mL on 3D Scale</button>
           </div>
-          <div class="mx-tray-slots">${trayCols}</div>
         </div>
+        <div class="mx-bench-ch-grid">${chControls}</div>
       </div>
-    `;
+
+      <div class="mx-grid-two">
+        <div class="mx-card">
+          <h3>Hardware Adapter &amp; Outbound Shed Agent Pairing</h3>
+          <div class="mx-form-grid">
+            <label class="mx-field">
+              <span class="tiny muted">Active Hardware Mode</span>
+              <select id="mx-cfg-adapter" class="mx-input">
+                <option value="simulator" ${cfg.adapter_type === 'simulator' ? 'selected' : ''}>Built-in Virtual Shed Simulator</option>
+                <option value="shed_agent" ${cfg.adapter_type === 'shed_agent' ? 'selected' : ''}>Outbound Shed Agent (Manta M8P + CB1 / Mac --simulate)</option>
+                <option value="direct_moonraker" ${cfg.adapter_type === 'direct_moonraker' ? 'selected' : ''}>Direct LAN Moonraker (local uvicorn only)</option>
+              </select>
+            </label>
+            <label class="mx-field">
+              <span class="tiny muted">Sim Speed (×)</span>
+              <input id="mx-cfg-speed" type="number" step="0.5" min="0.5" max="20" value="${cfg.speed_multiplier}" class="mx-input" />
+            </label>
+            <label class="mx-field">
+              <span class="tiny muted">Direct Moonraker URL</span>
+              <input id="mx-cfg-endpoint" type="text" value="${esc(cfg.shed_endpoint_url)}" class="mx-input mono" />
+            </label>
+            <div class="mx-field" style="justify-content:flex-end">
+              <button type="button" class="btn btn-accent" id="mx-cfg-save">Save Adapter Settings</button>
+            </div>
+          </div>
+
+          <hr class="mx-hr" />
+          <div class="mx-card-head">
+            <div>
+              <h4>Shed Device Token (Zero Port-Forwarding)</h4>
+              <p class="tiny muted">Run <code>hardware/shed_agent.py</code> on your shed CB1 (or on your Mac with <code>--simulate</code> today).</p>
+            </div>
+            <button type="button" class="btn btn-xs btn-subtle" id="mx-rotate-token" ${mState.authenticated ? '' : 'disabled'}>
+              ${cfg.has_agent_token ? 'Rotate Token' : 'Generate Token'}
+            </button>
+          </div>
+          ${mState.freshToken ? `<div class="mx-banner mx-banner-ok"><strong>Copy now (shown once):</strong> <code class="mono">${esc(mState.freshToken)}</code></div>` : ''}
+          <pre class="mx-code">python3 hardware/shed_agent.py --server ${esc(origin)} --token ${esc(tokenHint)} --simulate</pre>
+        </div>
+
+        <div class="mx-card">
+          <div class="mx-card-head">
+            <h3>Controller Wire Log (TX / RX / StallGuard)</h3>
+            <button type="button" class="btn btn-xs btn-subtle" id="mx-sim-clear-log">Clear Log</button>
+          </div>
+          <div class="mx-wire-log mono">
+            ${logs || '<div class="muted">No commands yet — click Step Through Mix or toggle a tip cap to inspect hardware events.</div>'}
+          </div>
+        </div>
+      </div>`;
   }
 
   function renderStudioTab() {
@@ -562,11 +973,8 @@ export function createPaintMixerController({ mountEl }) {
             <p class="tiny muted">Status: <strong>${esc(active.status)}</strong> · Mode: ${esc(active.dispense_mode)}</p>
           </div>
           <div class="mx-btn-row">
-            ${
-              active.status === 'waiting_on_palette'
-                ? `<button type="button" class="btn btn-xs btn-accent" id="mx-collect-palette">Mark Palette Collected</button>`
-                : ''
-            }
+            ${active.status === 'waiting_on_palette' ? '<button type="button" class="btn btn-xs btn-accent" id="mx-collect-palette">Mark Palette Collected</button>' : ''}
+            <button type="button" class="btn btn-xs btn-subtle" data-mx-subtab="simulator">Watch in 3D Bench →</button>
             <button type="button" class="btn btn-xs btn-subtle" data-mx-subtab="calibration">Refine Calibration</button>
           </div>
         </div>
@@ -644,10 +1052,7 @@ export function createPaintMixerController({ mountEl }) {
 
             <div class="mx-batch-row">
               ${[0.3, 0.75, 1.5, 3.0]
-                .map(
-                  (ml) =>
-                    `<button type="button" class="pill ${Math.abs(mState.volumeMl - ml) < 0.01 ? 'active' : ''}" data-mx-batch="${ml}">${ml} mL</button>`
-                )
+                .map((ml) => `<button type="button" class="pill ${Math.abs(mState.volumeMl - ml) < 0.01 ? 'active' : ''}" data-mx-batch="${ml}">${ml} mL</button>`)
                 .join('')}
               <input id="mx-volume-input" type="number" step="0.05" min="0.05" max="50" value="${mState.volumeMl}" class="mx-input mx-vol-input" />
               <span class="tiny muted">mL</span>
@@ -681,11 +1086,7 @@ export function createPaintMixerController({ mountEl }) {
               r?.quantum_warning
                 ? `<div class="mx-banner mx-banner-warn">
                     <span>${esc(r.quantum_warning)}</span>
-                    ${
-                      r.recommended_min_batch_ml
-                        ? `<button type="button" class="btn btn-xs btn-accent" data-mx-batch="${r.recommended_min_batch_ml}">Scale to ${r.recommended_min_batch_ml} mL</button>`
-                        : ''
-                    }
+                    ${r.recommended_min_batch_ml ? `<button type="button" class="btn btn-xs btn-accent" data-mx-batch="${r.recommended_min_batch_ml}">Scale to ${r.recommended_min_batch_ml} mL</button>` : ''}
                   </div>`
                 : ''
             }
@@ -699,88 +1100,14 @@ export function createPaintMixerController({ mountEl }) {
               <button type="button" class="btn btn-accent mx-btn-dispense" id="mx-btn-dispense-remote">
                 Dispense to Shed Palette (Remote)
               </button>
-              <button type="button" class="btn btn-subtle" id="mx-btn-dispense-stepped">Stepped Touch-Off</button>
+              <button type="button" class="btn btn-subtle" id="mx-btn-step-3d">Step Through in 3D Bench →</button>
               <button type="button" class="btn btn-subtle" id="mx-btn-save-swatch">Save Swatch</button>
             </div>
           </div>
 
           ${activeHtml}
-          ${renderVirtualBench(true)}
         </div>
-      </div>
-    `;
-  }
-
-  function renderSimulatorTab() {
-    const cfg = mState.config;
-    const logs = (cfg.wire_log || [])
-      .slice()
-      .reverse()
-      .map(
-        (e) =>
-          `<div class="mx-log-row"><span class="muted">${esc(e.ts)}</span> <span class="mx-dir-${esc(e.dir)}">[${esc(e.dir)}]</span> ${esc(e.msg)}</div>`
-      )
-      .join('');
-
-    const origin = window.location.origin;
-    const tokenHint = mState.freshToken || (cfg.has_agent_token ? `${cfg.agent_token_prefix}••••••••` : 'GENERATE_TOKEN_FIRST');
-
-    return `
-      ${renderVirtualBench(false)}
-      <div class="mx-grid-two">
-        <div class="mx-card">
-          <h3>Hardware Adapter &amp; Outbound Shed Agent Pairing</h3>
-          <div class="mx-form-grid">
-            <label class="mx-field">
-              <span class="tiny muted">Active Hardware Mode</span>
-              <select id="mx-cfg-adapter" class="mx-input">
-                <option value="simulator" ${cfg.adapter_type === 'simulator' ? 'selected' : ''}>Built-in Virtual Shed Simulator</option>
-                <option value="shed_agent" ${cfg.adapter_type === 'shed_agent' ? 'selected' : ''}>Outbound Shed Agent (Manta M8P + CB1 / Mac --simulate)</option>
-                <option value="direct_moonraker" ${cfg.adapter_type === 'direct_moonraker' ? 'selected' : ''}>Direct LAN Moonraker (local uvicorn only)</option>
-              </select>
-            </label>
-            <label class="mx-field">
-              <span class="tiny muted">Sim Speed (×)</span>
-              <input id="mx-cfg-speed" type="number" step="0.5" min="0.5" max="20" value="${cfg.speed_multiplier}" class="mx-input" />
-            </label>
-            <label class="mx-field">
-              <span class="tiny muted">Direct Moonraker URL</span>
-              <input id="mx-cfg-endpoint" type="text" value="${esc(cfg.shed_endpoint_url)}" class="mx-input mono" />
-            </label>
-            <div class="mx-field" style="justify-content:flex-end">
-              <button type="button" class="btn btn-accent" id="mx-cfg-save">Save Adapter Settings</button>
-            </div>
-          </div>
-
-          <hr class="mx-hr" />
-          <div class="mx-card-head">
-            <div>
-              <h4>Shed Device Token (Zero Port-Forwarding)</h4>
-              <p class="tiny muted">Run <code>hardware/shed_agent.py</code> on your shed CB1 (or on your Mac with <code>--simulate</code> today).</p>
-            </div>
-            <button type="button" class="btn btn-xs btn-subtle" id="mx-rotate-token" ${mState.authenticated ? '' : 'disabled'}>
-              ${cfg.has_agent_token ? 'Rotate Token' : 'Generate Token'}
-            </button>
-          </div>
-          ${
-            mState.freshToken
-              ? `<div class="mx-banner mx-banner-ok"><strong>Copy now (shown once):</strong> <code class="mono">${esc(mState.freshToken)}</code></div>`
-              : ''
-          }
-          <pre class="mx-code">python3 hardware/shed_agent.py --server ${esc(origin)} --token ${esc(tokenHint)} --simulate</pre>
-        </div>
-
-        <div class="mx-card">
-          <div class="mx-card-head">
-            <h3>Controller Wire Log (TX / RX / StallGuard)</h3>
-            <button type="button" class="btn btn-xs btn-subtle" id="mx-sim-clear-log">Clear Log</button>
-          </div>
-          <div class="mx-wire-log mono">
-            ${logs || '<div class="muted">No commands sent yet — dispense a mix or put a cap on a nozzle to test StallGuard.</div>'}
-          </div>
-        </div>
-      </div>
-    `;
+      </div>`;
   }
 
   function renderRackTab() {
@@ -835,8 +1162,7 @@ export function createPaintMixerController({ mountEl }) {
           </div>
         </div>
       </div>
-      <div class="mx-rack-grid">${cards}</div>
-    `;
+      <div class="mx-rack-grid">${cards}</div>`;
   }
 
   function renderCalibrationTab() {
@@ -852,9 +1178,7 @@ export function createPaintMixerController({ mountEl }) {
       .map((s) => `<option value="${s.id}">${esc(s.name)} (predicted ${esc(s.predicted_hex)})</option>`)
       .join('');
 
-    const scaleText =
-      cfg.last_scale_reading_g != null ? `${Number(cfg.last_scale_reading_g).toFixed(2)} g` : '0.00 g';
-
+    const scaleText = cfg.last_scale_reading_g != null ? `${Number(cfg.last_scale_reading_g).toFixed(2)} g` : '0.00 g';
     const calRows = mState.calibrations
       .map(
         (rec) => `
@@ -864,11 +1188,7 @@ export function createPaintMixerController({ mountEl }) {
           <td>${esc(rec.channel_label || '')} ${esc(rec.pigment_name || '')}</td>
           <td>${esc(rec.notes || '')}</td>
           <td class="num">
-            ${
-              rec.rolled_back
-                ? '<span class="tiny muted">Rolled back</span>'
-                : `<button type="button" class="btn btn-xs btn-subtle mx-cal-rollback" data-cal-id="${rec.id}">Rollback</button>`
-            }
+            ${rec.rolled_back ? '<span class="tiny muted">Rolled back</span>' : `<button type="button" class="btn btn-xs btn-subtle mx-cal-rollback" data-cal-id="${rec.id}">Rollback</button>`}
           </td>
         </tr>`
       )
@@ -880,7 +1200,7 @@ export function createPaintMixerController({ mountEl }) {
       body = `
         <div class="mx-grid-two">
           <div class="mx-card">
-            <h3>Virtual 0.01 g Pocket Scale (Simulator)</h3>
+            <h3>Virtual 0.01 g Pocket Scale (Synced to 3D Bench Scale)</h3>
             <div class="mx-scale-lcd mono">
               <div class="mx-scale-readout">${scaleText}</div>
               <div class="tiny">${cfg.last_scale_channel_label ? `Last shot: ${esc(cfg.last_scale_channel_label)}` : 'Tared — fire a simulated shot below'}</div>
@@ -949,8 +1269,7 @@ export function createPaintMixerController({ mountEl }) {
           <thead><tr><th>Time</th><th>Kind</th><th>Target</th><th>Notes</th><th class="num">Action</th></tr></thead>
           <tbody>${calRows || '<tr><td colspan="5" class="muted">No calibration records applied yet.</td></tr>'}</tbody>
         </table>
-      </div>
-    `;
+      </div>`;
   }
 
   function renderRecipesTab() {
@@ -980,6 +1299,97 @@ export function createPaintMixerController({ mountEl }) {
       )
       .join('');
     return `<div class="mx-rack-grid">${cards}</div>`;
+  }
+
+  function renderBenchToolbarHtml() {
+    const chOpts = mState.channels
+      .map((c, idx) => `<option value="${idx}" ${idx === mState.isoChannelIdx ? 'selected' : ''}>${esc(c.label)} (${esc(c.pigment?.colour_index || '—')})</option>`)
+      .join('');
+
+    return `
+      <div class="mx-subtabs">
+        <button type="button" class="pill ${mState.isoMode === 'bench' ? 'active' : ''}" data-iso-mode="bench">Bench Process &amp; Step-Through</button>
+        <button type="button" class="pill ${mState.isoMode === 'assembly' ? 'active' : ''}" data-iso-mode="assembly">Assembly Helper (7 Steps)</button>
+        <button type="button" class="pill ${mState.isoMode === 'troubleshoot' ? 'active' : ''}" data-iso-mode="troubleshoot">Troubleshooting Spotlight</button>
+      </div>
+      <div class="mx-btn-row">
+        <button type="button" class="btn btn-xs ${mState.isoCamera === 'whole' ? 'btn-accent' : 'btn-subtle'}" data-iso-cam="whole">Whole Setup</button>
+        <button type="button" class="btn btn-xs ${mState.isoCamera === 'cassette' ? 'btn-accent' : 'btn-subtle'}" data-iso-cam="cassette">Cassette Zoom</button>
+        <button type="button" class="btn btn-xs ${mState.isoCamera === 'electronics' ? 'btn-accent' : 'btn-subtle'}" data-iso-cam="electronics">Electronics Bay</button>
+        ${mState.isoCamera === 'cassette' ? `<select id="mx-iso-ch-select" class="mx-select-xs">${chOpts}</select>` : ''}
+        <button type="button" class="btn btn-xs btn-subtle" id="mx-iso-zoom-in" title="Zoom in">+</button>
+        <button type="button" class="btn btn-xs btn-subtle" id="mx-iso-zoom-out" title="Zoom out">−</button>
+        <button type="button" class="btn btn-xs btn-subtle" id="mx-iso-reset-cam">Reset Iso</button>
+      </div>`;
+  }
+
+  // Smart UI refresh: preserves the live 60fps Three.js WebGL canvas seamlessly when on Virtual Shed Bench!
+  function refreshUI() {
+    if (!mountEl || !mState.config) return;
+
+    if (mState.subTab === 'simulator' && isoRenderer && mountEl.querySelector('#mx-iso-host')) {
+      const topSlot = mountEl.querySelector('#mx-top-slot');
+      const toolbarSlot = mountEl.querySelector('#mx-iso-toolbar-slot');
+      const sideSlot = mountEl.querySelector('#mx-iso-side-slot');
+      const bottomSlot = mountEl.querySelector('#mx-bench-bottom-slot');
+      if (topSlot && toolbarSlot && sideSlot && bottomSlot) {
+        topSlot.innerHTML = renderStatusBar();
+        toolbarSlot.innerHTML = renderBenchToolbarHtml();
+        sideSlot.innerHTML = renderBenchSideInspector();
+        bottomSlot.innerHTML = renderBenchBottomControls();
+        bindAllEvents();
+        syncIsoState();
+        return;
+      }
+    }
+
+    if (mState.subTab !== 'simulator') {
+      destroyIso();
+    }
+
+    if (mState.subTab === 'simulator') {
+      mountEl.innerHTML = `
+        <div class="mx-shell">
+          <div id="mx-top-slot">${renderStatusBar()}</div>
+          <div class="mx-iso-toolbar" id="mx-iso-toolbar-slot">${renderBenchToolbarHtml()}</div>
+          <div class="mx-iso-layout">
+            <div class="mx-card mx-iso-stage-card">
+              <div id="mx-iso-host" class="mx-iso-host"></div>
+              <div class="mx-iso-stage-foot tiny muted">
+                <span>Drag to orbit · Scroll or +/− to zoom · Click any physical part to inspect</span>
+                <span>Auto-fit Orthographic Isometric CAD</span>
+              </div>
+            </div>
+            <div id="mx-iso-side-slot">${renderBenchSideInspector()}</div>
+          </div>
+          <div id="mx-bench-bottom-slot" class="mx-bench-bottom">${renderBenchBottomControls()}</div>
+        </div>`;
+
+      isoHostEl = mountEl.querySelector('#mx-iso-host');
+      isoRenderer = createIsometricBlueprintRenderer({
+        container: isoHostEl,
+        getLiveState: () => ({ config: mState.config, channels: mState.channels }),
+        onSelect: (info) => {
+          if (info.partId) mState.isoSelectedPart = info.partId;
+          if (info.chIdx != null) mState.isoChannelIdx = info.chIdx;
+          refreshUI();
+        },
+      });
+      syncIsoState();
+      isoRenderer.start();
+      bindAllEvents();
+      return;
+    }
+
+    let content = '';
+    if (mState.subTab === 'studio') content = renderStudioTab();
+    else if (mState.subTab === 'rack') content = renderRackTab();
+    else if (mState.subTab === 'calibration') content = renderCalibrationTab();
+    else content = renderRecipesTab();
+
+    mountEl.innerHTML = `<div class="mx-shell">${renderStatusBar()}${content}</div>`;
+    bindAllEvents();
+    drawSamplerCanvas();
   }
 
   function drawSamplerCanvas() {
@@ -1057,47 +1467,164 @@ export function createPaintMixerController({ mountEl }) {
     return `#${h(r)}${h(g)}${h(b)}`;
   }
 
-  function render() {
-    if (!mountEl || !mState.config) return;
-    let content = '';
-    if (mState.subTab === 'studio') content = renderStudioTab();
-    else if (mState.subTab === 'simulator') content = renderSimulatorTab();
-    else if (mState.subTab === 'rack') content = renderRackTab();
-    else if (mState.subTab === 'calibration') content = renderCalibrationTab();
-    else content = renderRecipesTab();
-
-    mountEl.innerHTML = `<div class="mx-shell">${renderStatusBar()}${content}</div>`;
-    bindRenderedEvents();
-    drawSamplerCanvas();
+  function loadSamplerFile(file) {
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const img = new Image();
+      img.onload = () => {
+        mState.samplerImage = img;
+        drawSamplerCanvas();
+      };
+      img.src = e.target.result;
+    };
+    reader.readAsDataURL(file);
   }
 
-  function bindRenderedEvents() {
+  function bindAllEvents() {
     mountEl.querySelectorAll('[data-mx-subtab]').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.preventDefault();
         mState.subTab = btn.dataset.mxSubtab;
-        render();
+        refreshUI();
       });
     });
 
     mountEl.querySelectorAll('[data-mx-caltab]').forEach((btn) => {
       btn.addEventListener('click', () => {
         mState.calTab = btn.dataset.mxCaltab;
-        render();
+        refreshUI();
       });
     });
 
     mountEl.querySelector('#mx-btn-estop')?.addEventListener('click', handleEmergencyStop);
     mountEl.querySelector('#mx-banner-disarm')?.addEventListener('click', async () => {
-      if (mState.authenticated) {
-        applyStatePayload(await api.disarmMixerShed());
-      } else {
-        mState.config.shed_armed_state = 'disarmed';
-      }
-      render();
+      if (mState.authenticated) applyStatePayload(await api.disarmMixerShed());
+      else mState.config.shed_armed_state = 'disarmed';
+      refreshUI();
     });
 
-    // Studio Mixer controls
+    // --- Unified Virtual Shed Bench 3D Toolbar & Step-Through Events ---
+    mountEl.querySelectorAll('[data-iso-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        mState.isoMode = btn.dataset.isoMode;
+        if (mState.isoMode === 'assembly') {
+          const st = ASSEMBLY_STEPS[mState.isoAssemblyStep];
+          mState.isoCamera = st.camera;
+          mState.isoExplode = st.explode;
+        } else if (mState.isoMode === 'troubleshoot') {
+          const f = FAULT_SCENARIOS.find((x) => x.id === mState.isoFaultId);
+          if (f) mState.isoCamera = f.camera;
+        } else {
+          mState.isoCamera = 'whole';
+          mState.isoExplode = 0;
+        }
+        refreshUI();
+      });
+    });
+
+    mountEl.querySelectorAll('[data-iso-cam]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        mState.isoCamera = btn.dataset.isoCam;
+        isoRenderer?.setCameraPreset(mState.isoCamera, mState.isoChannelIdx);
+        refreshUI();
+      });
+    });
+
+    mountEl.querySelector('#mx-iso-ch-select')?.addEventListener('change', (e) => {
+      mState.isoChannelIdx = Number(e.target.value);
+      isoRenderer?.setCameraPreset('cassette', mState.isoChannelIdx);
+    });
+
+    mountEl.querySelector('#mx-iso-zoom-in')?.addEventListener('click', () => isoRenderer?.zoomBy(1.18));
+    mountEl.querySelector('#mx-iso-zoom-out')?.addEventListener('click', () => isoRenderer?.zoomBy(0.84));
+    mountEl.querySelector('#mx-iso-reset-cam')?.addEventListener('click', () => isoRenderer?.resetOrbit());
+
+    mountEl.querySelector('#mx-bench-start-step')?.addEventListener('click', startBenchStepThrough);
+    mountEl.querySelector('#mx-bench-next-step')?.addEventListener('click', advanceBenchStep);
+    mountEl.querySelector('#mx-bench-reset-step')?.addEventListener('click', resetBenchStepThrough);
+    mountEl.querySelector('#mx-bench-run-auto')?.addEventListener('click', () => handleDispense('remote_tray'));
+
+    mountEl.querySelectorAll('[data-iso-focus-ch]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        mState.isoChannelIdx = Number(btn.dataset.isoFocusCh);
+        mState.isoCamera = 'cassette';
+        isoRenderer?.setCameraPreset('cassette', mState.isoChannelIdx);
+        refreshUI();
+      });
+    });
+
+    mountEl.querySelector('#mx-bench-weigh-ch1')?.addEventListener('click', async () => {
+      const ch = mState.channels[mState.isoChannelIdx] || mState.channels[0];
+      if (!ch) return;
+      if (mState.authenticated) {
+        const res = await api.simulateMixerScaleShot(ch.id, 0.2);
+        applyStatePayload(res.state);
+        setBanner('ok', `3D Pocket Scale weighed ${res.shot.measured_g.toFixed(2)} g for ${ch.label} (0.20 mL).`);
+      } else {
+        const dens = ch.pigment?.density_g_per_ml || 1.5;
+        const mass = Number((0.2 * dens * (0.985 + Math.random() * 0.03)).toFixed(2));
+        mState.config.last_scale_reading_g = mass;
+        mState.config.last_scale_channel_label = ch.label;
+        pushLocalWireLog('SIM', `3D SCALE: ${ch.label} 0.20 mL -> ${mass.toFixed(2)} g`);
+        setBanner('ok', `3D Pocket Scale weighed ${mass.toFixed(2)} g for ${ch.label} (check front-left scale LCD!).`);
+      }
+      refreshUI();
+    });
+
+    // Assembly steps & live exploded slider (zero DOM rebuild on slider drag!)
+    mountEl.querySelector('#mx-iso-aprev')?.addEventListener('click', () => {
+      mState.isoAssemblyStep = (mState.isoAssemblyStep - 1 + ASSEMBLY_STEPS.length) % ASSEMBLY_STEPS.length;
+      const st = ASSEMBLY_STEPS[mState.isoAssemblyStep];
+      mState.isoCamera = st.camera;
+      mState.isoExplode = st.explode;
+      refreshUI();
+    });
+    mountEl.querySelector('#mx-iso-anext')?.addEventListener('click', () => {
+      mState.isoAssemblyStep = (mState.isoAssemblyStep + 1) % ASSEMBLY_STEPS.length;
+      const st = ASSEMBLY_STEPS[mState.isoAssemblyStep];
+      mState.isoCamera = st.camera;
+      mState.isoExplode = st.explode;
+      refreshUI();
+    });
+    mountEl.querySelectorAll('[data-iso-astep]').forEach((b) => {
+      b.addEventListener('click', () => {
+        mState.isoAssemblyStep = Number(b.dataset.isoAstep);
+        const st = ASSEMBLY_STEPS[mState.isoAssemblyStep];
+        mState.isoCamera = st.camera;
+        mState.isoExplode = st.explode;
+        refreshUI();
+      });
+    });
+    mountEl.querySelector('#mx-iso-explode')?.addEventListener('input', (e) => {
+      mState.isoExplode = parseFloat(e.target.value);
+      const lbl = mountEl.querySelector('#mx-iso-explode-val');
+      if (lbl) lbl.textContent = `${Math.round(mState.isoExplode * 100)}%`;
+      if (isoRenderer) isoRenderer.state.explode = mState.isoExplode;
+    });
+
+    mountEl.querySelectorAll('[data-iso-fault]').forEach((b) => {
+      b.addEventListener('click', () => {
+        mState.isoFaultId = b.dataset.isoFault;
+        const f = FAULT_SCENARIOS.find((x) => x.id === mState.isoFaultId);
+        if (f) mState.isoCamera = f.camera;
+        refreshUI();
+      });
+    });
+
+    mountEl.querySelector('#mx-iso-jump-fault')?.addEventListener('click', (e) => {
+      mState.isoMode = 'troubleshoot';
+      mState.isoFaultId = e.currentTarget.dataset.fault;
+      const f = FAULT_SCENARIOS.find((x) => x.id === mState.isoFaultId);
+      if (f) mState.isoCamera = f.camera;
+      refreshUI();
+    });
+
+    mountEl.querySelector('#mx-iso-clear-sel')?.addEventListener('click', () => {
+      mState.isoSelectedPart = null;
+      refreshUI();
+    });
+
+    // --- Studio Mixer controls ---
     const canvas = mountEl.querySelector('#mx-sampler-canvas');
     if (canvas) {
       canvas.addEventListener('mousemove', (e) => {
@@ -1166,13 +1693,18 @@ export function createPaintMixerController({ mountEl }) {
     });
 
     mountEl.querySelector('#mx-btn-dispense-remote')?.addEventListener('click', () => handleDispense('remote_tray'));
-    mountEl.querySelector('#mx-btn-dispense-stepped')?.addEventListener('click', () => handleDispense('stepped'));
+    mountEl.querySelector('#mx-btn-step-3d')?.addEventListener('click', () => {
+      mState.subTab = 'simulator';
+      mState.isoMode = 'bench';
+      refreshUI();
+      startBenchStepThrough();
+    });
     mountEl.querySelector('#mx-btn-save-swatch')?.addEventListener('click', async () => {
       if (!mState.authenticated) {
         if (mState.recipe) {
           mState.sessions = [{ id: Date.now(), name: `Swatch ${mState.targetHex}`, starred: true, status: 'draft', dispense_mode: 'remote_tray', ...mState.recipe }, ...mState.sessions];
           setBanner('ok', 'Swatch saved in browser session (sign in with Google to save permanently).');
-          render();
+          refreshUI();
         }
         return;
       }
@@ -1186,7 +1718,7 @@ export function createPaintMixerController({ mountEl }) {
       mState.activeSession = res.session;
       applyStatePayload(res.state);
       setBanner('ok', 'Swatch saved.');
-      render();
+      refreshUI();
     });
 
     mountEl.querySelector('#mx-collect-palette')?.addEventListener('click', async () => {
@@ -1200,10 +1732,10 @@ export function createPaintMixerController({ mountEl }) {
         mState.config.palette_blobs = [];
       }
       setBanner('ok', 'Palette collected — shed disarmed.');
-      render();
+      refreshUI();
     });
 
-    // Virtual Shed Bench controls
+    // --- Virtual Shed Bench Hardware Switches ---
     mountEl.querySelectorAll('[data-mx-cap]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const id = Number(btn.dataset.mxCap);
@@ -1213,13 +1745,10 @@ export function createPaintMixerController({ mountEl }) {
           const ch = mState.channels.find((c) => c.id === id);
           if (ch) {
             ch.cap_installed = !ch.cap_installed;
-            mState.config.wire_log = [
-              ...(mState.config.wire_log || []),
-              { ts: nowHms(), dir: 'SIM', msg: `${ch.label} cap ${ch.cap_installed ? 'PUT ON (StallGuard armed)' : 'REMOVED'}` },
-            ].slice(-60);
+            pushLocalWireLog('SIM', `${ch.label} cap ${ch.cap_installed ? 'PUT ON (StallGuard armed)' : 'REMOVED'}`);
           }
         }
-        render();
+        refreshUI();
       });
     });
 
@@ -1228,12 +1757,9 @@ export function createPaintMixerController({ mountEl }) {
         applyStatePayload(await api.toggleSimWifi());
       } else {
         mState.config.wifi_online = !mState.config.wifi_online;
-        mState.config.wire_log = [
-          ...(mState.config.wire_log || []),
-          { ts: nowHms(), dir: 'SIM', msg: `Shed Wi-Fi switched ${mState.config.wifi_online ? 'ONLINE' : 'OFFLINE'}` },
-        ].slice(-60);
+        pushLocalWireLog('SIM', `Shed Wi-Fi switched ${mState.config.wifi_online ? 'ONLINE' : 'OFFLINE'}`);
       }
-      render();
+      refreshUI();
     });
 
     mountEl.querySelector('#mx-sim-arm')?.addEventListener('click', async () => {
@@ -1242,8 +1768,9 @@ export function createPaintMixerController({ mountEl }) {
         applyStatePayload(wantArm ? await api.armMixerShed() : await api.disarmMixerShed());
       } else {
         mState.config.shed_armed_state = wantArm ? 'armed' : 'disarmed';
+        pushLocalWireLog('SIM', `Physical STOP6 pressed -> ${mState.config.shed_armed_state.toUpperCase()}`);
       }
-      render();
+      refreshUI();
     });
 
     mountEl.querySelector('#mx-sim-clear-tray')?.addEventListener('click', async () => {
@@ -1252,17 +1779,15 @@ export function createPaintMixerController({ mountEl }) {
       } else {
         mState.config.palette_blobs = [];
         if (mState.config.shed_armed_state === 'waiting_on_palette') mState.config.shed_armed_state = 'armed';
+        pushLocalWireLog('SIM', 'Waiting palette tray cleared');
       }
-      render();
+      refreshUI();
     });
 
     mountEl.querySelector('#mx-sim-clear-log')?.addEventListener('click', async () => {
-      if (mState.authenticated) {
-        applyStatePayload(await api.clearSimLog());
-      } else {
-        mState.config.wire_log = [];
-      }
-      render();
+      if (mState.authenticated) applyStatePayload(await api.clearSimLog());
+      else mState.config.wire_log = [];
+      refreshUI();
     });
 
     mountEl.querySelector('#mx-cfg-save')?.addEventListener('click', async () => {
@@ -1271,13 +1796,10 @@ export function createPaintMixerController({ mountEl }) {
         speed_multiplier: parseFloat(mountEl.querySelector('#mx-cfg-speed').value) || 3.0,
         shed_endpoint_url: mountEl.querySelector('#mx-cfg-endpoint').value.trim(),
       };
-      if (mState.authenticated) {
-        applyStatePayload(await api.updateMixerConfig(payload));
-      } else {
-        Object.assign(mState.config, payload);
-      }
+      if (mState.authenticated) applyStatePayload(await api.updateMixerConfig(payload));
+      else Object.assign(mState.config, payload);
       setBanner('ok', `Hardware mode updated (${payload.adapter_type}).`);
-      render();
+      refreshUI();
     });
 
     mountEl.querySelector('#mx-rotate-token')?.addEventListener('click', async () => {
@@ -1285,23 +1807,23 @@ export function createPaintMixerController({ mountEl }) {
         const res = await api.rotateMixerAgentToken();
         mState.freshToken = res.token;
         applyStatePayload(res.state);
-        setBanner('ok', 'New Shed Device Token generated — copy it into your shed_agent.py command.');
+        setBanner('ok', 'New Shed Device Token generated.');
       } catch (err) {
         setBanner('err', err.message);
       }
-      render();
+      refreshUI();
     });
 
-    // Syringe Rack controls
+    // --- Syringe Rack ---
     mountEl.querySelector('#mx-rack-arm')?.addEventListener('click', async () => {
       if (mState.authenticated) applyStatePayload(await api.armMixerShed());
       else mState.config.shed_armed_state = 'armed';
-      render();
+      refreshUI();
     });
     mountEl.querySelector('#mx-rack-disarm')?.addEventListener('click', async () => {
       if (mState.authenticated) applyStatePayload(await api.disarmMixerShed());
       else mState.config.shed_armed_state = 'disarmed';
-      render();
+      refreshUI();
     });
 
     mountEl.querySelectorAll('[data-mx-ch-card]').forEach((card) => {
@@ -1314,9 +1836,8 @@ export function createPaintMixerController({ mountEl }) {
           prime_mm: parseFloat(card.querySelector('.mx-ch-prime').value),
           retract_mm: parseFloat(card.querySelector('.mx-ch-retract').value),
         };
-        if (mState.authenticated) {
-          applyStatePayload(await api.updateMixerChannel(id, payload));
-        } else {
+        if (mState.authenticated) applyStatePayload(await api.updateMixerChannel(id, payload));
+        else {
           const ch = mState.channels.find((c) => c.id === id);
           if (ch) {
             Object.assign(ch, payload);
@@ -1332,7 +1853,7 @@ export function createPaintMixerController({ mountEl }) {
           const ch = mState.channels.find((c) => c.id === id);
           if (ch) ch.current_position_mm = 0.0;
         }
-        render();
+        refreshUI();
       });
       card.querySelectorAll('.mx-ch-jog').forEach((jb) => {
         jb.addEventListener('click', async () => {
@@ -1342,7 +1863,7 @@ export function createPaintMixerController({ mountEl }) {
             const ch = mState.channels.find((c) => c.id === id);
             if (ch) ch.current_position_mm = Math.max(0, Math.min(ch.max_stroke_mm, ch.current_position_mm + d));
           }
-          render();
+          refreshUI();
         });
       });
       card.querySelector('.mx-ch-refill')?.addEventListener('click', async () => {
@@ -1355,14 +1876,14 @@ export function createPaintMixerController({ mountEl }) {
             ch.remaining_pct = 100.0;
           }
         }
-        render();
+        refreshUI();
       });
     });
 
-    // Calibration controls
+    // --- Calibration ---
     mountEl.querySelector('#mx-cal-ch')?.addEventListener('change', (e) => {
       mState.selectedCalChannelId = Number(e.target.value);
-      render();
+      refreshUI();
     });
 
     mountEl.querySelectorAll('.mx-sim-scale').forEach((btn) => {
@@ -1381,7 +1902,7 @@ export function createPaintMixerController({ mountEl }) {
           mState.config.last_scale_channel_label = ch?.label;
           setBanner('ok', `Virtual scale read ${mass.toFixed(2)} g for ${vol} mL.`);
         }
-        render();
+        refreshUI();
       });
     });
 
@@ -1393,49 +1914,32 @@ export function createPaintMixerController({ mountEl }) {
         { requested_ml: 0.50, measured_g: parseFloat(mountEl.querySelector('#mx-shot-3').value) || 0 },
       ].filter((s) => s.measured_g > 0);
       try {
-        applyStatePayload(
-          await api.applyMixerGravimetric({
-            channel_id: chId,
-            shots,
-            ooze_observed: mountEl.querySelector('#mx-cal-ooze').checked,
-          })
-        );
-        setBanner('ok', 'Gravimetric calibration saved (reversible in log below).');
+        applyStatePayload(await api.applyMixerGravimetric({ channel_id: chId, shots, ooze_observed: mountEl.querySelector('#mx-cal-ooze').checked }));
+        setBanner('ok', 'Gravimetric calibration saved.');
       } catch (err) {
         setBanner('err', err.message);
       }
-      render();
+      refreshUI();
     });
 
     mountEl.querySelector('#mx-tint-submit')?.addEventListener('click', async () => {
       try {
-        applyStatePayload(
-          await api.applyMixerManualTinting({
-            pigment_id: Number(mountEl.querySelector('#mx-tint-pig').value),
-            tinting_strength: parseFloat(mountEl.querySelector('#mx-tint-val').value),
-          })
-        );
+        applyStatePayload(await api.applyMixerManualTinting({ pigment_id: Number(mountEl.querySelector('#mx-tint-pig').value), tinting_strength: parseFloat(mountEl.querySelector('#mx-tint-val').value) }));
         setBanner('ok', 'Tinting strength updated.');
       } catch (err) {
         setBanner('err', err.message);
       }
-      render();
+      refreshUI();
     });
 
     mountEl.querySelector('#mx-fb-submit')?.addEventListener('click', async () => {
       try {
-        applyStatePayload(
-          await api.applyMixerPostMixFeedback({
-            session_id: Number(mountEl.querySelector('#mx-fb-session').value),
-            observed_hex: mountEl.querySelector('#mx-fb-hex').value,
-            notes: mountEl.querySelector('#mx-fb-notes').value,
-          })
-        );
-        setBanner('ok', 'Pigment strength refined from observed swatch.');
+        applyStatePayload(await api.applyMixerPostMixFeedback({ session_id: Number(mountEl.querySelector('#mx-fb-session').value), observed_hex: mountEl.querySelector('#mx-fb-hex').value, notes: mountEl.querySelector('#mx-fb-notes').value }));
+        setBanner('ok', 'Pigment strength refined.');
       } catch (err) {
         setBanner('err', err.message);
       }
-      render();
+      refreshUI();
     });
 
     mountEl.querySelector('#mx-spec-sample')?.addEventListener('click', () => {
@@ -1445,17 +1949,12 @@ export function createPaintMixerController({ mountEl }) {
 
     mountEl.querySelector('#mx-spec-submit')?.addEventListener('click', async () => {
       try {
-        applyStatePayload(
-          await api.applyMixerSpectralImport({
-            pigment_id: Number(mountEl.querySelector('#mx-spec-pig').value),
-            raw_data: mountEl.querySelector('#mx-spec-data').value,
-          })
-        );
+        applyStatePayload(await api.applyMixerSpectralImport({ pigment_id: Number(mountEl.querySelector('#mx-spec-pig').value), raw_data: mountEl.querySelector('#mx-spec-data').value }));
         setBanner('ok', 'Spectral R(λ) curve imported & K/S refit.');
       } catch (err) {
         setBanner('err', err.message);
       }
-      render();
+      refreshUI();
     });
 
     mountEl.querySelectorAll('.mx-cal-rollback').forEach((btn) => {
@@ -1466,17 +1965,17 @@ export function createPaintMixerController({ mountEl }) {
         } catch (err) {
           setBanner('err', err.message);
         }
-        render();
+        refreshUI();
       });
     });
 
-    // Recipes controls
+    // --- Saved Swatches ---
     mountEl.querySelectorAll('.mx-star-btn').forEach((btn) => {
       btn.addEventListener('click', async () => {
         if (!mState.authenticated) return;
         const res = await api.toggleStarMixerSession(Number(btn.dataset.sesId));
         applyStatePayload(res.state);
-        render();
+        refreshUI();
       });
     });
     mountEl.querySelectorAll('.mx-load-ses').forEach((btn) => {
@@ -1490,7 +1989,8 @@ export function createPaintMixerController({ mountEl }) {
     mountEl.querySelectorAll('.mx-redispense-ses').forEach((btn) => {
       btn.addEventListener('click', async () => {
         if (!mState.authenticated) {
-          mState.subTab = 'studio';
+          mState.subTab = 'simulator';
+          refreshUI();
           await handleDispense('remote_tray');
           return;
         }
@@ -1498,30 +1998,16 @@ export function createPaintMixerController({ mountEl }) {
           const res = await api.dispenseMixerSession(Number(btn.dataset.sesId), { dispenseMode: 'remote_tray' });
           mState.activeSession = res.session;
           applyStatePayload(res.state);
-          mState.subTab = 'studio';
+          mState.subTab = 'simulator';
           setBanner('ok', 'Re-dispense started.');
         } catch (err) {
           setBanner('err', err.message);
         }
-        render();
+        refreshUI();
       });
     });
   }
 
-  function loadSamplerFile(file) {
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const img = new Image();
-      img.onload = () => {
-        mState.samplerImage = img;
-        drawSamplerCanvas();
-      };
-      img.src = e.target.result;
-    };
-    reader.readAsDataURL(file);
-  }
-
-  // Global Esc safety shortcut when dispensing
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && (mState.dispensingLocal || mState.config?.shed_armed_state === 'dispensing')) {
       handleEmergencyStop();
@@ -1542,9 +2028,7 @@ export function createPaintMixerController({ mountEl }) {
       }
     },
     async reloadAuth() {
-      if (mState.initialized) {
-        await refreshBootstrap();
-      }
+      if (mState.initialized) await refreshBootstrap();
     },
   };
 }
