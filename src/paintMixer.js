@@ -12,6 +12,13 @@ import {
   PART_CATALOG,
   createIsometricBlueprintRenderer,
 } from './mixerIsometric.js';
+import {
+  OPT3_ANIM_STAGES,
+  OPT3_ASSEMBLY_STEPS,
+  OPT3_LIMITATIONS,
+  OPT3_PART_CATALOG,
+  createOption3CarouselRenderer,
+} from './mixerOption3Carousel.js';
 import * as api from './api.js';
 
 function esc(str) {
@@ -67,10 +74,31 @@ export function createPaintMixerController({ mountEl }) {
     stepCursor: -1,
     stepAutoFollowCam: true,
     stepWifiDroppedMidway: false,
+
+    // Option 3 Alternative View (1-Syringe Captive-Screw Carousel 3D Concept)
+    opt3Mode: 'animate', // 'animate' | 'limitations' | 'assembly'
+    opt3Camera: 'whole', // 'whole' | 'clutch' | 'bearing' | 'dropzone'
+    opt3Playing: true,
+    opt3StageIdx: 0,
+    opt3TipOnTip: false,
+    opt3ShowGhosts: true,
+    opt3ShowA1Plate: false,
+    opt3CapInstalled: false,
+    opt3ManualDrumDeg: null,
+    opt3ManualClutchMm: null,
+    opt3LimitationId: 'tip_on_tip',
+    opt3AssemblyStep: 0,
+    opt3Explode: 0.0,
+    opt3SelectedPart: null,
+    opt3LiveDrumDeg: 0,
+    opt3LiveClutchMm: 0,
+    opt3LiveSpringMm: 0,
   };
 
   let isoRenderer = null;
   let isoHostEl = null;
+  let opt3Renderer = null;
+  let opt3HostEl = null;
 
   function setBanner(kind, text) {
     mState.banner = text ? { kind, text } : null;
@@ -623,6 +651,33 @@ export function createPaintMixerController({ mountEl }) {
     }
   }
 
+  function syncOpt3State() {
+    if (!opt3Renderer) return;
+    opt3Renderer.sync({
+      mode: mState.opt3Mode,
+      cameraPreset: mState.opt3Camera,
+      playing: mState.opt3Playing,
+      tipOnTipDemo: mState.opt3TipOnTip,
+      showGhosts: mState.opt3ShowGhosts,
+      showA1Plate: mState.opt3ShowA1Plate,
+      capInstalled: mState.opt3CapInstalled,
+      manualDrumDeg: mState.opt3ManualDrumDeg,
+      manualClutchMm: mState.opt3ManualClutchMm,
+      limitationId: mState.opt3LimitationId,
+      assemblyStepIdx: mState.opt3AssemblyStep,
+      explode: mState.opt3Explode,
+      selectedPart: mState.opt3SelectedPart,
+    });
+  }
+
+  function destroyOpt3() {
+    if (opt3Renderer) {
+      opt3Renderer.destroy();
+      opt3Renderer = null;
+      opt3HostEl = null;
+    }
+  }
+
   // --- Render Helpers ---
 
   function renderStatusBar() {
@@ -674,6 +729,7 @@ export function createPaintMixerController({ mountEl }) {
         <div class="mx-subtabs">
           <button type="button" class="pill ${mState.subTab === 'studio' ? 'active' : ''}" data-mx-subtab="studio">Studio Mixer</button>
           <button type="button" class="pill ${mState.subTab === 'simulator' ? 'active' : ''}" data-mx-subtab="simulator">Virtual Shed Bench (3D)</button>
+          <button type="button" class="pill ${mState.subTab === 'option3' ? 'active' : ''}" data-mx-subtab="option3">Option 3 Carousel (3D)</button>
           <button type="button" class="pill ${mState.subTab === 'rack' ? 'active' : ''}" data-mx-subtab="rack">Syringe Rack</button>
           <button type="button" class="pill ${mState.subTab === 'calibration' ? 'active' : ''}" data-mx-subtab="calibration">Calibration</button>
           <button type="button" class="pill ${mState.subTab === 'recipes' ? 'active' : ''}" data-mx-subtab="recipes">Saved (${mState.sessions.length})</button>
@@ -1320,10 +1376,221 @@ export function createPaintMixerController({ mountEl }) {
         <button type="button" class="btn btn-xs btn-subtle" id="mx-iso-zoom-in" title="Zoom in">+</button>
         <button type="button" class="btn btn-xs btn-subtle" id="mx-iso-zoom-out" title="Zoom out">−</button>
         <button type="button" class="btn btn-xs btn-subtle" id="mx-iso-reset-cam">Reset Iso</button>
+        <button type="button" class="btn btn-xs btn-subtle" data-mx-subtab="option3">Compare Option 3 →</button>
       </div>`;
   }
 
-  // Smart UI refresh: preserves the live 60fps Three.js WebGL canvas seamlessly when on Virtual Shed Bench!
+  // --- Option 3 Alternative View: 1-Syringe Captive-Screw Carousel (3D) ---
+
+  function renderOpt3ToolbarHtml() {
+    return `
+      <div class="mx-subtabs">
+        <button type="button" class="pill ${mState.opt3Mode === 'animate' ? 'active' : ''}" data-opt3-mode="animate">Concept Animation (8 Stages)</button>
+        <button type="button" class="pill ${mState.opt3Mode === 'limitations' ? 'active' : ''}" data-opt3-mode="limitations">Limitations Solved (6)</button>
+        <button type="button" class="pill ${mState.opt3Mode === 'assembly' ? 'active' : ''}" data-opt3-mode="assembly">1-Syringe Build (6 Steps)</button>
+      </div>
+      <div class="mx-btn-row">
+        <button type="button" class="btn btn-xs ${mState.opt3Camera === 'whole' ? 'btn-accent' : 'btn-subtle'}" data-opt3-cam="whole">Whole Rig</button>
+        <button type="button" class="btn btn-xs ${mState.opt3Camera === 'clutch' ? 'btn-accent' : 'btn-subtle'}" data-opt3-cam="clutch">Blender Clutch</button>
+        <button type="button" class="btn btn-xs ${mState.opt3Camera === 'bearing' ? 'btn-accent' : 'btn-subtle'}" data-opt3-cam="bearing">Drum &amp; Bearing</button>
+        <button type="button" class="btn btn-xs ${mState.opt3Camera === 'dropzone' ? 'btn-accent' : 'btn-subtle'}" data-opt3-cam="dropzone">Drop Zone</button>
+        <button type="button" class="btn btn-xs btn-subtle" id="mx-opt3-zoom-in" title="Zoom in">+</button>
+        <button type="button" class="btn btn-xs btn-subtle" id="mx-opt3-zoom-out" title="Zoom out">−</button>
+        <button type="button" class="btn btn-xs btn-subtle" id="mx-opt3-reset-cam">Reset</button>
+        <button type="button" class="btn btn-xs btn-subtle" data-mx-subtab="simulator">← Linear v1</button>
+      </div>`;
+  }
+
+  function renderOpt3SideInspector() {
+    const part = mState.opt3SelectedPart ? OPT3_PART_CATALOG[mState.opt3SelectedPart] : null;
+    const partCard = part
+      ? `
+      <div class="mx-iso-part-card">
+        <div class="mx-card-head" style="margin-bottom:4px">
+          <h4>Part Inspector: ${esc(part.name)}</h4>
+          <div class="mx-btn-row">
+            ${part.limitationId ? `<button type="button" class="btn btn-xs btn-subtle" id="mx-opt3-jump-lim" data-lim="${esc(part.limitationId)}">See Limitation →</button>` : ''}
+            <button type="button" class="btn btn-xs btn-subtle" id="mx-opt3-clear-sel">Clear</button>
+          </div>
+        </div>
+        <p class="tiny" style="margin:0 0 4px 0"><strong>Hardware:</strong> ${esc(part.spec)}</p>
+        <p class="tiny muted" style="margin:0">${esc(part.role)}</p>
+      </div>`
+      : `
+      <div class="mx-iso-part-card">
+        <h4 style="margin:0 0 4px 0">Part Inspector</h4>
+        <p class="tiny muted" style="margin:0">Tap or click any 3D part (Bendix spring, teal blender clutch, V-fork, 96 mm bearing, GT2 belt, or 3-driver Manta M8P) to inspect specs.</p>
+      </div>`;
+
+    if (mState.opt3Mode === 'limitations') {
+      const lim = OPT3_LIMITATIONS.find((x) => x.id === mState.opt3LimitationId) || OPT3_LIMITATIONS[0];
+      const list = OPT3_LIMITATIONS.map(
+        (sc) => `<button type="button" class="mx-fault-item ${sc.id === lim.id ? 'active' : ''} sev-${esc(sc.severity)}" data-opt3-lim="${esc(sc.id)}">${esc(sc.title)}</button>`
+      ).join('');
+      return `
+        <div class="mx-card mx-iso-side">
+          <h3>Option 3 Limitations Solved (6)</h3>
+          <p class="tiny muted" style="margin:0">Each real-world limitation below zooms straight onto the 3D CAD fix.</p>
+          <div class="mx-fault-list">${list}</div>
+          <div class="mx-iso-fault-detail">
+            <h4>${esc(lim.title)}</h4>
+            <p class="tiny" style="margin:4px 0"><strong>Risk / Constraint:</strong> ${esc(lim.problem)}</p>
+            <div class="mx-iso-mech-note"><strong>3D CAD Solution:</strong> ${esc(lim.fix)}</div>
+          </div>
+          ${partCard}
+        </div>`;
+    }
+
+    if (mState.opt3Mode === 'assembly') {
+      const st = OPT3_ASSEMBLY_STEPS[mState.opt3AssemblyStep];
+      const dots = OPT3_ASSEMBLY_STEPS.map(
+        (s, i) => `<button type="button" class="mx-step-dot ${i === mState.opt3AssemblyStep ? 'active' : ''}" data-opt3-astep="${i}">${s.stepNum}</button>`
+      ).join('');
+      return `
+        <div class="mx-card mx-iso-side">
+          <div class="mx-card-head">
+            <h3>1-Syringe Build (${st.stepNum}/${OPT3_ASSEMBLY_STEPS.length})</h3>
+            <div class="mx-btn-row">
+              <button type="button" class="btn btn-xs btn-subtle" id="mx-opt3-aprev">← Prev</button>
+              <button type="button" class="btn btn-xs btn-accent" id="mx-opt3-anext">Next →</button>
+            </div>
+          </div>
+          <div class="mx-step-dots">${dots}</div>
+          <label class="mx-slider-row" style="margin:6px 0">
+            <span>Exploded 3D View <strong class="mono" id="mx-opt3-explode-val">${Math.round(mState.opt3Explode * 100)}%</strong></span>
+            <input id="mx-opt3-explode" type="range" min="0" max="1" step="0.05" value="${mState.opt3Explode.toFixed(2)}" />
+          </label>
+          <h4 class="mx-iso-step-title">${esc(st.title)}</h4>
+          <div class="mx-iso-parts-list">
+            <div class="tiny muted">Parts for this step:</div>
+            <ul>${st.parts.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>
+          </div>
+          <p class="tiny" style="margin:4px 0"><strong>Tool:</strong> ${esc(st.tool)}</p>
+          <div class="mx-iso-mech-note"><strong>Build tip:</strong> ${esc(st.tip)}</div>
+          ${partCard}
+        </div>`;
+    }
+
+    // Default: Concept Animation (8 Stages)
+    const st = OPT3_ANIM_STAGES[mState.opt3StageIdx] || OPT3_ANIM_STAGES[0];
+    const chips = OPT3_ANIM_STAGES.map(
+      (s, i) => `<button type="button" class="mx-step-chip mx-opt3-stage-chip ${i === mState.opt3StageIdx ? 'current' : i < mState.opt3StageIdx ? 'done' : ''}" data-opt3-stage="${i}">${s.num}. ${esc(s.label)}</button>`
+    ).join('');
+
+    return `
+      <div class="mx-card mx-iso-side">
+        <div class="mx-card-head">
+          <div>
+            <h3>Concept Animation (<span id="mx-opt3-stage-num">${st.num}</span>/${OPT3_ANIM_STAGES.length})</h3>
+            <p class="tiny muted">Alternative design — 1-syringe M1 proof rig (3 motors, 0 drum wires)</p>
+          </div>
+        </div>
+
+        <div class="mx-btn-row">
+          <button type="button" class="btn btn-accent" id="mx-opt3-play">${mState.opt3Playing ? '⏸ Pause' : '▶ Play Loop'}</button>
+          <button type="button" class="btn btn-subtle" id="mx-opt3-next">Next Step →</button>
+          <button type="button" class="btn btn-xs btn-subtle" id="mx-opt3-reset-anim">Reset</button>
+        </div>
+
+        <div class="mx-step-pills" id="mx-opt3-stage-pills">${chips}</div>
+
+        <div class="mx-iso-step-box" id="mx-opt3-stage-box">
+          <h4 class="mx-iso-step-title" id="mx-opt3-stage-title">${st.num}. ${esc(st.label)}</h4>
+          <p class="mx-iso-copy" id="mx-opt3-stage-summary">${esc(st.summary)}</p>
+          <div class="mx-iso-mech-note" id="mx-opt3-stage-mech" style="margin-top:6px"><strong>What happens mechanically:</strong> ${esc(st.mechanical)}</div>
+        </div>
+
+        <div class="mx-opt3-tel-row mono tiny">
+          <span class="mx-opt3-tel">Drum <strong id="mx-opt3-tel-deg">${mState.opt3LiveDrumDeg}°</strong></span>
+          <span class="mx-opt3-tel">Clutch <strong id="mx-opt3-tel-clutch">${mState.opt3LiveClutchMm} mm</strong></span>
+          <span class="mx-opt3-tel">Spring <strong id="mx-opt3-tel-spring">${mState.opt3LiveSpringMm} mm</strong></span>
+        </div>
+
+        ${partCard}
+      </div>`;
+  }
+
+  function renderOpt3BottomControls() {
+    const drumVal = mState.opt3ManualDrumDeg !== null ? mState.opt3ManualDrumDeg : mState.opt3LiveDrumDeg;
+    const clutchVal = mState.opt3ManualClutchMm !== null ? mState.opt3ManualClutchMm : mState.opt3LiveClutchMm;
+    return `
+      <div class="mx-card">
+        <div class="mx-card-head">
+          <div>
+            <h3>Interactive Concept &amp; Limitation Controls</h3>
+            <p class="tiny muted">Keep it playing, or toggle stress tests &amp; drag sliders below to test clearances directly in 3D.</p>
+          </div>
+          <div class="mx-btn-row">
+            <button type="button" class="btn btn-xs ${mState.opt3TipOnTip ? 'btn-accent' : 'btn-subtle'}" id="mx-opt3-toggle-tip">${mState.opt3TipOnTip ? '✓ Tip-on-Tip Spring Test' : 'Tip-on-Tip Spring Test'}</button>
+            <button type="button" class="btn btn-xs ${mState.opt3ShowGhosts ? 'btn-accent' : 'btn-subtle'}" id="mx-opt3-toggle-ghosts">${mState.opt3ShowGhosts ? '✓ Ghost Slots 2–6' : 'Ghost Slots 2–6'}</button>
+            <button type="button" class="btn btn-xs ${mState.opt3ShowA1Plate ? 'btn-accent' : 'btn-subtle'}" id="mx-opt3-toggle-plate">${mState.opt3ShowA1Plate ? '✓ 180 mm A1 mini Bed' : '180 mm A1 mini Bed'}</button>
+            <button type="button" class="btn btn-xs ${mState.opt3CapInstalled ? 'mx-btn-danger' : 'btn-subtle'}" id="mx-opt3-toggle-cap">${mState.opt3CapInstalled ? 'Remove CH1 Cap' : 'Put Cap On CH1'}</button>
+          </div>
+        </div>
+        <div class="mx-opt3-scrub-grid">
+          <label class="mx-slider-row">
+            <span>Manual Drum Angle <strong class="mono" id="mx-opt3-drum-val">${Math.round(drumVal)}°</strong></span>
+            <input id="mx-opt3-drum-slider" type="range" min="0" max="360" step="1" value="${Math.round(drumVal)}" />
+          </label>
+          <label class="mx-slider-row">
+            <span>Manual Clutch Drop <strong class="mono" id="mx-opt3-clutch-val">${Number(clutchVal).toFixed(1)} mm</strong></span>
+            <input id="mx-opt3-clutch-slider" type="range" min="0" max="10" step="0.2" value="${Number(clutchVal).toFixed(1)}" />
+          </label>
+        </div>
+        <div class="mx-opt3-compare-strip tiny">
+          <span><strong>3 vs. 7 motors</strong> (5 spare Manta slots)</span>
+          <span><strong>0 wires</strong> on spinning drum</span>
+          <span><strong>174 mm OD</strong> (3 mm A1 mini margin)</span>
+          <span><strong>0 N</strong> thrust on bearing</span>
+        </div>
+      </div>`;
+  }
+
+  function updateOpt3TelemetryDom({ stageIdx, drumDeg, clutchMm, springMm }) {
+    mState.opt3LiveDrumDeg = drumDeg;
+    mState.opt3LiveClutchMm = clutchMm;
+    mState.opt3LiveSpringMm = springMm;
+
+    const degEl = mountEl.querySelector('#mx-opt3-tel-deg');
+    const clEl = mountEl.querySelector('#mx-opt3-tel-clutch');
+    const spEl = mountEl.querySelector('#mx-opt3-tel-spring');
+    if (degEl) degEl.textContent = `${drumDeg}°`;
+    if (clEl) clEl.textContent = `${clutchMm.toFixed(1)} mm`;
+    if (spEl) spEl.textContent = `${springMm.toFixed(1)} mm`;
+
+    if (mState.opt3ManualDrumDeg === null) {
+      const ds = mountEl.querySelector('#mx-opt3-drum-slider');
+      const dv = mountEl.querySelector('#mx-opt3-drum-val');
+      if (ds && document.activeElement !== ds) ds.value = String(drumDeg);
+      if (dv) dv.textContent = `${drumDeg}°`;
+    }
+    if (mState.opt3ManualClutchMm === null) {
+      const cs = mountEl.querySelector('#mx-opt3-clutch-slider');
+      const cv = mountEl.querySelector('#mx-opt3-clutch-val');
+      if (cs && document.activeElement !== cs) cs.value = clutchMm.toFixed(1);
+      if (cv) cv.textContent = `${clutchMm.toFixed(1)} mm`;
+    }
+
+    if (stageIdx !== mState.opt3StageIdx && mState.opt3Mode === 'animate') {
+      mState.opt3StageIdx = stageIdx;
+      const st = OPT3_ANIM_STAGES[stageIdx];
+      if (!st) return;
+      const numEl = mountEl.querySelector('#mx-opt3-stage-num');
+      const titleEl = mountEl.querySelector('#mx-opt3-stage-title');
+      const sumEl = mountEl.querySelector('#mx-opt3-stage-summary');
+      const mechEl = mountEl.querySelector('#mx-opt3-stage-mech');
+      if (numEl) numEl.textContent = String(st.num);
+      if (titleEl) titleEl.textContent = `${st.num}. ${st.label}`;
+      if (sumEl) sumEl.textContent = st.summary;
+      if (mechEl) mechEl.innerHTML = `<strong>What happens mechanically:</strong> ${esc(st.mechanical)}`;
+      mountEl.querySelectorAll('.mx-opt3-stage-chip').forEach((chip, i) => {
+        chip.classList.toggle('current', i === stageIdx);
+        chip.classList.toggle('done', i < stageIdx);
+      });
+    }
+  }
+
+  // Smart UI refresh: preserves the live 60fps Three.js WebGL canvas seamlessly!
   function refreshUI() {
     if (!mountEl || !mState.config) return;
 
@@ -1343,8 +1610,57 @@ export function createPaintMixerController({ mountEl }) {
       }
     }
 
-    if (mState.subTab !== 'simulator') {
-      destroyIso();
+    if (mState.subTab === 'option3' && opt3Renderer && mountEl.querySelector('#mx-opt3-host')) {
+      const topSlot = mountEl.querySelector('#mx-top-slot');
+      const toolbarSlot = mountEl.querySelector('#mx-opt3-toolbar-slot');
+      const sideSlot = mountEl.querySelector('#mx-opt3-side-slot');
+      const bottomSlot = mountEl.querySelector('#mx-opt3-bottom-slot');
+      if (topSlot && toolbarSlot && sideSlot && bottomSlot) {
+        topSlot.innerHTML = renderStatusBar();
+        toolbarSlot.innerHTML = renderOpt3ToolbarHtml();
+        sideSlot.innerHTML = renderOpt3SideInspector();
+        bottomSlot.innerHTML = renderOpt3BottomControls();
+        bindAllEvents();
+        syncOpt3State();
+        return;
+      }
+    }
+
+    if (mState.subTab !== 'simulator') destroyIso();
+    if (mState.subTab !== 'option3') destroyOpt3();
+
+    if (mState.subTab === 'option3') {
+      mountEl.innerHTML = `
+        <div class="mx-shell">
+          <div id="mx-top-slot">${renderStatusBar()}</div>
+          <div class="mx-iso-toolbar" id="mx-opt3-toolbar-slot">${renderOpt3ToolbarHtml()}</div>
+          <div class="mx-iso-layout">
+            <div class="mx-card mx-iso-stage-card">
+              <div id="mx-opt3-host" class="mx-iso-host"></div>
+              <div class="mx-iso-stage-foot tiny muted">
+                <span>Drag to orbit · Scroll or +/− to zoom · Tap any part to inspect</span>
+                <span>Option 3 M1 Proof Rig (Alternative)</span>
+              </div>
+            </div>
+            <div id="mx-opt3-side-slot">${renderOpt3SideInspector()}</div>
+          </div>
+          <div id="mx-opt3-bottom-slot" class="mx-bench-bottom">${renderOpt3BottomControls()}</div>
+        </div>`;
+
+      opt3HostEl = mountEl.querySelector('#mx-opt3-host');
+      opt3Renderer = createOption3CarouselRenderer({
+        container: opt3HostEl,
+        getLiveState: () => ({ config: mState.config, channels: mState.channels }),
+        onSelect: (info) => {
+          if (info.partId) mState.opt3SelectedPart = info.partId;
+          refreshUI();
+        },
+        onStateTick: (info) => updateOpt3TelemetryDom(info),
+      });
+      syncOpt3State();
+      opt3Renderer.start();
+      bindAllEvents();
+      return;
     }
 
     if (mState.subTab === 'simulator') {
@@ -1621,6 +1937,178 @@ export function createPaintMixerController({ mountEl }) {
 
     mountEl.querySelector('#mx-iso-clear-sel')?.addEventListener('click', () => {
       mState.isoSelectedPart = null;
+      refreshUI();
+    });
+
+    // --- Option 3 Alternative 1-Syringe Carousel Controls ---
+    mountEl.querySelectorAll('[data-opt3-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        mState.opt3Mode = btn.dataset.opt3Mode;
+        if (mState.opt3Mode === 'limitations') {
+          const lim = OPT3_LIMITATIONS.find((x) => x.id === mState.opt3LimitationId);
+          if (lim) mState.opt3Camera = lim.camera;
+          mState.opt3Explode = 0;
+        } else if (mState.opt3Mode === 'assembly') {
+          const st = OPT3_ASSEMBLY_STEPS[mState.opt3AssemblyStep];
+          mState.opt3Camera = st.camera;
+          mState.opt3Explode = st.explode;
+        } else {
+          mState.opt3Camera = 'whole';
+          mState.opt3Explode = 0;
+        }
+        refreshUI();
+      });
+    });
+
+    mountEl.querySelectorAll('[data-opt3-cam]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        mState.opt3Camera = btn.dataset.opt3Cam;
+        opt3Renderer?.setCameraPreset(mState.opt3Camera);
+        refreshUI();
+      });
+    });
+    mountEl.querySelector('#mx-opt3-zoom-in')?.addEventListener('click', () => opt3Renderer?.zoomBy(1.18));
+    mountEl.querySelector('#mx-opt3-zoom-out')?.addEventListener('click', () => opt3Renderer?.zoomBy(0.84));
+    mountEl.querySelector('#mx-opt3-reset-cam')?.addEventListener('click', () => opt3Renderer?.resetOrbit());
+
+    mountEl.querySelector('#mx-opt3-play')?.addEventListener('click', () => {
+      mState.opt3Playing = !mState.opt3Playing;
+      if (mState.opt3Playing) {
+        mState.opt3ManualDrumDeg = null;
+        mState.opt3ManualClutchMm = null;
+      }
+      refreshUI();
+    });
+    mountEl.querySelector('#mx-opt3-next')?.addEventListener('click', () => {
+      mState.opt3Playing = false;
+      mState.opt3ManualDrumDeg = null;
+      mState.opt3ManualClutchMm = null;
+      mState.opt3StageIdx = (mState.opt3StageIdx + 1) % OPT3_ANIM_STAGES.length;
+      mState.opt3Camera = OPT3_ANIM_STAGES[mState.opt3StageIdx].camera;
+      opt3Renderer?.jumpToStage(mState.opt3StageIdx);
+      refreshUI();
+    });
+    mountEl.querySelector('#mx-opt3-reset-anim')?.addEventListener('click', () => {
+      mState.opt3Playing = true;
+      mState.opt3ManualDrumDeg = null;
+      mState.opt3ManualClutchMm = null;
+      mState.opt3StageIdx = 0;
+      mState.opt3Camera = 'whole';
+      opt3Renderer?.jumpToStage(0);
+      opt3Renderer?.setCameraPreset('whole');
+      refreshUI();
+    });
+    mountEl.querySelectorAll('[data-opt3-stage]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        mState.opt3Playing = false;
+        mState.opt3ManualDrumDeg = null;
+        mState.opt3ManualClutchMm = null;
+        mState.opt3StageIdx = Number(btn.dataset.opt3Stage);
+        mState.opt3Camera = OPT3_ANIM_STAGES[mState.opt3StageIdx].camera;
+        opt3Renderer?.jumpToStage(mState.opt3StageIdx);
+        refreshUI();
+      });
+    });
+
+    mountEl.querySelector('#mx-opt3-toggle-tip')?.addEventListener('click', () => {
+      mState.opt3TipOnTip = !mState.opt3TipOnTip;
+      if (mState.opt3TipOnTip) {
+        mState.opt3Mode = 'animate';
+        mState.opt3StageIdx = 1; // Drop Clutch & V-Fork Lock
+        mState.opt3Camera = 'clutch';
+        opt3Renderer?.jumpToStage(1);
+      }
+      refreshUI();
+    });
+    mountEl.querySelector('#mx-opt3-toggle-ghosts')?.addEventListener('click', () => {
+      mState.opt3ShowGhosts = !mState.opt3ShowGhosts;
+      refreshUI();
+    });
+    mountEl.querySelector('#mx-opt3-toggle-plate')?.addEventListener('click', () => {
+      mState.opt3ShowA1Plate = !mState.opt3ShowA1Plate;
+      refreshUI();
+    });
+    mountEl.querySelector('#mx-opt3-toggle-cap')?.addEventListener('click', () => {
+      mState.opt3CapInstalled = !mState.opt3CapInstalled;
+      refreshUI();
+    });
+
+    mountEl.querySelector('#mx-opt3-drum-slider')?.addEventListener('input', (e) => {
+      const val = parseFloat(e.target.value);
+      mState.opt3Playing = false;
+      mState.opt3ManualDrumDeg = val;
+      const lbl = mountEl.querySelector('#mx-opt3-drum-val');
+      if (lbl) lbl.textContent = `${Math.round(val)}°`;
+      if (opt3Renderer) {
+        opt3Renderer.state.playing = false;
+        opt3Renderer.state.manualDrumDeg = val;
+      }
+    });
+    mountEl.querySelector('#mx-opt3-clutch-slider')?.addEventListener('input', (e) => {
+      const val = parseFloat(e.target.value);
+      mState.opt3Playing = false;
+      mState.opt3ManualClutchMm = val;
+      const lbl = mountEl.querySelector('#mx-opt3-clutch-val');
+      if (lbl) lbl.textContent = `${val.toFixed(1)} mm`;
+      if (opt3Renderer) {
+        opt3Renderer.state.playing = false;
+        opt3Renderer.state.manualClutchMm = val;
+      }
+    });
+
+    mountEl.querySelectorAll('[data-opt3-lim]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        mState.opt3LimitationId = btn.dataset.opt3Lim;
+        const lim = OPT3_LIMITATIONS.find((x) => x.id === mState.opt3LimitationId);
+        if (lim) {
+          mState.opt3Camera = lim.camera;
+          if (lim.animHint === 'tipOnTip') mState.opt3TipOnTip = true;
+          if (lim.animHint === 'plate') mState.opt3ShowA1Plate = true;
+          if (lim.animHint === 'ghosts') mState.opt3ShowGhosts = true;
+        }
+        refreshUI();
+      });
+    });
+
+    mountEl.querySelector('#mx-opt3-aprev')?.addEventListener('click', () => {
+      mState.opt3AssemblyStep = (mState.opt3AssemblyStep - 1 + OPT3_ASSEMBLY_STEPS.length) % OPT3_ASSEMBLY_STEPS.length;
+      const st = OPT3_ASSEMBLY_STEPS[mState.opt3AssemblyStep];
+      mState.opt3Camera = st.camera;
+      mState.opt3Explode = st.explode;
+      refreshUI();
+    });
+    mountEl.querySelector('#mx-opt3-anext')?.addEventListener('click', () => {
+      mState.opt3AssemblyStep = (mState.opt3AssemblyStep + 1) % OPT3_ASSEMBLY_STEPS.length;
+      const st = OPT3_ASSEMBLY_STEPS[mState.opt3AssemblyStep];
+      mState.opt3Camera = st.camera;
+      mState.opt3Explode = st.explode;
+      refreshUI();
+    });
+    mountEl.querySelectorAll('[data-opt3-astep]').forEach((b) => {
+      b.addEventListener('click', () => {
+        mState.opt3AssemblyStep = Number(b.dataset.opt3Astep);
+        const st = OPT3_ASSEMBLY_STEPS[mState.opt3AssemblyStep];
+        mState.opt3Camera = st.camera;
+        mState.opt3Explode = st.explode;
+        refreshUI();
+      });
+    });
+    mountEl.querySelector('#mx-opt3-explode')?.addEventListener('input', (e) => {
+      mState.opt3Explode = parseFloat(e.target.value);
+      const lbl = mountEl.querySelector('#mx-opt3-explode-val');
+      if (lbl) lbl.textContent = `${Math.round(mState.opt3Explode * 100)}%`;
+      if (opt3Renderer) opt3Renderer.state.explode = mState.opt3Explode;
+    });
+
+    mountEl.querySelector('#mx-opt3-jump-lim')?.addEventListener('click', (e) => {
+      mState.opt3Mode = 'limitations';
+      mState.opt3LimitationId = e.currentTarget.dataset.lim;
+      const lim = OPT3_LIMITATIONS.find((x) => x.id === mState.opt3LimitationId);
+      if (lim) mState.opt3Camera = lim.camera;
+      refreshUI();
+    });
+    mountEl.querySelector('#mx-opt3-clear-sel')?.addEventListener('click', () => {
+      mState.opt3SelectedPart = null;
       refreshUI();
     });
 

@@ -77,7 +77,21 @@ Because the machine lives in a garden shed over Wi-Fi while the web app runs on 
 
 ---
 
-## 6. Related Documents & Hardware Files
+## 6. Alternative Concept Explored: Option 3 — 1-Syringe Captive-Screw Carousel (M1 Rig)
+
+Alongside the untouched v1 linear 6-channel gantry (`src/mixerIsometric.js`), we built a separate interactive Three.js CAD & animation tab (**Paint Mixer → Option 3 Carousel (3D)**, `src/mixerOption3Carousel.js`) to stress-test a wire-free circular single-pile architecture using **3 motors total** (`M1` overhead torque drill, `M2` carousel indexer, `M3` `10 mm` clutch drop slide; **5 spare TMC2209 slots**).
+
+### Six Mechanical Limitations Resolved in 3D CAD
+1. **Tip-on-tip clutch landing:** `45°` beveled 3-tooth PETG dog-clutch heads paired with a telescoping **helical Bendix coil spring** in the upper socket; crest-on-crest contact compresses the spring `6 mm` safely and snaps into full valley lock on the first `~20°` rotation of `MOTOR 1`.
+2. **GT2 belt twist under extrusion torque:** A stationary **alignment V-fork** drops into outer-rim V-notches `2 mm` before clutch teeth touch, grounding torque into the `2020` portal.
+3. **Nozzle sweep over wet paint (`5 mm` clearance):** Software sorts doses smallest-to-largest (trace tints `< 1.8 mm` first) and triple rim notches (`-3.5°, 0°, +3.5°`) lay touching flat petals into one coin-sized pile.
+4. **`172 N` extrusion force off turntable:** Twin `8 mm × 195 mm` chrome rods + dual `F8-16M` thrust bearings keep 100% of push/pull tension inside Slot 1 (`0 N` downward bending load on the `96 mm` Lazy-Susan bearing).
+5. **Bambu A1 mini `180×180 mm` & below-nozzle clearance:** `174 mm` OD PETG drum rings fit the A1 mini bed with `3 mm` margin per side; `96 mm` bearing (`R = 48 mm`) clears syringe inner walls (`R = 61 mm`); `GT2` belt runs at `y = 41..47 mm` (`9 mm` below `y = 56 mm` conical tips); `2020` towers sit `90 mm` outside the drum envelope.
+6. **Flat constant top plane & tip caps:** Toggleable Ghost Slots 2–6 demonstrate all 6 drive heads stay flush at `y = 344 mm` regardless of fill (`25–90%`); stubby crimson tip caps end at `y = 52 mm` (`1 mm` above the `51 mm` tray) and trip `StallGuard` immediately if left installed.
+
+---
+
+## 7. Related Documents & Hardware Files
 
 - **[v1_requirements.md](v1_requirements.md)** — Functional, accuracy, safety, and calibration requirements for v1 (and deferred v2 convergence scope).
 - **[v1_build_and_sourcing_guide.md](v1_build_and_sourcing_guide.md)** — Amazon UK parts list, Bambu A1 mini PETG print guidelines, and zero-solder assembly instructions.
