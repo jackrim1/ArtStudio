@@ -247,6 +247,7 @@ export function createLineDrawingController({
     btnPbn: document.getElementById('ld-btn-pbn'),
 
     modeGroup: document.getElementById('ld-view-modes'),
+    btnPeekOrig: document.getElementById('ld-btn-peek-orig'),
     overlayOpacityWrap: document.getElementById('ld-overlay-opacity-wrap'),
     overlayOpacity: document.getElementById('ld-overlay-opacity'),
     overlayOpacityVal: document.getElementById('ld-overlay-opacity-val'),
@@ -260,11 +261,15 @@ export function createLineDrawingController({
     overlayPane: document.getElementById('ld-overlay-pane'),
     overlayBaseImg: document.getElementById('ld-overlay-base-img'),
     overlayLinesImg: document.getElementById('ld-overlay-lines-img'),
+    swipeBar: document.getElementById('ld-swipe-bar'),
+    swipeDots: document.getElementById('ld-swipe-dots'),
     stageHint: document.getElementById('ld-stage-hint'),
 
     savedCount: document.getElementById('ld-saved-count'),
     savedList: document.getElementById('ld-saved-list'),
 
+    controlsFold: document.getElementById('ld-controls-fold'),
+    foldMeta: document.getElementById('ld-fold-meta'),
     threshold: document.getElementById('ld-threshold'),
     thresholdVal: document.getElementById('ld-threshold-val'),
     focus: document.getElementById('ld-focus'),
@@ -296,8 +301,29 @@ export function createLineDrawingController({
   let overlayOpacity = 75;
   let isGenerating = false;
   let activeStep = 'lines'; // 'lines' | 'pbn'
+  let peekingOriginal = false;
+
+  const isMobileViewport = () => window.matchMedia('(max-width: 768px)').matches;
+  const isStackedViewport = () => window.matchMedia('(max-width: 900px)').matches;
+  const MOBILE_LD_MODES = ['lines', 'overlay', 'original'];
 
   const settings = loadSavedSettings();
+
+  function syncFoldMeta() {
+    if (!dom.foldMeta) return;
+    dom.foldMeta.textContent = `Edge ${settings.edgeThreshold} · Focus ${settings.featureFocus}${
+      settings.thinLines ? ' · Thin' : ''
+    }`;
+  }
+
+  function syncControlsFold(preferCollapsedOnMobile = false) {
+    if (!dom.controlsFold) return;
+    if (!isStackedViewport()) {
+      dom.controlsFold.open = true;
+    } else if (preferCollapsedOnMobile) {
+      dom.controlsFold.open = false;
+    }
+  }
 
   function setStep(step) {
     activeStep = step === 'pbn' ? 'pbn' : 'lines';
@@ -309,6 +335,9 @@ export function createLineDrawingController({
     pbnCtrl.setActive(isPbn);
     if (dom.titleKicker) {
       dom.titleKicker.textContent = isPbn ? 'Paint-by-Numbers' : 'Line Drawing';
+    }
+    if (isStackedViewport()) {
+      window.scrollTo({ top: 0, behavior: 'instant' });
     }
   }
 
@@ -356,6 +385,7 @@ export function createLineDrawingController({
     dom.thinLines.classList.toggle('checked', settings.thinLines);
     dom.subject.value = settings.subjectPrompt;
     syncPromptPresetPills();
+    syncFoldMeta();
   }
 
   function revokePendingUrl() {
@@ -378,17 +408,26 @@ export function createLineDrawingController({
     dom.refImg.src = currentRef.imageSrc;
     dom.overlayBaseImg.src = currentRef.imageSrc;
 
+    // On compact mobile screens replace cramped side-by-side with full-width Lines view
+    const rawMode = hasResult ? viewMode : 'original';
+    const baseMode = isMobileViewport() && rawMode === 'side-by-side' ? (hasResult ? 'lines' : 'original') : rawMode;
+    const effectiveMode = peekingOriginal && hasResult ? 'original' : baseMode;
+
     // Disable result-only modes when no line drawing exists yet
     dom.modeGroup.querySelectorAll('.seg').forEach((btn) => {
       const m = btn.dataset.mode;
       const needsResult = m !== 'original';
       btn.disabled = needsResult && !hasResult;
-      const effectiveMode = hasResult ? viewMode : 'original';
-      btn.classList.toggle('active', m === effectiveMode);
+      btn.classList.toggle('active', m === baseMode);
     });
 
-    const effectiveMode = hasResult ? viewMode : 'original';
-    dom.overlayOpacityWrap.classList.toggle('hidden', effectiveMode !== 'overlay');
+    dom.overlayOpacityWrap.classList.toggle('hidden', baseMode !== 'overlay');
+    dom.btnPeekOrig?.classList.toggle('hidden', !hasResult || baseMode === 'original');
+    dom.btnPeekOrig?.classList.toggle('active', peekingOriginal);
+    dom.swipeBar?.classList.toggle('hidden', !hasResult);
+    dom.swipeDots?.querySelectorAll('.swipe-dot').forEach((dot) => {
+      dot.classList.toggle('active', dot.dataset.mode === baseMode);
+    });
 
     dom.stageWell.classList.toggle('mode-side-by-side', effectiveMode === 'side-by-side');
     dom.refPane.classList.toggle('hidden', effectiveMode === 'lines' || effectiveMode === 'overlay');
@@ -529,7 +568,7 @@ export function createLineDrawingController({
       activeResultCaption = `Generated · Edge ${settings.edgeThreshold} · Focus ${settings.featureFocus}${
         settings.thinLines ? ' · Thin' : ''
       }`;
-      if (viewMode === 'original') viewMode = 'side-by-side';
+      if (viewMode === 'original') viewMode = isMobileViewport() ? 'lines' : 'side-by-side';
 
       let maskNote = ' · full scene';
       if (meta.usedMask) {
@@ -541,8 +580,12 @@ export function createLineDrawingController({
       }
       const cacheNote = meta.cacheHit ? ' (cached)' : '';
       setStatus(`Done in ${elapsedSec}s${maskNote}${cacheNote}`, 'ok');
+      syncControlsFold(true);
       renderStage();
       renderSavedStrip();
+      if (isStackedViewport()) {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
     } catch (err) {
       setStatus(err.message || 'Line drawing generation failed.', 'error');
       dom.localPreviewRow.classList.remove('hidden');
@@ -626,12 +669,14 @@ export function createLineDrawingController({
   dom.threshold.addEventListener('input', () => {
     settings.edgeThreshold = Number(dom.threshold.value);
     dom.thresholdVal.textContent = String(settings.edgeThreshold);
+    syncFoldMeta();
     persistSettings(settings);
   });
 
   dom.focus.addEventListener('input', () => {
     settings.featureFocus = Number(dom.focus.value);
     dom.focusVal.textContent = String(settings.featureFocus);
+    syncFoldMeta();
     persistSettings(settings);
   });
 
@@ -639,6 +684,7 @@ export function createLineDrawingController({
     settings.thinLines = !settings.thinLines;
     dom.thinLines.setAttribute('aria-checked', String(settings.thinLines));
     dom.thinLines.classList.toggle('checked', settings.thinLines);
+    syncFoldMeta();
     persistSettings(settings);
   });
 
@@ -683,6 +729,63 @@ export function createLineDrawingController({
     }
   });
 
+  // Mobile press-and-hold peek at original artwork
+  if (dom.btnPeekOrig) {
+    const startPeek = (e) => {
+      e.preventDefault();
+      peekingOriginal = true;
+      renderStage();
+    };
+    const endPeek = () => {
+      if (!peekingOriginal) return;
+      peekingOriginal = false;
+      renderStage();
+    };
+    dom.btnPeekOrig.addEventListener('pointerdown', startPeek);
+    dom.btnPeekOrig.addEventListener('pointerup', endPeek);
+    dom.btnPeekOrig.addEventListener('pointercancel', endPeek);
+    dom.btnPeekOrig.addEventListener('pointerleave', endPeek);
+  }
+
+  // Mobile horizontal swipe on stage cycles Lines <-> Overlay <-> Original cleanly
+  let ldSwipeStart = null;
+  dom.stageWell.addEventListener(
+    'touchstart',
+    (e) => {
+      if (e.touches.length !== 1 || !activeResultUrl) return;
+      ldSwipeStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    },
+    { passive: true }
+  );
+  dom.stageWell.addEventListener(
+    'touchend',
+    (e) => {
+      if (!ldSwipeStart || !activeResultUrl || !isMobileViewport()) {
+        ldSwipeStart = null;
+        return;
+      }
+      const t = e.changedTouches[0];
+      const dx = t.clientX - ldSwipeStart.x;
+      const dy = t.clientY - ldSwipeStart.y;
+      ldSwipeStart = null;
+      if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+        const cur = MOBILE_LD_MODES.includes(viewMode) ? viewMode : 'lines';
+        const idx = MOBILE_LD_MODES.indexOf(cur);
+        const nextIdx = (idx + (dx < 0 ? 1 : -1) + MOBILE_LD_MODES.length) % MOBILE_LD_MODES.length;
+        viewMode = MOBILE_LD_MODES[nextIdx];
+        renderStage();
+      }
+    },
+    { passive: true }
+  );
+
+  // Keep layout synced if viewport resizes across mobile/desktop breakpoint
+  window.matchMedia('(max-width: 900px)').addEventListener('change', () => {
+    syncControlsFold(false);
+    renderStage();
+  });
+  window.matchMedia('(max-width: 768px)').addEventListener('change', () => renderStage());
+
   return {
     open(ref, drawings = [], { isSignedIn = false } = {}) {
       revokePendingUrl();
@@ -709,10 +812,13 @@ export function createLineDrawingController({
         activeResultUrl = latest.image_path;
         const badge = formatSettingsBadge(latest.settings_json);
         activeResultCaption = badge ? `Saved · ${badge}` : 'Saved Line Drawing';
-        viewMode = 'side-by-side';
+        viewMode = isMobileViewport() ? 'lines' : 'side-by-side';
+        syncControlsFold(true);
       } else {
         viewMode = 'original';
+        if (dom.controlsFold) dom.controlsFold.open = true;
       }
+      peekingOriginal = false;
 
       renderStage();
       renderSavedStrip();

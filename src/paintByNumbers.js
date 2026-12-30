@@ -37,6 +37,7 @@ export function createPaintByNumbersController({ onBackToLines, onSaveSheet } = 
   const dom = {
     workspace: document.getElementById('pbn-workspace'),
     modeGroup: document.getElementById('pbn-view-modes'),
+    btnPeekOrig: document.getElementById('pbn-btn-peek-orig'),
     overlayWrap: document.getElementById('pbn-overlay-opacity-wrap'),
     overlaySlider: document.getElementById('pbn-overlay-opacity'),
     overlayVal: document.getElementById('pbn-overlay-opacity-val'),
@@ -59,6 +60,7 @@ export function createPaintByNumbersController({ onBackToLines, onSaveSheet } = 
     canvasCaption: document.getElementById('pbn-canvas-caption'),
     canvas: document.getElementById('pbn-canvas'),
     loadingScrim: document.getElementById('pbn-loading-scrim'),
+    swipeDots: document.getElementById('pbn-swipe-dots'),
 
     inspectorIdle: document.getElementById('pbn-inspector-idle'),
     inspectorActive: document.getElementById('pbn-inspector-active'),
@@ -66,9 +68,12 @@ export function createPaintByNumbersController({ onBackToLines, onSaveSheet } = 
     inspNum: document.getElementById('pbn-insp-num'),
     inspDesc: document.getElementById('pbn-insp-desc'),
     inspMeta: document.getElementById('pbn-insp-meta'),
+    inspIsolate: document.getElementById('pbn-insp-isolate'),
 
     summaryLine: document.getElementById('pbn-summary-line'),
     presets: document.getElementById('pbn-presets'),
+    tuneFold: document.getElementById('pbn-tune-fold'),
+    foldMeta: document.getElementById('pbn-fold-meta'),
     colorsSlider: document.getElementById('pbn-colors'),
     colorsVal: document.getElementById('pbn-colors-val'),
     simplicitySlider: document.getElementById('pbn-simplicity'),
@@ -94,7 +99,9 @@ export function createPaintByNumbersController({ onBackToLines, onSaveSheet } = 
   // Workspace state
   let context = null; // { title, imageSrc, lineDrawingUrl, subjectPrompt }
   let isActiveView = false;
-  let viewMode = 'side-by-side'; // 'side-by-side' | 'painted' | 'overlay' | 'sheet'
+  let viewMode = 'side-by-side'; // 'side-by-side' | 'painted' | 'original' | 'overlay' | 'sheet'
+  let lastNonOriginalMode = 'painted';
+  let peekingOriginal = false;
   let numColors = 10;
   let simplicity = 55;
   let overlayOpacity = 65;
@@ -102,6 +109,10 @@ export function createPaintByNumbersController({ onBackToLines, onSaveSheet } = 
   let showNumbers = false;
   let showOutlines = false;
   let showDrawing = false;
+
+  const isMobileViewport = () => window.matchMedia('(max-width: 768px)').matches;
+  const isStackedViewport = () => window.matchMedia('(max-width: 900px)').matches;
+  const MOBILE_PBN_MODES = ['painted', 'original', 'overlay', 'sheet'];
 
   // Raw server payload & decoded pixel maps
   let pbnData = null;
@@ -152,6 +163,25 @@ export function createPaintByNumbersController({ onBackToLines, onSaveSheet } = 
       const s = Number(btn.dataset.simplicity);
       btn.classList.toggle('active', c === numColors && s === simplicity);
     });
+    if (dom.foldMeta) {
+      dom.foldMeta.textContent = `${numColors} colours · Simplicity ${simplicity}`;
+    }
+  }
+
+  function syncTuneFold(collapseOnMobile = false) {
+    if (!dom.tuneFold) return;
+    if (!isStackedViewport()) {
+      dom.tuneFold.open = true;
+    } else if (collapseOnMobile) {
+      dom.tuneFold.open = false;
+    }
+  }
+
+  function getEffectiveViewMode() {
+    if (peekingOriginal) return 'original';
+    if (isMobileViewport() && viewMode === 'side-by-side') return 'painted';
+    if (!isMobileViewport() && viewMode === 'original') return 'side-by-side';
+    return viewMode;
   }
 
   function resolveRawRoot(rawIdx) {
@@ -236,18 +266,25 @@ export function createPaintByNumbersController({ onBackToLines, onSaveSheet } = 
   }
 
   function syncModeUI() {
+    const eff = getEffectiveViewMode();
     dom.modeGroup.querySelectorAll('.seg').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.mode === viewMode);
+      btn.classList.toggle('active', btn.dataset.mode === eff);
     });
-    const isSide = viewMode === 'side-by-side';
-    const isOverlay = viewMode === 'overlay';
-    const isSheet = viewMode === 'sheet';
+    const isSide = eff === 'side-by-side';
+    const isOrig = eff === 'original';
+    const isOverlay = eff === 'overlay';
+    const isSheet = eff === 'sheet';
 
     dom.stageWell.classList.toggle('mode-side-by-side', isSide);
-    dom.refPane.classList.toggle('hidden', !isSide);
+    dom.refPane.classList.toggle('hidden', !isSide && !isOrig);
+    dom.canvasPane.classList.toggle('hidden', isOrig);
     dom.overlayWrap.classList.toggle('hidden', !isOverlay);
     dom.inkWrap.classList.toggle('hidden', !isSheet);
     dom.canvasFrame.classList.toggle('is-sheet', isSheet);
+    dom.btnPeekOrig?.classList.toggle('active', isOrig || peekingOriginal);
+    dom.swipeDots?.querySelectorAll('.swipe-dot').forEach((dot) => {
+      dot.classList.toggle('active', dot.dataset.mode === eff);
+    });
 
     syncStepperUI();
   }
@@ -322,8 +359,9 @@ export function createPaintByNumbersController({ onBackToLines, onSaveSheet } = 
       baseCanvas.height = h;
     }
     const ctx = baseCanvas.getContext('2d', { willReadFrequently: true });
-    const isSheet = viewMode === 'sheet';
-    const isOverlay = viewMode === 'overlay';
+    const effMode = getEffectiveViewMode();
+    const isSheet = effMode === 'sheet';
+    const isOverlay = effMode === 'overlay';
     const activeColor = lockedColorIdx || hoveredSwatchIdx;
     const inkAlpha = inkDarkness / 100;
 
@@ -478,7 +516,7 @@ export function createPaintByNumbersController({ onBackToLines, onSaveSheet } = 
     const bh = y1 - y0 + 1;
     if (bw <= 0 || bh <= 0) return;
 
-    const isSheet = viewMode === 'sheet';
+    const isSheet = getEffectiveViewMode() === 'sheet';
     const imgData = ctx.getImageData(x0, y0, bw, bh);
     const data = imgData.data;
     const rid = hoveredRegionId;
@@ -562,12 +600,15 @@ export function createPaintByNumbersController({ onBackToLines, onSaveSheet } = 
     ctx.drawImage(baseCanvas, 0, 0);
     drawHoveredSectionOverlay(ctx, w, h);
 
-    if (viewMode === 'sheet') {
+    const effMode = getEffectiveViewMode();
+    if (effMode === 'sheet') {
       dom.canvasCaption.textContent = `Print Sheet · Pure grayscale (${inkDarkness}% ink) · ${pbnData.labeled_count} labels`;
-    } else if (viewMode === 'overlay') {
+    } else if (effMode === 'overlay') {
       dom.canvasCaption.textContent = `Overlay · ${overlayOpacity}% blend over artwork`;
     } else {
-      dom.canvasCaption.textContent = `Colour Masses · ${activePalette.length} mixes · hover any section`;
+      dom.canvasCaption.textContent = isMobileViewport()
+        ? `Colour Masses · ${activePalette.length} mixes · tap any section`
+        : `Colour Masses · ${activePalette.length} mixes · hover any section`;
     }
   }
 
@@ -592,6 +633,11 @@ export function createPaintByNumbersController({ onBackToLines, onSaveSheet } = 
       ? `This shape ${reg.area_pct}% · Total ${sw.area_pct}% (${sw.hex})`
       : `${sw.region_count} shapes · ${sw.area_pct}% of canvas (${sw.hex})`;
     dom.inspMeta.textContent = lockedColorIdx === sw.index ? `Isolated · ${extra}` : extra;
+    if (dom.inspIsolate) {
+      const isIso = lockedColorIdx === sw.index;
+      dom.inspIsolate.textContent = isIso ? 'Show all' : 'Isolate';
+      dom.inspIsolate.classList.toggle('active', isIso);
+    }
   }
 
   function syncPaletteHighlight() {
@@ -632,6 +678,7 @@ export function createPaintByNumbersController({ onBackToLines, onSaveSheet } = 
 
       const mainBtn = row.querySelector('.pbn-swatch-main');
       mainBtn.addEventListener('mouseenter', () => {
+        if (performance.now() - recentTouchAt < 700) return;
         if (!lockedColorIdx && !mergeMode && !sw.hidden) {
           hoveredSwatchIdx = sw.index;
           baseDirty = true;
@@ -641,6 +688,7 @@ export function createPaintByNumbersController({ onBackToLines, onSaveSheet } = 
         }
       });
       mainBtn.addEventListener('mouseleave', () => {
+        if (performance.now() - recentTouchAt < 700) return;
         if (!lockedColorIdx && !mergeMode) {
           hoveredSwatchIdx = 0;
           baseDirty = true;
@@ -655,13 +703,20 @@ export function createPaintByNumbersController({ onBackToLines, onSaveSheet } = 
           return;
         }
         if (sw.hidden) return;
+        if (getEffectiveViewMode() === 'original') {
+          peekingOriginal = false;
+          viewMode = lastNonOriginalMode === 'side-by-side' ? 'painted' : lastNonOriginalMode;
+          syncModeUI();
+        }
         lockedColorIdx = lockedColorIdx === sw.index ? 0 : sw.index;
+        hoveredRegionId = 0;
         hoveredSwatchIdx = 0;
         baseDirty = true;
         syncStepperUI();
         renderCanvas();
         renderInspectorBar();
         syncPaletteHighlight();
+        if (lockedColorIdx) scrollSwatchIntoView(lockedColorIdx);
       });
 
       row.querySelector('.pbn-swatch-eye').addEventListener('click', (e) => {
@@ -733,12 +788,14 @@ export function createPaintByNumbersController({ onBackToLines, onSaveSheet } = 
       const nextPos = (pos + delta + visible.length) % visible.length;
       lockedColorIdx = visible[nextPos].index;
     }
+    hoveredRegionId = 0;
     hoveredSwatchIdx = 0;
     baseDirty = true;
     syncStepperUI();
     renderCanvas();
     renderInspectorBar();
     syncPaletteHighlight();
+    scrollSwatchIntoView(lockedColorIdx);
   }
 
   async function runGenerate() {
@@ -959,14 +1016,28 @@ export function createPaintByNumbersController({ onBackToLines, onSaveSheet } = 
     a.click();
   }
 
-  // Hit-test helper shared by BOTH #pbn-canvas AND #pbn-ref-img (synchronized cross-hover!)
-  function handlePointerMoveOnElement(el, evt) {
-    if (!pbnData || !regionIds) return;
+  // Hit-test helper shared by BOTH #pbn-canvas AND #pbn-ref-img (mouse hover + touch tap!)
+  function hitTestElement(el, clientX, clientY) {
+    if (!pbnData || !regionIds) return 0;
     const rect = el.getBoundingClientRect();
-    const x = Math.floor(((evt.clientX - rect.left) / rect.width) * pbnData.width);
-    const y = Math.floor(((evt.clientY - rect.top) / rect.height) * pbnData.height);
-    if (x < 0 || y < 0 || x >= pbnData.width || y >= pbnData.height) return;
-    const rid = regionIds[y * pbnData.width + x];
+    if (!rect.width || !rect.height) return 0;
+    const x = Math.floor(((clientX - rect.left) / rect.width) * pbnData.width);
+    const y = Math.floor(((clientY - rect.top) / rect.height) * pbnData.height);
+    if (x < 0 || y < 0 || x >= pbnData.width || y >= pbnData.height) return 0;
+    return regionIds[y * pbnData.width + x];
+  }
+
+  function scrollSwatchIntoView(dispIdx) {
+    if (!dispIdx || !isStackedViewport()) return;
+    const row = dom.paletteList.querySelector(`.pbn-swatch-row[data-disp-idx="${dispIdx}"]`);
+    row?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+  }
+
+  let recentTouchAt = 0;
+
+  function handlePointerMoveOnElement(el, evt) {
+    if (performance.now() - recentTouchAt < 700) return;
+    const rid = hitTestElement(el, evt.clientX, evt.clientY);
     if (rid !== hoveredRegionId) {
       hoveredRegionId = rid;
       renderCanvas();
@@ -976,6 +1047,7 @@ export function createPaintByNumbersController({ onBackToLines, onSaveSheet } = 
   }
 
   function handlePointerLeaveElement() {
+    if (performance.now() - recentTouchAt < 700) return;
     if (hoveredRegionId !== 0) {
       hoveredRegionId = 0;
       renderCanvas();
@@ -985,17 +1057,52 @@ export function createPaintByNumbersController({ onBackToLines, onSaveSheet } = 
   }
 
   function handlePointerClickElement() {
+    if (performance.now() - recentTouchAt < 700) return;
     if (!hoveredRegionId || mergeMode) return;
     const reg = regionById.get(hoveredRegionId);
     const dispIdx = reg ? rawToDisplayIdx[reg.color_index] : 0;
     if (!dispIdx) return;
     lockedColorIdx = lockedColorIdx === dispIdx ? 0 : dispIdx;
+    hoveredRegionId = 0;
     hoveredSwatchIdx = 0;
     baseDirty = true;
     syncStepperUI();
     renderCanvas();
     renderInspectorBar();
     syncPaletteHighlight();
+    scrollSwatchIntoView(lockedColorIdx);
+  }
+
+  function handleTouchTapOnElement(el, clientX, clientY) {
+    const rid = hitTestElement(el, clientX, clientY);
+    if (!rid) return;
+    const reg = regionById.get(rid);
+    const dispIdx = reg ? rawToDisplayIdx[reg.color_index] : 0;
+    if (!dispIdx) return;
+
+    if (mergeMode) {
+      const sw = paletteByDisplayIdx.get(dispIdx);
+      if (sw) handleMergeClick(sw);
+      return;
+    }
+
+    // First tap inspects that shape (outline + # pill + inspector bar); tapping the same shape again isolates its colour
+    if (hoveredRegionId === rid && !lockedColorIdx) {
+      lockedColorIdx = dispIdx;
+      baseDirty = true;
+      syncStepperUI();
+    } else if (lockedColorIdx && lockedColorIdx === dispIdx && hoveredRegionId === rid) {
+      lockedColorIdx = 0;
+      baseDirty = true;
+      syncStepperUI();
+    } else {
+      hoveredRegionId = rid;
+    }
+    hoveredSwatchIdx = 0;
+    renderCanvas();
+    renderInspectorBar();
+    syncPaletteHighlight();
+    scrollSwatchIntoView(dispIdx);
   }
 
   // Bind controls
@@ -1063,16 +1170,72 @@ export function createPaintByNumbersController({ onBackToLines, onSaveSheet } = 
   dom.modeGroup.addEventListener('click', (e) => {
     const btn = e.target.closest('.seg');
     if (!btn) return;
+    peekingOriginal = false;
     viewMode = btn.dataset.mode;
+    if (viewMode !== 'original') lastNonOriginalMode = viewMode;
+    if (viewMode === 'sheet') hoveredRegionId = 0;
     baseDirty = true;
     syncModeUI();
     renderCanvas();
+    renderInspectorBar();
+    syncPaletteHighlight();
+  });
+
+  // Mobile smart Original button: quick tap toggles Original view; hold (>240ms) peeks Original and snaps back
+  if (dom.btnPeekOrig) {
+    let peekDownAt = 0;
+    let wasOrigBefore = false;
+    dom.btnPeekOrig.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      peekDownAt = performance.now();
+      wasOrigBefore = getEffectiveViewMode() === 'original';
+      if (!wasOrigBefore) {
+        peekingOriginal = true;
+        syncModeUI();
+      }
+    });
+    const finishPeek = (cancelled = false) => {
+      if (!peekDownAt) return;
+      const heldMs = performance.now() - peekDownAt;
+      peekDownAt = 0;
+      peekingOriginal = false;
+      if (!cancelled && heldMs < 240) {
+        if (wasOrigBefore) {
+          viewMode = lastNonOriginalMode === 'side-by-side' ? 'painted' : lastNonOriginalMode;
+        } else {
+          const cur = getEffectiveViewMode();
+          if (cur !== 'original') lastNonOriginalMode = cur;
+          viewMode = 'original';
+        }
+      }
+      baseDirty = true;
+      syncModeUI();
+      renderCanvas();
+    };
+    dom.btnPeekOrig.addEventListener('pointerup', () => finishPeek(false));
+    dom.btnPeekOrig.addEventListener('pointercancel', () => finishPeek(true));
+  }
+
+  dom.inspIsolate?.addEventListener('click', () => {
+    const reg = hoveredRegionId ? regionById.get(hoveredRegionId) : null;
+    const regDispIdx = reg ? rawToDisplayIdx[reg.color_index] : 0;
+    const targetIdx = regDispIdx || lockedColorIdx;
+    if (!targetIdx) return;
+    lockedColorIdx = lockedColorIdx === targetIdx ? 0 : targetIdx;
+    hoveredSwatchIdx = 0;
+    baseDirty = true;
+    syncStepperUI();
+    renderCanvas();
+    renderInspectorBar();
+    syncPaletteHighlight();
+    if (lockedColorIdx) scrollSwatchIntoView(lockedColorIdx);
   });
 
   dom.stepPrev.addEventListener('click', () => stepIsolatedColor(-1));
   dom.stepNext.addEventListener('click', () => stepIsolatedColor(1));
   dom.stepClear.addEventListener('click', () => {
     lockedColorIdx = 0;
+    hoveredRegionId = 0;
     baseDirty = true;
     syncStepperUI();
     renderCanvas();
@@ -1106,6 +1269,65 @@ export function createPaintByNumbersController({ onBackToLines, onSaveSheet } = 
   dom.refImg.addEventListener('mousemove', (e) => handlePointerMoveOnElement(dom.refImg, e));
   dom.refImg.addEventListener('mouseleave', handlePointerLeaveElement);
   dom.refImg.addEventListener('click', handlePointerClickElement);
+
+  // Mobile touch tap (inspect/isolate) + horizontal swipe (switch view mode) without hijacking vertical scroll
+  function bindMobileTouchStage(el) {
+    let start = null;
+    el.addEventListener(
+      'touchstart',
+      (e) => {
+        if (e.touches.length !== 1) return;
+        recentTouchAt = performance.now();
+        start = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: performance.now() };
+      },
+      { passive: true }
+    );
+    el.addEventListener(
+      'touchend',
+      (e) => {
+        if (!start) return;
+        recentTouchAt = performance.now();
+        const touch = e.changedTouches[0];
+        const dx = touch.clientX - start.x;
+        const dy = touch.clientY - start.y;
+        const dt = performance.now() - start.t;
+        start = null;
+
+        if (isMobileViewport() && Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+          const cur = MOBILE_PBN_MODES.includes(getEffectiveViewMode()) ? getEffectiveViewMode() : 'painted';
+          const idx = MOBILE_PBN_MODES.indexOf(cur);
+          const next = MOBILE_PBN_MODES[(idx + (dx < 0 ? 1 : -1) + MOBILE_PBN_MODES.length) % MOBILE_PBN_MODES.length];
+          peekingOriginal = false;
+          viewMode = next;
+          if (next !== 'original') lastNonOriginalMode = next;
+          baseDirty = true;
+          syncModeUI();
+          renderCanvas();
+          return;
+        }
+
+        if (Math.abs(dx) < 14 && Math.abs(dy) < 14 && dt < 450) {
+          handleTouchTapOnElement(el, touch.clientX, touch.clientY);
+        }
+      },
+      { passive: true }
+    );
+  }
+  bindMobileTouchStage(dom.canvas);
+  bindMobileTouchStage(dom.refImg);
+
+  // Keep layout synced if viewport resizes across mobile/desktop breakpoints
+  window.matchMedia('(max-width: 900px)').addEventListener('change', () => {
+    syncTuneFold(false);
+    baseDirty = true;
+    syncModeUI();
+    renderCanvas();
+  });
+  window.matchMedia('(max-width: 768px)').addEventListener('change', () => {
+    baseDirty = true;
+    syncModeUI();
+    renderCanvas();
+  });
 
   // Keyboard shortcuts when PBN workspace is active: Left/Right step colours, Esc clears isolate/merge
   window.addEventListener('keydown', (e) => {
@@ -1154,7 +1376,9 @@ export function createPaintByNumbersController({ onBackToLines, onSaveSheet } = 
       dom.toggleNumbers.checked = showNumbers;
       dom.toggleOutlines.checked = showOutlines;
       dom.toggleDrawing.checked = showDrawing;
+      peekingOriginal = false;
       syncPresetPills();
+      syncTuneFold(true);
       syncModeUI();
       if (sameContext) {
         renderCanvas();
