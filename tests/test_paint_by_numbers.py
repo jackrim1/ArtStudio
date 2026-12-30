@@ -107,7 +107,20 @@ def test_pbn_main_forms_fidelity_and_simplicity(tag: str, img_path: Path, min_va
     assert m["labeled_count"] >= min(12, len(res.regions))
     assert m["mean_oklab_de"] <= 0.115, f"{tag}: colour/value drift too high (dE={m['mean_oklab_de']})"
     assert m["value_corr"] >= min_val_corr, f"{tag}: value correlation too low ({m['value_corr']})"
-    assert m["chroma_retention"] >= 0.55, f"{tag}: palette washed out ({m['chroma_retention']})"
+    assert m["chroma_retention"] >= 0.65, f"{tag}: palette washed out ({m['chroma_retention']})"
+    # Balance tests: keep the vibrant 10% alive WITHOUT fake cartoon oversaturation!
+    assert m["p95_chroma_retention"] >= 0.80, (
+        f"{tag}: top-10% vibrancy lost (p95_chroma_retention={m['p95_chroma_retention']})"
+    )
+    assert m["max_chroma_ratio"] <= 1.15, (
+        f"{tag}: palette artificially oversaturated (max_chroma_ratio={m['max_chroma_ratio']})"
+    )
+    assert m["vibrant_de"] <= 0.105, (
+        f"{tag}: vibrant focal areas drifted too far from original (vibrant_de={m['vibrant_de']})"
+    )
+    assert m["vibrant_hue_recall"] >= 0.65, (
+        f"{tag}: vibrant colour families dropped (recall={m['vibrant_hue_recall']})"
+    )
     assert res.elapsed_ms < 5000, f"{tag}: too slow ({res.elapsed_ms}ms)"
 
     # Palette must be cleanly sorted Lightest -> Darkest
@@ -123,6 +136,64 @@ def test_pbn_main_forms_fidelity_and_simplicity(tag: str, img_path: Path, min_va
         sheet = render_numbered_sheet_png(res.color_idx_map, res.regions, show_borders=True)
         (out / f"{ENGINE_NAME}_{tag}_painted.png").write_bytes(painted)
         (out / f"{ENGINE_NAME}_{tag}_sheet.png").write_bytes(sheet)
+
+
+@pytest.mark.skipif(not HAS_MODELS, reason="ONNX models not present in data/models")
+def test_pbn_winter_preserves_vibrant_pink_vs_cold_blue_contrast():
+    """User regression: London Winter Sun must keep luminous sunlit pink contrasting cold blue."""
+    raw = WINTER_ART.read_bytes()
+    ld_eng = get_line_drawing_engine(MODELS_DIR)
+    ld_png, _ = ld_eng.generate(raw, edge_threshold=85, feature_focus=30, subject_prompt="")
+    res = generate_paint_by_numbers(
+        raw, models_dir=MODELS_DIR, line_drawing_bytes=ld_png, num_colors=10, simplicity=55
+    )
+
+    pink_swatches = [
+        sw for sw in res.palette
+        if sw["oklch"]["L"] >= 0.72 and sw["oklch"]["C"] >= 0.072 and 15.0 <= sw["oklch"]["H"] <= 68.0
+    ]
+    blue_swatches = [
+        sw for sw in res.palette
+        if sw["oklch"]["C"] >= 0.068 and 220.0 <= sw["oklch"]["H"] <= 275.0
+    ]
+    assert pink_swatches, f"Lost vibrant sunlit pink in winter palette: {res.palette}"
+    assert blue_swatches, f"Lost cold vibrant blue in winter palette: {res.palette}"
+
+    # Verify strong warm-vs-cool contrast between the two focal colours
+    p_lab = srgb_to_oklab(np.array(pink_swatches[0]["rgb"], dtype=np.uint8))
+    b_lab = srgb_to_oklab(np.array(blue_swatches[0]["rgb"], dtype=np.uint8))
+    contrast_de = float(np.linalg.norm(p_lab - b_lab))
+    assert contrast_de >= 0.16, f"Pink vs cold blue contrast too weak (dE={contrast_de:.3f})"
+
+
+@pytest.mark.skipif(not HAS_MODELS, reason="ONNX models not present in data/models")
+def test_pbn_brick_preserves_centre_pink_building_and_deep_terracotta():
+    """User regression: London Overcast Brick must keep the centre pink terrace & deep terracotta reds."""
+    raw = BRICK_ART.read_bytes()
+    ld_eng = get_line_drawing_engine(MODELS_DIR)
+    ld_png, _ = ld_eng.generate(raw, edge_threshold=85, feature_focus=30, subject_prompt="")
+    res = generate_paint_by_numbers(
+        raw, models_dir=MODELS_DIR, line_drawing_bytes=ld_png, num_colors=10, simplicity=55
+    )
+
+    # Luminous blush/pink centre building (L >= 0.72, warm rose/pink hue, distinct from dull beige)
+    pink_swatches = [
+        sw for sw in res.palette
+        if sw["oklch"]["L"] >= 0.72
+        and sw["oklch"]["C"] >= 0.055
+        and (sw["oklch"]["H"] <= 52.0 or sw["oklch"]["H"] >= 340.0)
+        and sw["area_pct"] >= 1.0
+    ]
+    # Rich deep terracotta reds (C >= 0.095, red-orange hue 15..52, mid/dark L 0.45..0.68)
+    terracotta_swatches = [
+        sw for sw in res.palette
+        if 0.45 <= sw["oklch"]["L"] <= 0.69
+        and sw["oklch"]["C"] >= 0.095
+        and 15.0 <= sw["oklch"]["H"] <= 52.0
+        and sw["area_pct"] >= 1.5
+    ]
+    assert pink_swatches, f"Lost light pink centre building in brick palette: {res.palette}"
+    assert terracotta_swatches, f"Lost deep terracotta reds in brick palette: {res.palette}"
 
 
 @pytest.mark.skipif(not HAS_MODELS, reason="ONNX models not present in data/models")

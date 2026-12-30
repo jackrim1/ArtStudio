@@ -352,12 +352,15 @@ def reduce_small_facets(
     min_area_px: int,
     min_radius_px: float = 2.6,
     passes: int = 3,
+    spark_chroma_threshold: float = 0.0,
+    spark_area_scale: float = 0.45,
 ) -> np.ndarray:
     """
     Merge tiny confetti regions and razor-thin halo slivers into their best neighbour.
 
-    Neighbour preference balances perceptual OKLab similarity, shared border length, and
-    avoiding crossing strong user line-drawing edges when possible.
+    When `spark_chroma_threshold > 0`, vibrant focal colours (chroma >= threshold) receive a
+    reduced area threshold (`spark_area_scale * min_area_px`) so high-impact accents like a
+    sunlit pink facade or terracotta chimney are not silently swallowed into muted grey masses.
     """
     out = color_idx_map.copy()
     out[~valid_mask] = 0
@@ -366,8 +369,10 @@ def reduce_small_facets(
     if k_palette <= 1:
         return out
 
+    pal_chromas = np.hypot(palette_oklab[:, 1], palette_oklab[:, 2])
+
     # Precompute pairwise OKLab distances between palette indices (1..K)
-    scale = np.array([1.0, 1.6, 1.6], dtype=np.float32)
+    scale = np.array([1.0, 1.8, 1.8], dtype=np.float32)
     p_scaled = palette_oklab * scale[None, :]
     p_dist = np.sqrt(np.sum((p_scaled[:, None, :] - p_scaled[None, :, :]) ** 2, axis=2))
 
@@ -409,15 +414,24 @@ def reduce_small_facets(
         order = sorted(range(1, next_id), key=lambda cid: comp_areas[cid])
         for cid in order:
             area = comp_areas[cid]
+            self_c = comp_color[cid]
+            is_spark = (
+                spark_chroma_threshold > 0.0
+                and self_c <= len(pal_chromas)
+                and float(pal_chromas[self_c - 1]) >= spark_chroma_threshold
+            )
+            eff_min_area = max(24, int(round(min_area_px * spark_area_scale))) if is_spark else min_area_px
+            eff_min_rad = max(1.3, min_radius_px * 0.72) if is_spark else min_radius_px
+
             x1, y1, x2, y2 = comp_bboxes[cid]
-            is_small = area < min_area_px
+            is_small = area < eff_min_area
             is_sliver = False
-            if not is_small and area < min_area_px * 3:
+            if not is_small and area < eff_min_area * 3:
                 # Check if region is a razor-thin fringe/halo sliver
                 sub_mask = comp_id[y1:y2, x1:x2] == cid
                 padded = np.pad(sub_mask, 1, mode="constant", constant_values=False)
                 max_r = float(distance_transform_edt(padded).max())
-                if max_r < min_radius_px:
+                if max_r < eff_min_rad:
                     is_sliver = True
 
             if not is_small and not is_sliver:
@@ -449,7 +463,7 @@ def reduce_small_facets(
                     continue
                 de = float(p_dist[self_c - 1, nc_int - 1])
                 bar_pen = 1.0
-                if sub_bar is not None and area >= max(16, min_area_px // 5):
+                if sub_bar is not None and area >= max(16, eff_min_area // 5):
                     b_mask = border & (sub_col == nc_int)
                     bar_pen = 1.0 + 1.4 * float(sub_bar[b_mask].mean())
                 cost = (de + 0.015) * bar_pen / math.sqrt(float(cnt))
@@ -484,6 +498,56 @@ class PbnResult:
     metrics: dict[str, Any]
 
 
+def _extract_swatch_oklab(
+    orig_lab: np.ndarray,
+    region_mask: np.ndarray,
+    *,
+    chroma_percentile: float = 50.0,
+    max_chroma_cap: float = 0.25,
+) -> np.ndarray:
+    """
+    Extract a swatch's true paint OKLab colour from its pixels.
+
+    At `chroma_percentile == 50.0`, uses plain component-wise median.
+    At higher percentiles (e.g. 72-78), samples interior core pixels (eroded 1px away from
+    muddying twig/edge transitions) and keeps the true un-muddied paint-stroke chroma while
+    preserving authentic median Lightness and Hue (clamped strictly <= painting's real gamut).
+    """
+    if chroma_percentile <= 50.5:
+        return np.median(orig_lab[region_mask], axis=0).astype(np.float32)
+
+    # Prefer interior pixels away from dark twig / border bleed when enough interior exists
+    eroded = cv2.erode(region_mask.astype(np.uint8), np.ones((3, 3), np.uint8), iterations=1) > 0
+    core_mask = eroded if int(eroded.sum()) >= max(24, int(region_mask.sum() * 0.25)) else region_mask
+    pts = orig_lab[core_mask]
+    chromas = np.hypot(pts[:, 1], pts[:, 2])
+
+    # For vivid clusters (where clean paint strokes have notable chroma), extract median L & Hue
+    # from the upper-chroma half so stray dark branches or canvas ground don't grey out the mix!
+    c_target = float(np.percentile(chromas, chroma_percentile))
+    c_med = float(np.median(chromas))
+
+    if c_target >= 0.055:
+        top_half = pts[chromas >= c_med]
+        if len(top_half) >= 8:
+            # Median lightness & chroma-weighted mean hue direction from clean strokes
+            L_rep = float(np.median(top_half[:, 0]))
+            th_c = np.hypot(top_half[:, 1], top_half[:, 2])
+            w = np.maximum(th_c, 1e-4)
+            mean_a = float(np.sum(top_half[:, 1] * w) / np.sum(w))
+            mean_b = float(np.sum(top_half[:, 2] * w) / np.sum(w))
+            hue_norm = math.hypot(mean_a, mean_b)
+            if hue_norm > 1e-5:
+                final_c = min(c_target, max_chroma_cap)
+                return np.array(
+                    [L_rep, mean_a / hue_norm * final_c, mean_b / hue_norm * final_c],
+                    dtype=np.float32,
+                )
+
+    # Quiet neutral/chromatic grey clusters stay true to their calm median colour
+    return np.median(pts, axis=0).astype(np.float32)
+
+
 def finalize_pbn_result(
     *,
     engine_name: str,
@@ -492,15 +556,18 @@ def finalize_pbn_result(
     valid_mask: np.ndarray,
     line_barrier: np.ndarray | None,
     elapsed_ms: int,
+    chroma_percentile: float = 50.0,
 ) -> PbnResult:
     """
     Recompute exact palette colours from original pixels, sort Light -> Dark, extract connected
-    regions with Pole-of-Inaccessibility labels, and compute fidelity/simplicity metrics.
+    regions with Pole-of-Inaccessibility labels, and compute fidelity/simplicity/vibrancy metrics.
     """
     h, w = color_idx_map.shape
     orig_lab = srgb_to_oklab(orig_rgb)
+    valid_orig = orig_lab[valid_mask] if valid_mask.any() else orig_lab.reshape(-1, 3)
+    orig_p99_c = float(np.percentile(np.hypot(valid_orig[:, 1], valid_orig[:, 2]), 99.0)) + 1e-4
 
-    # Keep only active palette colours and compute their true OKLab median/trimmed-mean
+    # Keep only active palette colours and compute their true OKLab colour
     active_ids = [int(c) for c in np.unique(color_idx_map) if c > 0]
     color_stats: list[tuple[int, float, np.ndarray, np.ndarray, int]] = []
     for old_c in active_ids:
@@ -508,11 +575,11 @@ def finalize_pbn_result(
         area = int(m.sum())
         if area == 0:
             continue
-        pts = orig_lab[m]
-        # Component-wise median in OKLab resists border bleed and impasto outliers!
-        med_lab = np.median(pts, axis=0).astype(np.float32)
-        med_rgb = oklab_to_srgb(med_lab)
-        color_stats.append((old_c, float(med_lab[0]), med_lab, med_rgb, area))
+        rep_lab = _extract_swatch_oklab(
+            orig_lab, m, chroma_percentile=chroma_percentile, max_chroma_cap=orig_p99_c
+        )
+        rep_rgb = oklab_to_srgb(rep_lab)
+        color_stats.append((old_c, float(rep_lab[0]), rep_lab, rep_rgb, area))
 
     # Sort palette cleanly from Lightest (1) -> Darkest (K)
     color_stats.sort(key=lambda item: -item[1])
@@ -642,6 +709,10 @@ def compute_pbn_metrics(
             "p90_oklab_de": 1.0,
             "value_corr": 0.0,
             "chroma_retention": 0.0,
+            "p95_chroma_retention": 0.0,
+            "vibrant_de": 1.0,
+            "vibrant_hue_recall": 0.0,
+            "max_chroma_ratio": 0.0,
             "region_count": 0,
             "labeled_count": 0,
             "top85_region_count": 0,
@@ -661,6 +732,41 @@ def compute_pbn_metrics(
     oC = np.hypot(orig_lab[valid, 1], orig_lab[valid, 2])
     rC = np.hypot(recon_lab[valid, 1], recon_lab[valid, 2])
     chroma_ret = float(np.percentile(rC, 90) / (np.percentile(oC, 90) + 1e-5))
+    p95_chroma_ret = float(np.percentile(rC, 95) / (np.percentile(oC, 95) + 1e-5))
+
+    # Vibrancy fidelity specifically on the top 15% highest-chroma focal pixels
+    c_p85 = float(np.percentile(oC, 85))
+    vib_top = oC >= c_p85
+    vibrant_de = float(de[vib_top].mean()) if vib_top.any() else float(de.mean())
+
+    # Vibrant hue family recall: check every significant vibrant family (C >= 0.075, >= 1.0% area)
+    # across 8 hue sectors x 2 value bands (Light L>=0.62, MidDark L<0.62)
+    pal_lab = srgb_to_oklab(palette_rgb) if len(palette_rgb) > 0 else np.zeros((0, 3), dtype=np.float32)
+    pal_C = np.hypot(pal_lab[:, 1], pal_lab[:, 2]) if len(pal_lab) > 0 else np.zeros(0, dtype=np.float32)
+    orig_p99_c = float(np.percentile(oC, 99)) + 1e-5
+    max_chroma_ratio = float((pal_C.max() if len(pal_C) else 0.0) / orig_p99_c)
+
+    oH = (np.degrees(np.arctan2(orig_lab[valid, 2], orig_lab[valid, 1])) + 360.0) % 360.0
+    o_pts = orig_lab[valid]
+    vib_mask = oC >= 0.075
+    fam_total = 0
+    fam_matched = 0
+    for hb in range(0, 360, 45):
+        for is_light in (True, False):
+            vcond = (oL >= 0.62) if is_light else (oL < 0.62)
+            fm = vib_mask & vcond & (oH >= hb) & (oH < hb + 45)
+            if float(fm.mean()) < 0.01:
+                continue
+            fam_total += 1
+            fam_med = np.median(o_pts[fm], axis=0)
+            fam_c = float(math.hypot(float(fam_med[1]), float(fam_med[2])))
+            if len(pal_lab) > 0:
+                dists = np.sqrt(np.sum((pal_lab - fam_med[None, :]) ** 2, axis=1))
+                # Matched if any palette swatch is close in OKLab AND retains >= 68% of family chroma
+                ok = (dists <= 0.095) & (pal_C >= fam_c * 0.68)
+                if bool(ok.any()):
+                    fam_matched += 1
+    vibrant_hue_recall = float(fam_matched / fam_total) if fam_total > 0 else 1.0
 
     # Count how few big regions account for 85% of the painted area
     areas = sorted((r["area_px"] for r in regions), reverse=True)
@@ -692,6 +798,10 @@ def compute_pbn_metrics(
         "p90_oklab_de": round(float(np.percentile(de, 90)), 4),
         "value_corr": round(v_corr, 4),
         "chroma_retention": round(chroma_ret, 3),
+        "p95_chroma_retention": round(p95_chroma_ret, 3),
+        "vibrant_de": round(vibrant_de, 4),
+        "vibrant_hue_recall": round(vibrant_hue_recall, 3),
+        "max_chroma_ratio": round(max_chroma_ratio, 3),
         "region_count": len(regions),
         "labeled_count": labeled_count,
         "top85_region_count": top85,
