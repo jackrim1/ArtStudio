@@ -21,6 +21,11 @@ class Settings(BaseSettings):
     app_base_url: str = "http://localhost:8000"
     line_drawing_api_url: str = ""
     line_drawing_models_dir: str = ""
+    gemini_api_key: str = ""
+    gemini_planner_model: str = "gemini-2.5-pro"
+    gemini_image_fast_model: str = "gemini-2.5-flash-image"
+    gemini_image_pro_model: str = "gemini-3-pro-image-preview"
+    layer_sim_daily_limit: int = 15
 
     @property
     def resolved_database_url(self) -> str:
@@ -33,6 +38,10 @@ class Settings(BaseSettings):
     @property
     def google_oauth_configured(self) -> bool:
         return bool(self.google_client_id.strip() and self.google_client_secret.strip())
+
+    @property
+    def gemini_configured(self) -> bool:
+        return bool(self.gemini_api_key.strip())
 
     @property
     def data_dir(self) -> Path:
@@ -49,6 +58,10 @@ class Settings(BaseSettings):
     @property
     def line_drawings_dir(self) -> Path:
         return self.data_dir / "line_drawings"
+
+    @property
+    def layer_plans_dir(self) -> Path:
+        return self.data_dir / "layer_plans"
 
     @property
     def models_dir(self) -> Path:

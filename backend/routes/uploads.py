@@ -137,6 +137,7 @@ def serve_user_media(
         "uploads": settings.uploads_dir,
         "thumbnails": settings.thumbnails_dir,
         "line_drawings": settings.line_drawings_dir,
+        "layer_plans": settings.layer_plans_dir,
     }
     base = bucket_dirs.get(bucket)
     if base is None:

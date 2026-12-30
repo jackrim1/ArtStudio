@@ -1,0 +1,827 @@
+"""
+Layered Painting Simulator Engine — Option 3:
+  Phase 1: Frontier Gemini Vision Master Painter Strategist (structured JSON PaintingLayerPlan)
+  Phase 2: Geometry-Locked Reverse Image-Editing Chain (aspect-ratio pad/un-pad + OpenCV ECC lock)
+  + Procedural Toned Linen Ground (Stage 0, $0)
+  + Bundled London · Sunset Terrace pre-rendered demo ($0)
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+import json
+import math
+import re
+from dataclasses import dataclass
+from typing import Any
+
+import cv2
+import httpx
+import numpy as np
+from PIL import Image
+
+from backend.pbn_common import (
+    chroma_label,
+    oklab_to_oklch_scalar,
+    oklab_to_srgb,
+    rgb_to_hex,
+    srgb_to_oklab,
+    value_step,
+)
+from backend.pbn_engine import _select_gamut_wheel_palette
+
+GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
+
+NATIVE_ASPECT_RATIOS: tuple[tuple[str, float], ...] = (
+    ("1:1", 1.0),
+    ("4:3", 4.0 / 3.0),
+    ("3:4", 3.0 / 4.0),
+    ("3:2", 3.0 / 2.0),
+    ("2:3", 2.0 / 3.0),
+    ("16:9", 16.0 / 9.0),
+    ("9:16", 9.0 / 16.0),
+)
+
+VALID_DRYING_STATES = {"wet_on_wet", "tacky_lean", "let_dry"}
+VALID_TECHNIQUES = {
+    "toned_ground",
+    "thin_wash",
+    "wet_on_wet",
+    "dry_brush_scumble",
+    "opaque_block_in",
+    "linear_overstroke",
+    "impasto_accent",
+}
+
+_HEX_RE = re.compile(r"^#([0-9a-fA-F]{6})$")
+
+
+class LayerSimError(RuntimeError):
+    """Domain error for Gemini API or image-processing failures."""
+
+
+@dataclass(frozen=True)
+class PadMeta:
+    orig_w: int
+    orig_h: int
+    pad_w: int
+    pad_h: int
+    pad_left: int
+    pad_top: int
+    aspect_ratio: str
+
+
+def _sanitize_hex(value: Any, fallback: str = "#8C857B") -> str:
+    if isinstance(value, str):
+        s = value.strip()
+        if not s.startswith("#"):
+            s = f"#{s}"
+        if _HEX_RE.match(s):
+            return s.upper()
+    return fallback
+
+
+def pad_to_native_aspect(rgb: np.ndarray) -> tuple[np.ndarray, PadMeta]:
+    """Pad an RGB image minimally to the closest Gemini native aspect ratio using reflected borders."""
+    h, w = rgb.shape[:2]
+    src_ar = w / max(1.0, float(h))
+
+    best_label, best_ar = min(
+        NATIVE_ASPECT_RATIOS,
+        key=lambda item: abs(math.log(max(1e-6, src_ar) / item[1])),
+    )
+
+    if src_ar < best_ar:
+        target_w = int(round(h * best_ar))
+        target_h = h
+    else:
+        target_w = w
+        target_h = int(round(w / best_ar))
+
+    pad_w_total = max(0, target_w - w)
+    pad_h_total = max(0, target_h - h)
+    pad_left = pad_w_total // 2
+    pad_right = pad_w_total - pad_left
+    pad_top = pad_h_total // 2
+    pad_bottom = pad_h_total - pad_top
+
+    if pad_w_total == 0 and pad_h_total == 0:
+        padded = rgb.copy()
+    else:
+        padded = cv2.copyMakeBorder(
+            rgb,
+            pad_top,
+            pad_bottom,
+            pad_left,
+            pad_right,
+            borderType=cv2.BORDER_REFLECT_101,
+        )
+
+    return padded, PadMeta(
+        orig_w=w,
+        orig_h=h,
+        pad_w=int(padded.shape[1]),
+        pad_h=int(padded.shape[0]),
+        pad_left=pad_left,
+        pad_top=pad_top,
+        aspect_ratio=best_label,
+    )
+
+
+def unpad_to_original(edited_rgb: np.ndarray, meta: PadMeta) -> np.ndarray:
+    """Resize Gemini's edited frame back to padded dims and crop out the reflected padding."""
+    h, w = edited_rgb.shape[:2]
+    if (w, h) != (meta.pad_w, meta.pad_h):
+        interp = cv2.INTER_AREA if (w > meta.pad_w or h > meta.pad_h) else cv2.INTER_CUBIC
+        edited_rgb = cv2.resize(edited_rgb, (meta.pad_w, meta.pad_h), interpolation=interp)
+
+    cropped = edited_rgb[
+        meta.pad_top : meta.pad_top + meta.orig_h,
+        meta.pad_left : meta.pad_left + meta.orig_w,
+    ]
+    if cropped.shape[:2] != (meta.orig_h, meta.orig_w):
+        cropped = cv2.resize(cropped, (meta.orig_w, meta.orig_h), interpolation=cv2.INTER_CUBIC)
+    return cropped
+
+
+def _edge_map(rgb: np.ndarray, max_dim: int = 640) -> tuple[np.ndarray, float]:
+    h, w = rgb.shape[:2]
+    scale = min(1.0, max_dim / max(1, max(w, h)))
+    if scale < 1.0:
+        small = cv2.resize(rgb, (max(32, int(round(w * scale))), max(32, int(round(h * scale)))), interpolation=cv2.INTER_AREA)
+    else:
+        small = rgb
+    gray = cv2.cvtColor(small, cv2.COLOR_RGB2GRAY).astype(np.float32) / 255.0
+    gray = cv2.GaussianBlur(gray, (5, 5), 1.2)
+    gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
+    gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
+    mag = cv2.magnitude(gx, gy)
+    mag_max = float(mag.max())
+    if mag_max > 1e-5:
+        mag /= mag_max
+    return mag, scale
+
+
+def align_stage_to_reference(
+    stage_rgb: np.ndarray,
+    ref_rgb: np.ndarray,
+    *,
+    allow_affine: bool = False,
+) -> tuple[np.ndarray, dict[str, Any]]:
+    """
+    Sub-pixel OpenCV ECC registration of a generated stage against its reference frame.
+    Rejects wild warps safely so removed objects never drag background architecture.
+    """
+    ref_h, ref_w = ref_rgb.shape[:2]
+    if stage_rgb.shape[:2] != (ref_h, ref_w):
+        interp = cv2.INTER_AREA if (stage_rgb.shape[1] > ref_w or stage_rgb.shape[0] > ref_h) else cv2.INTER_CUBIC
+        stage_rgb = cv2.resize(stage_rgb, (ref_w, ref_h), interpolation=interp)
+
+    ref_edge, scale = _edge_map(ref_rgb)
+    mov_edge, _ = _edge_map(stage_rgb)
+    inv_scale = 1.0 / max(1e-6, scale)
+
+    motion_type = cv2.MOTION_AFFINE if allow_affine else cv2.MOTION_EUCLIDEAN
+    warp = np.eye(2, 3, dtype=np.float32)
+    criteria = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 60, 1e-4)
+
+    try:
+        cc, warp = cv2.findTransformECC(
+            ref_edge,
+            mov_edge,
+            warp,
+            motion_type,
+            criteria,
+            None,
+            5,
+        )
+    except cv2.error as exc:
+        return stage_rgb.copy(), {"applied": False, "reason": f"ecc_failed:{exc.code}", "dx": 0.0, "dy": 0.0}
+
+    dx_full = float(warp[0, 2]) * inv_scale
+    dy_full = float(warp[1, 2]) * inv_scale
+    a00, a01, a10, a11 = float(warp[0, 0]), float(warp[0, 1]), float(warp[1, 0]), float(warp[1, 1])
+
+    if (
+        abs(dx_full) > 14.0
+        or abs(dy_full) > 14.0
+        or abs(a00 - 1.0) > 0.04
+        or abs(a11 - 1.0) > 0.04
+        or abs(a01) > 0.035
+        or abs(a10) > 0.035
+        or not math.isfinite(float(cc))
+    ):
+        return stage_rgb.copy(), {
+            "applied": False,
+            "reason": "warp_out_of_bounds",
+            "dx": round(dx_full, 2),
+            "dy": round(dy_full, 2),
+            "cc": round(float(cc), 4) if math.isfinite(float(cc)) else None,
+        }
+
+    # Scale translation back to full resolution; linear part stays dimensionless
+    full_warp = warp.copy()
+    full_warp[0, 2] = dx_full
+    full_warp[1, 2] = dy_full
+
+    aligned = cv2.warpAffine(
+        stage_rgb,
+        full_warp,
+        (ref_w, ref_h),
+        flags=cv2.INTER_CUBIC | cv2.WARP_INVERSE_MAP,
+        borderMode=cv2.BORDER_REFLECT_101,
+    )
+    return aligned, {
+        "applied": True,
+        "dx": round(dx_full, 2),
+        "dy": round(dy_full, 2),
+        "cc": round(float(cc), 4),
+    }
+
+
+def render_toned_linen_ground(width: int, height: int, ground_hex: str = "#C99A6E") -> np.ndarray:
+    """Procedurally render a realistic woven oil-linen ground tinted to ground_hex ($0, deterministic)."""
+    hex_clean = _sanitize_hex(ground_hex, "#C99A6E").lstrip("#")
+    base_rgb = np.array(
+        [int(hex_clean[0:2], 16), int(hex_clean[2:4], 16), int(hex_clean[4:6], 16)],
+        dtype=np.float32,
+    )
+
+    rng = np.random.default_rng(42)
+    yy, xx = np.mgrid[0:height, 0:width].astype(np.float32)
+
+    # Fine warp/weft canvas weave
+    warp = np.sin(xx * (2.0 * math.pi / 4.3)) * 0.5 + np.sin(xx * (2.0 * math.pi / 9.7) + 0.7) * 0.3
+    weft = np.sin(yy * (2.0 * math.pi / 4.1)) * 0.5 + np.sin(yy * (2.0 * math.pi / 10.3) + 1.2) * 0.3
+    weave = (warp * weft) * 5.0 + (warp + weft) * 2.2
+
+    # Broad rag-wiped imprimatura transparency variation
+    low_h = max(8, height // 24)
+    low_w = max(8, width // 24)
+    wipe_noise = rng.normal(0.0, 1.0, size=(low_h, low_w)).astype(np.float32)
+    wipe_field = cv2.resize(wipe_noise, (width, height), interpolation=cv2.INTER_CUBIC)
+    wipe_field = cv2.GaussianBlur(wipe_field, (0, 0), sigmaX=max(8.0, width * 0.035), sigmaY=max(4.0, height * 0.015))
+    wipe_field *= 9.0
+
+    # Subtle diagonal brush/rag sweep streaks
+    streak_noise = rng.normal(0.0, 1.0, size=(max(6, height // 12), max(6, width // 4))).astype(np.float32)
+    streaks = cv2.resize(streak_noise, (width, height), interpolation=cv2.INTER_LINEAR)
+    streaks = cv2.GaussianBlur(streaks, (21, 5), sigmaX=9.0, sigmaY=1.2) * 3.8
+
+    # Gentle edge darkening for easel realism
+    nx = (xx / max(1.0, width - 1)) * 2.0 - 1.0
+    ny = (yy / max(1.0, height - 1)) * 2.0 - 1.0
+    vignette = -7.5 * (nx * nx * 0.45 + ny * ny * 0.55)
+
+    # Fine tooth grain
+    tooth = rng.normal(0.0, 2.2, size=(height, width)).astype(np.float32)
+
+    lum_delta = (weave + wipe_field + streaks + vignette + tooth)[..., None]
+    # Slightly warmer variation where imprimatura is thicker/thinner
+    warm_shift = np.array([1.06, 0.99, 0.88], dtype=np.float32)
+    out = base_rgb[None, None, :] + lum_delta * warm_shift[None, None, :]
+    return np.clip(np.round(out), 0, 255).astype(np.uint8)
+
+
+def extract_artwork_palette_swatches(rgb: np.ndarray, num_colors: int = 10) -> list[dict[str, Any]]:
+    """Extract perceptual OKLab gamut-wheel swatches to anchor Phase 1 VLM colour notes."""
+    h, w = rgb.shape[:2]
+    scale = min(1.0, 320.0 / max(1, max(w, h)))
+    small = cv2.resize(
+        rgb,
+        (max(32, int(round(w * scale))), max(32, int(round(h * scale)))),
+        interpolation=cv2.INTER_AREA,
+    )
+    lab = srgb_to_oklab(small)
+    valid = np.ones(small.shape[:2], dtype=bool)
+    chosen_lab = _select_gamut_wheel_palette(lab, valid, num_colors)
+    if len(chosen_lab) == 0:
+        return []
+
+    swatches: list[dict[str, Any]] = []
+    for row in chosen_lab:
+        L, C, H = oklab_to_oklch_scalar(float(row[0]), float(row[1]), float(row[2]))
+        srgb = oklab_to_srgb(row)
+        swatches.append(
+            {
+                "hex": rgb_to_hex(srgb).upper(),
+                "value": value_step(L),
+                "chroma": chroma_label(C),
+                "hue_deg": round(H, 1),
+            }
+        )
+    swatches.sort(key=lambda s: s["value"], reverse=True)
+    return swatches
+
+
+def _encode_rgb_to_jpeg_bytes(rgb: np.ndarray, quality: int = 90, max_dim: int | None = None) -> bytes:
+    arr = rgb
+    if max_dim is not None:
+        h, w = arr.shape[:2]
+        longest = max(w, h)
+        if longest > max_dim:
+            scale = max_dim / float(longest)
+            arr = cv2.resize(arr, (int(round(w * scale)), int(round(h * scale))), interpolation=cv2.INTER_AREA)
+    buf = io.BytesIO()
+    Image.fromarray(arr).save(buf, format="JPEG", quality=quality)
+    return buf.getvalue()
+
+
+def _extract_json_from_text(text: str) -> dict[str, Any]:
+    raw = text.strip()
+    if raw.startswith("```"):
+        raw = re.sub(r"^```(?:json)?\s*", "", raw, flags=re.IGNORECASE)
+        raw = re.sub(r"\s*```$", "", raw)
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, dict):
+            return parsed
+    except json.JSONDecodeError:
+        pass
+    match = re.search(r"\{.*\}", raw, flags=re.DOTALL)
+    if match:
+        parsed = json.loads(match.group(0))
+        if isinstance(parsed, dict):
+            return parsed
+    raise LayerSimError("Gemini planner did not return valid JSON.")
+
+
+def normalize_plan_payload(raw_plan: dict[str, Any], target_stages: int = 5) -> dict[str, Any]:
+    """Normalize and sanitize VLM-returned stage plan JSON so it always satisfies schema rules."""
+    summary = str(raw_plan.get("artist_summary") or "").strip()[:2000]
+    raw_ground = raw_plan.get("ground") if isinstance(raw_plan.get("ground"), dict) else {}
+    ground = {
+        "name": str(raw_ground.get("name") or "Warm Raw-Sienna Linen").strip()[:120],
+        "hex": _sanitize_hex(raw_ground.get("hex"), "#C99A6E"),
+        "visible_evidence": str(raw_ground.get("visible_evidence") or "").strip()[:500],
+    }
+
+    raw_stages = raw_plan.get("stages")
+    if not isinstance(raw_stages, list) or len(raw_stages) < 2:
+        raise LayerSimError("Gemini planner returned too few painting stages.")
+
+    stages: list[dict[str, Any]] = []
+    for idx, item in enumerate(raw_stages[: max(4, min(7, target_stages + 1))]):
+        if not isinstance(item, dict):
+            continue
+        drying = str(item.get("drying_before") or "wet_on_wet").strip().lower()
+        if drying not in VALID_DRYING_STATES:
+            drying = "let_dry" if "dry" in drying else ("tacky_lean" if "tack" in drying else "wet_on_wet")
+
+        technique = str(item.get("technique") or ("toned_ground" if idx == 0 else "opaque_block_in")).strip().lower()
+        if technique not in VALID_TECHNIQUES:
+            technique = "toned_ground" if idx == 0 else "opaque_block_in"
+
+        raw_aid = item.get("line_drawing_aid") if isinstance(item.get("line_drawing_aid"), dict) else {}
+        try:
+            opacity_pct = max(0, min(80, int(raw_aid.get("opacity_pct", 35))))
+        except (TypeError, ValueError):
+            opacity_pct = 35
+        line_aid = {
+            "recommended": bool(raw_aid.get("recommended", False)),
+            "opacity_pct": opacity_pct,
+            "note": str(raw_aid.get("note") or "").strip()[:300],
+        }
+
+        mixes: list[dict[str, str]] = []
+        raw_mixes = item.get("palette_mixes")
+        if isinstance(raw_mixes, list):
+            for mx in raw_mixes[:8]:
+                if not isinstance(mx, dict):
+                    continue
+                mixes.append(
+                    {
+                        "name": str(mx.get("name") or "Mix").strip()[:120],
+                        "hex": _sanitize_hex(mx.get("hex"), "#8C857B"),
+                        "mix_recipe": str(mx.get("mix_recipe") or "").strip()[:300],
+                        "role": str(mx.get("role") or "").strip()[:120],
+                    }
+                )
+
+        title = str(item.get("title") or f"Stage {idx}").strip()[:160]
+        stages.append(
+            {
+                "stage_index": idx,
+                "key": str(item.get("key") or f"stage_{idx}").strip()[:64],
+                "title": title,
+                "session": str(item.get("session") or ("Prep" if idx == 0 else "Session 1: Underpainting")).strip()[:120],
+                "drying_before": drying,
+                "technique": technique,
+                "brush_suggestion": str(item.get("brush_suggestion") or "#8 flat hog bristle").strip()[:160],
+                "line_drawing_aid": line_aid,
+                "palette_mixes": mixes,
+                "artist_notes": str(item.get("artist_notes") or "").strip()[:1200],
+                "reverse_peel_prompt": "" if idx <= 1 else str(item.get("reverse_peel_prompt") or "").strip()[:1500],
+                "image_path": None,
+            }
+        )
+
+    if len(stages) < 3:
+        raise LayerSimError("Gemini planner returned fewer than 3 usable stages.")
+
+    # Ensure Stage 0 represents the toned ground
+    stages[0]["technique"] = "toned_ground"
+    stages[0]["reverse_peel_prompt"] = ""
+    stages[1]["reverse_peel_prompt"] = ""
+    if not stages[0]["palette_mixes"]:
+        stages[0]["palette_mixes"] = [
+            {
+                "name": ground["name"],
+                "hex": ground["hex"],
+                "mix_recipe": "Thin raw sienna / burnt umber wash wiped lightly over primed linen",
+                "role": "Toned ground",
+            }
+        ]
+
+    # Ensure later stages have non-empty reverse peel guidance
+    for idx in range(2, len(stages)):
+        if not stages[idx]["reverse_peel_prompt"]:
+            stages[idx]["reverse_peel_prompt"] = (
+                f"Remove only the paint strokes added in stage '{stages[idx]['title']}', "
+                "revealing continuous underlying brushstrokes matching the rest of the painting."
+            )
+
+    return {
+        "artist_summary": summary,
+        "ground": ground,
+        "stages": stages,
+    }
+
+
+def analyze_painting_layers_vlm(
+    artwork_rgb: np.ndarray,
+    *,
+    api_key: str,
+    planner_model: str = "gemini-2.5-pro",
+    target_stages: int = 5,
+    swatches: list[dict[str, Any]] | None = None,
+    transport: httpx.BaseTransport | None = None,
+) -> dict[str, Any]:
+    """Phase 1: Ask frontier Gemini Vision model for an authentic oil-painting layer plan."""
+    if not api_key.strip():
+        raise LayerSimError("GEMINI_API_KEY is not configured on the server.")
+
+    palette_list = swatches if swatches is not None else extract_artwork_palette_swatches(artwork_rgb, 10)
+    jpeg_bytes = _encode_rgb_to_jpeg_bytes(artwork_rgb, quality=88, max_dim=1280)
+    b64_img = base64.b64encode(jpeg_bytes).decode("ascii")
+
+    prompt = (
+        "You are a master oil painter and painting instructor analyzing a finished painting to teach "
+        "a student the exact realistic layer-by-layer sequence used to paint it.\n\n"
+        f"Produce a JSON object with EXACTLY {target_stages} stages ordered from Stage 0 (bare toned canvas ground) "
+        f"to Stage {target_stages - 1} (the finished painting shown in the image).\n\n"
+        "Here are key perceptual OKLCH swatches extracted from this exact painting:\n"
+        f"{json.dumps(palette_list)}\n\n"
+        "Critical oil painting principles to respect:\n"
+        "- Look for bare imprimatura / toned canvas ground peeking between strokes.\n"
+        "- Background sky, distant facades, and ground planes MUST be laid continuously straight BEHIND "
+        "thin foreground elements (twigs, lampposts, railings, window mullions, rigging).\n"
+        "- Indicate genuine drying breaks (`wet_on_wet`, `tacky_lean`, or `let_dry`). Fine crisp linear "
+        "over-strokes and bright impasto accents almost always come after a `let_dry` break.\n"
+        "- Recommend `line_drawing_aid.recommended = true` on fiddly architectural/structural stages.\n"
+        "- For `reverse_peel_prompt` on stages 2..N-1: write a surgical image-editing instruction describing "
+        "EXACTLY which foreground paint elements/strokes added in THAT stage should be removed from THAT stage's "
+        "image to reveal the previous stage underneath (describing the continuous background brushstrokes or bare "
+        "toned linen ground that should replace them). Stages 0 and 1 must have empty `reverse_peel_prompt`.\n\n"
+        "Return strict JSON matching this structure:\n"
+        "{\n"
+        '  "artist_summary": "Light direction, value/temperature strategy, and #1 painterly trap to avoid.",\n'
+        '  "ground": { "name": "...", "hex": "#C99A6E", "visible_evidence": "..." },\n'
+        '  "stages": [\n'
+        "    {\n"
+        '      "stage_index": 0,\n'
+        '      "key": "ground",\n'
+        '      "title": "Stage 0 · Toned Linen Ground",\n'
+        '      "session": "Prep",\n'
+        '      "drying_before": "let_dry",\n'
+        '      "technique": "toned_ground",\n'
+        '      "brush_suggestion": "Wide rag or 2-inch mottler",\n'
+        '      "line_drawing_aid": { "recommended": false, "opacity_pct": 25, "note": "" },\n'
+        '      "palette_mixes": [ { "name": "...", "hex": "#C99A6E", "mix_recipe": "...", "role": "Ground" } ],\n'
+        '      "artist_notes": "...",\n'
+        '      "reverse_peel_prompt": ""\n'
+        "    }\n"
+        "  ]\n"
+        "}"
+    )
+
+    body = {
+        "contents": [
+            {
+                "role": "user",
+                "parts": [
+                    {"text": prompt},
+                    {"inlineData": {"mimeType": "image/jpeg", "data": b64_img}},
+                ],
+            }
+        ],
+        "generationConfig": {
+            "responseMimeType": "application/json",
+            "temperature": 0.25,
+        },
+    }
+
+    url = f"{GEMINI_API_BASE}/{planner_model}:generateContent"
+    headers = {"x-goog-api-key": api_key.strip(), "Content-Type": "application/json"}
+
+    with httpx.Client(timeout=75.0, transport=transport) as client:
+        res = client.post(url, headers=headers, json=body)
+
+    if res.status_code >= 400:
+        detail = res.text[:300]
+        raise LayerSimError(f"Gemini planner failed ({res.status_code}): {detail}")
+
+    data = res.json()
+    try:
+        parts = data["candidates"][0]["content"]["parts"]
+        text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
+    except (KeyError, IndexError, TypeError) as exc:
+        raise LayerSimError("Gemini planner returned an unexpected response structure.") from exc
+
+    parsed = _extract_json_from_text(text)
+    return normalize_plan_payload(parsed, target_stages=target_stages)
+
+
+def _extract_inline_image_bytes(data: dict[str, Any]) -> bytes:
+    try:
+        parts = data["candidates"][0]["content"]["parts"]
+    except (KeyError, IndexError, TypeError) as exc:
+        raise LayerSimError("Gemini image editor returned no candidates.") from exc
+
+    for part in parts:
+        if not isinstance(part, dict):
+            continue
+        inline = part.get("inlineData") or part.get("inline_data")
+        if isinstance(inline, dict) and inline.get("data"):
+            return base64.b64decode(inline["data"])
+
+    raise LayerSimError("Gemini image editor response did not contain an image.")
+
+
+def peel_painting_stage_vlm(
+    source_stage_rgb: np.ndarray,
+    reverse_peel_prompt: str,
+    *,
+    ground_hex: str = "#C99A6E",
+    api_key: str,
+    image_model: str = "gemini-2.5-flash-image",
+    transport: httpx.BaseTransport | None = None,
+) -> tuple[np.ndarray, dict[str, Any]]:
+    """
+    Phase 2: Peel one painting stage backwards with native aspect-ratio padding,
+    strict geometry/brushwork preservation, un-padding, and OpenCV ECC sub-pixel alignment.
+    """
+    if not api_key.strip():
+        raise LayerSimError("GEMINI_API_KEY is not configured on the server.")
+
+    padded_rgb, pad_meta = pad_to_native_aspect(source_stage_rgb)
+    jpeg_bytes = _encode_rgb_to_jpeg_bytes(padded_rgb, quality=92, max_dim=1408)
+    b64_img = base64.b64encode(jpeg_bytes).decode("ascii")
+
+    full_prompt = (
+        "You are digitally stepping this real oil painting BACKWARDS by one studio painting stage. "
+        "CRITICAL GEOMETRY RULES:\n"
+        "- Preserve the EXACT framing, camera perspective, canvas proportions, horizon line, and positions "
+        "of every remaining building, roof, tree base, road curb, and figure pixel-for-pixel.\n"
+        "- Preserve the EXACT artist's oil brushwork style, palette hues, lighting, and canvas texture.\n"
+        f"- Where paint is peeled back to bare canvas, reveal a warm toned linen imprimatura near {ground_hex}.\n"
+        "- Do NOT crop, zoom, pan, re-frame, add borders, or invent new objects.\n\n"
+        "SURGICAL LAYER REMOVAL INSTRUCTION:\n"
+        f"{reverse_peel_prompt.strip()}"
+    )
+
+    def _build_body(include_image_config: bool) -> dict[str, Any]:
+        gen_cfg: dict[str, Any] = {"responseModalities": ["TEXT", "IMAGE"]}
+        if include_image_config:
+            gen_cfg["imageConfig"] = {"aspectRatio": pad_meta.aspect_ratio}
+        return {
+            "contents": [
+                {
+                    "role": "user",
+                    "parts": [
+                        {"text": full_prompt},
+                        {"inlineData": {"mimeType": "image/jpeg", "data": b64_img}},
+                    ],
+                }
+            ],
+            "generationConfig": gen_cfg,
+        }
+
+    url = f"{GEMINI_API_BASE}/{image_model}:generateContent"
+    headers = {"x-goog-api-key": api_key.strip(), "Content-Type": "application/json"}
+
+    with httpx.Client(timeout=120.0, transport=transport) as client:
+        res = client.post(url, headers=headers, json=_build_body(include_image_config=True))
+        if res.status_code == 400 and "imageConfig" in res.text:
+            res = client.post(url, headers=headers, json=_build_body(include_image_config=False))
+
+    if res.status_code >= 400:
+        raise LayerSimError(f"Gemini image edit failed ({res.status_code}): {res.text[:300]}")
+
+    out_bytes = _extract_inline_image_bytes(res.json())
+    edited_rgb = np.array(Image.open(io.BytesIO(out_bytes)).convert("RGB"), dtype=np.uint8)
+    unpadded = unpad_to_original(edited_rgb, pad_meta)
+    aligned, align_meta = align_stage_to_reference(unpadded, source_stage_rgb, allow_affine=False)
+    return aligned, {
+        "aspect_ratio": pad_meta.aspect_ratio,
+        "alignment": align_meta,
+    }
+
+
+def get_demo_layer_plan() -> dict[str, Any]:
+    """Return the bundled $0 pre-rendered London · Sunset Terrace layer progression."""
+    return {
+        "id": 0,
+        "artwork_id": None,
+        "title": "London · Sunset Terrace (Pre-Rendered Demo)",
+        "quality_tier": "pro",
+        "status": "ready",
+        "is_demo": True,
+        "line_drawing_path": "./assets/demos/layer_sim/line_drawing.png",
+        "artist_summary": (
+            "Low warm sunset rakes across a pale pink stucco terrace while cool blue-violet shadows anchor the road "
+            "and chimney plane. The #1 trap is cutting around the lampposts, bare winter twigs, and railings during "
+            "the block-in—sweep sky, pink walls, and street washes continuously behind them, wait for touch-dry, "
+            "and lay crisp linear over-strokes last."
+        ),
+        "ground_json": {
+            "name": "Warm Raw-Sienna Linen",
+            "hex": "#C99A6E",
+            "visible_evidence": (
+                "Breathing patches of warm buff imprimatura remain visible along the right-hand shrubbery, "
+                "between terrace chimneys, and at the lower curb edges."
+            ),
+        },
+        "stages_json": [
+            {
+                "stage_index": 0,
+                "key": "ground",
+                "title": "Stage 0 · Toned Linen Ground",
+                "session": "Prep",
+                "drying_before": "let_dry",
+                "technique": "toned_ground",
+                "brush_suggestion": "Cotton rag or 2-inch flat mottler",
+                "line_drawing_aid": {
+                    "recommended": False,
+                    "opacity_pct": 25,
+                    "note": "Keep faint charcoal placement lines light so the imprimatura stays warm and luminous.",
+                },
+                "palette_mixes": [
+                    {
+                        "name": "Raw Sienna Imprimatura",
+                        "hex": "#C99A6E",
+                        "mix_recipe": "Raw Sienna + splash of Mineral Spirits, wiped thin",
+                        "role": "Warm mid-tone ground",
+                    }
+                ],
+                "artist_notes": (
+                    "Start with a thin, translucent warm buff wash wiped evenly across primed linen. "
+                    "It eliminates stark white glare so both cool grey-blue sky washes and sunlit pink facades "
+                    "read accurately from the very first brushload."
+                ),
+                "reverse_peel_prompt": "",
+                "image_path": "./assets/demos/layer_sim/stage_0_ground.jpg",
+            },
+            {
+                "stage_index": 1,
+                "key": "block_in",
+                "title": "Stage 1 · Sky, Terrace & Road Block-In",
+                "session": "Session 1: Underpainting",
+                "drying_before": "let_dry",
+                "technique": "thin_wash",
+                "brush_suggestion": "#10 flat hog bristle",
+                "line_drawing_aid": {
+                    "recommended": True,
+                    "opacity_pct": 40,
+                    "note": "Helpful to lock the receding cornice line and left brick facade perspective before big washes.",
+                },
+                "palette_mixes": [
+                    {
+                        "name": "Cool Winter Sky",
+                        "hex": "#8B9AB6",
+                        "mix_recipe": "Ultramarine + Burnt Umber + Titanium White",
+                        "role": "Sky wash",
+                    },
+                    {
+                        "name": "Sunlit Pink Stucco",
+                        "hex": "#E8A89A",
+                        "mix_recipe": "Cadmium Red Light + Yellow Ochre + White",
+                        "role": "Continuous wall wash",
+                    },
+                    {
+                        "name": "Brick Red Bay",
+                        "hex": "#C8472E",
+                        "mix_recipe": "Venetian Red + touch of Cadmium Scarlet",
+                        "role": "Warm accent facade",
+                    },
+                    {
+                        "name": "Cool Tarmac Shadow",
+                        "hex": "#7C748F",
+                        "mix_recipe": "Cobalt Blue + Alizarin + Raw Umber + White",
+                        "role": "Road base plane",
+                    },
+                ],
+                "artist_notes": (
+                    "Sweep the cool grey-blue sky, sunlit pink terrace, and violet-grey road boldly as unbroken planes—"
+                    "straight behind where the lamppost, railings, and bare twigs will eventually sit. Leave slivers of "
+                    "the warm #C99A6E linen ground breathing on the right side."
+                ),
+                "reverse_peel_prompt": "",
+                "image_path": "./assets/demos/layer_sim/stage_1_blockin.jpg",
+            },
+            {
+                "stage_index": 2,
+                "key": "masses",
+                "title": "Stage 2 · Foreground Trunks, Shrubbery & Windows",
+                "session": "Session 2: Masses",
+                "drying_before": "tacky_lean",
+                "technique": "dry_brush_scumble",
+                "brush_suggestion": "#6 filbert + dry hog flat",
+                "line_drawing_aid": {
+                    "recommended": True,
+                    "opacity_pct": 35,
+                    "note": "Toggle construction lines to space the foreground tree trunks and recessed dark window openings cleanly.",
+                },
+                "palette_mixes": [
+                    {
+                        "name": "Mossy Bark Verdigris",
+                        "hex": "#398D7B",
+                        "mix_recipe": "Viridian + Yellow Ochre + Titanium White",
+                        "role": "Lit foreground trunk",
+                    },
+                    {
+                        "name": "Scumbled Evergreen",
+                        "hex": "#254A48",
+                        "mix_recipe": "Phthalo Green + Burnt Sienna + Ochre",
+                        "role": "Dry-brushed shrubbery",
+                    },
+                    {
+                        "name": "Warm Terrace Glow",
+                        "hex": "#E8A89A",
+                        "mix_recipe": "Cadmium Red Light + White (opaque pass)",
+                        "role": "Reflected light strips",
+                    },
+                ],
+                "artist_notes": (
+                    "Drag dry-brushed deep teal-green shrubbery over the bare toned linen so warm canvas flecks sparkle "
+                    "through the foliage. Establish the bold turquoise-green foreground trunks and dark recessed window "
+                    "rectangles before letting the entire canvas set touch-dry."
+                ),
+                "reverse_peel_prompt": (
+                    "Remove the two large foreground tree trunks on the right, the dry-brushed dark green shrubbery "
+                    "on the right, and the dark recessed window interiors, exposing continuous Session 1 terrace washes "
+                    "and warm raw-sienna toned linen ground beneath."
+                ),
+                "image_path": "./assets/demos/layer_sim/stage_2_masses.jpg",
+            },
+            {
+                "stage_index": 3,
+                "key": "finished",
+                "title": "Stage 3 · Lampposts, Twigs, Railings & Window Muntins",
+                "session": "Session 3: Linear Over-Strokes",
+                "drying_before": "let_dry",
+                "technique": "linear_overstroke",
+                "brush_suggestion": "#2 rigger / sword liner + #4 flat",
+                "line_drawing_aid": {
+                    "recommended": True,
+                    "opacity_pct": 50,
+                    "note": "Auto-recommended: lock lampposts, railings, and white window muntins squarely over dry paint.",
+                },
+                "palette_mixes": [
+                    {
+                        "name": "Ironwork Near-Black",
+                        "hex": "#231E21",
+                        "mix_recipe": "Ultramarine + Burnt Umber (zero tube black)",
+                        "role": "Lampposts, railings & twigs",
+                    },
+                    {
+                        "name": "Warm Window Spark",
+                        "hex": "#F4E8C7",
+                        "mix_recipe": "Naples Yellow Light + Titanium White",
+                        "role": "Crisp muntins & interior glow",
+                    },
+                    {
+                        "name": "Sunset Rim Highlight",
+                        "hex": "#F0937E",
+                        "mix_recipe": "Cadmium Red Light + Yellow Ochre + White",
+                        "role": "Last-touch road rays",
+                    },
+                ],
+                "artist_notes": (
+                    "WAIT until Session 2 is touch-dry so dark ironwork never smears into the sunlit pink facade. "
+                    "Pull confident calligraphic winter branches, street lampposts, railings, the walking figure, "
+                    "and bright crisp window muntins directly on top in one decisive final pass."
+                ),
+                "reverse_peel_prompt": (
+                    "Remove the dark street lampposts, the fine black bare winter twigs against the sky and pink "
+                    "terrace, the wrought-iron railings on the left, the dark pedestrian figure, and the crisp white "
+                    "window muntins and reflections, filling smoothly with matching continuous background brushstrokes."
+                ),
+                "image_path": "./assets/demos/layer_sim/stage_3_finished.jpg",
+            },
+        ],
+        "error_message": None,
+        "created_at": None,
+        "updated_at": None,
+    }

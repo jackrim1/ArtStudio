@@ -115,7 +115,7 @@ async function run() {
     await page.click('#tab-artworks');
     await page.waitForSelector('#index-artworks-pane:not(.hidden)');
     const sampleArtCount = await page.locator('#index-sample-artworks-grid .ref-card').count();
-    assert.equal(sampleArtCount, 2, `Expected 2 sample artworks, got ${sampleArtCount}`);
+    assert.equal(sampleArtCount, 3, `Expected 3 sample artworks, got ${sampleArtCount}`);
     await checkNoHorizontalOverflow(page, 'Artworks Index 1440');
 
     // Open Lightbox on London · Winter Sun and verify Line Drawing shortcut button exists
@@ -387,6 +387,45 @@ async function run() {
     await page.waitForFunction(
       () => document.querySelectorAll('#ld-saved-list .ld-saved-card').length === 0
     );
+
+    // 9. Test Step 3 Layered Painting Simulator ($0 Pre-Rendered London Sunset Terrace Demo)
+    console.log('9. Testing Step 3 Layer Simulator demo progression & view modes ...');
+    await page.click('#ld-btn-back');
+    await page.waitForSelector('#index-artworks-pane:not(.hidden)');
+    await page
+      .locator('#index-sample-artworks-grid .ref-card', { hasText: 'London · Sunset Terrace' })
+      .locator('.btn-line-drawing')
+      .click();
+    await page.waitForSelector('#line-drawing-view:not(.hidden)');
+    await page.click('#ld-step-layers');
+    await page.waitForSelector('#layer-sim-workspace:not(.hidden)');
+    await page.waitForFunction(
+      () => document.querySelectorAll('#ls-filmstrip .ls-thumb-card').length === 4,
+      { timeout: 15000 }
+    );
+    await checkNoHorizontalOverflow(page, 'Layer Simulator 1440');
+
+    // Verify Split Wipe, New Paint OKLab diff, Line Overlay + opacity slider
+    await page.locator('#ls-filmstrip .ls-thumb-card').nth(3).click();
+    assert.equal((await page.textContent('#ls-stage-indicator')).trim(), 'Stage 3 / 3');
+    await page.click('#ls-view-modes .seg[data-mode="wipe"]');
+    assert.ok(await page.locator('#ls-wipe-handle:not(.hidden)').isVisible());
+    await page.waitForTimeout(150);
+    await maybeShot(page, 'e2e_ls_wipe.png');
+
+    await page.click('#ls-view-modes .seg[data-mode="diff"]');
+    assert.ok(await page.locator('#ls-diff-thresh-wrap:not(.hidden)').isVisible());
+    await page.waitForTimeout(200);
+    await maybeShot(page, 'e2e_ls_diff.png');
+
+    await page.click('#ls-view-modes .seg[data-mode="lines"]');
+    assert.ok(await page.locator('#ls-line-opacity-wrap:not(.hidden)').isVisible());
+    await page.waitForTimeout(150);
+    await maybeShot(page, 'e2e_ls_lines.png');
+
+    // Click "Mix in Shed →" -> routes into Paint Mixer tab
+    await page.locator('#ls-mixes-list .ls-mix-btn').first().click();
+    await page.waitForSelector('#index-mixer-pane:not(.hidden)', { timeout: 10000 });
 
     assert.deepEqual(consoleErrors, [], `Console errors: ${consoleErrors.join('; ')}`);
     assert.deepEqual(pageErrors, [], `Page errors: ${pageErrors.join('; ')}`);

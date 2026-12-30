@@ -32,6 +32,15 @@ def _delete_line_drawing_file(image_path: str | None, user_id: int, settings: Se
         target.unlink(missing_ok=True)
 
 
+def _delete_layer_plan_file(image_path: str | None, user_id: int, settings: Settings) -> None:
+    if not image_path or not image_path.startswith("/api/media/layer_plans/"):
+        return
+    filename = Path(image_path).name
+    target = settings.layer_plans_dir / str(user_id) / filename
+    if target.is_file():
+        target.unlink(missing_ok=True)
+
+
 def _delete_upload_if_unreferenced(
     image_path: str | None, user_id: int, db: Session, settings: Settings
 ) -> None:
@@ -60,7 +69,7 @@ def _delete_upload_if_unreferenced(
 def _get_owned_artwork(artwork_id: int, user: User, db: Session) -> Artwork:
     artwork = db.scalar(
         select(Artwork)
-        .options(selectinload(Artwork.line_drawings))
+        .options(selectinload(Artwork.line_drawings), selectinload(Artwork.layer_plans))
         .where(Artwork.id == artwork_id, Artwork.user_id == user.id)
     )
     if artwork is None:
@@ -131,10 +140,17 @@ def delete_artwork(
     artwork = _get_owned_artwork(artwork_id, user, db)
     old_image = artwork.image_path
     old_drawings = [d.image_path for d in artwork.line_drawings]
+    old_layer_files: list[str] = []
+    for lp in artwork.layer_plans:
+        for stage in lp.stages_json or []:
+            if isinstance(stage, dict) and isinstance(stage.get("image_path"), str):
+                old_layer_files.append(stage["image_path"])
     db.delete(artwork)
     db.commit()
     for img_path in old_drawings:
         _delete_line_drawing_file(img_path, user.id, settings)
+    for lp_path in old_layer_files:
+        _delete_layer_plan_file(lp_path, user.id, settings)
     _delete_upload_if_unreferenced(old_image, user.id, db, settings)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

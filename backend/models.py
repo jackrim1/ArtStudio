@@ -33,6 +33,9 @@ class User(Base):
     line_drawings: Mapped[list["LineDrawing"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
+    layer_plans: Mapped[list["PaintingLayerPlan"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
     mixer_config: Mapped["MixerConfig | None"] = relationship(
         back_populates="user", cascade="all, delete-orphan", uselist=False
     )
@@ -98,6 +101,11 @@ class Artwork(Base):
         cascade="all, delete-orphan",
         order_by="desc(LineDrawing.created_at), desc(LineDrawing.id)",
     )
+    layer_plans: Mapped[list["PaintingLayerPlan"]] = relationship(
+        back_populates="artwork",
+        cascade="all, delete-orphan",
+        order_by="desc(PaintingLayerPlan.updated_at), desc(PaintingLayerPlan.id)",
+    )
 
     @property
     def line_drawing_count(self) -> int:
@@ -124,6 +132,32 @@ class LineDrawing(Base):
 
     user: Mapped[User] = relationship(back_populates="line_drawings")
     artwork: Mapped[Artwork] = relationship(back_populates="line_drawings")
+
+
+class PaintingLayerPlan(Base):
+    __tablename__ = "painting_layer_plans"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    artwork_id: Mapped[int] = mapped_column(
+        ForeignKey("artworks.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    title: Mapped[str] = mapped_column(String(200), default="Layered Painting Plan", nullable=False)
+    quality_tier: Mapped[str] = mapped_column(String(32), default="standard", nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="planned", index=True, nullable=False)
+    artist_summary: Mapped[str] = mapped_column(String(2000), default="", nullable=False)
+    ground_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    stages_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
+    error_message: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+    user: Mapped[User] = relationship(back_populates="layer_plans")
+    artwork: Mapped[Artwork] = relationship(back_populates="layer_plans")
 
 
 class StyleReference(Base):

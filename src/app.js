@@ -77,6 +77,12 @@ const SAMPLE_ARTWORKS = [
     image_path: './assets/styles/london-overcast-brick.jpg',
     subtitle: 'Oil painting · Plein-air street',
   },
+  {
+    slug: 'london-sunset-terrace',
+    title: 'London · Sunset Terrace',
+    image_path: './assets/demos/layer_sim/stage_3_finished.jpg',
+    subtitle: 'Oil painting · Layer Simulator Demo',
+  },
 ];
 
 const DEMO_PHOTO = DEMO_REFS[0];
@@ -3971,6 +3977,27 @@ async function init() {
     onSaveDrawing: handleSaveLineDrawing,
     onDeleteDrawing: handleDeleteLineDrawing,
     onInspectImage: (src, title) => openLightboxModal(src, title || 'Line Drawing'),
+    onOpenInMixer: (hex) => showIndexView({ tab: 'mixer', mixerTargetHex: hex }),
+    onPromoteArtwork: async (ref) => {
+      if (!state.authUser || ref.artworkId) return ref;
+      let imagePath = ref.imageSrc;
+      if (String(imagePath || '').startsWith('blob:')) {
+        const imgRes = await fetch(imagePath);
+        const imgBlob = await imgRes.blob();
+        const uploaded = await api.uploadPhotoFile(
+          new File([imgBlob], `${ref.title || 'artwork'}.png`, {
+            type: imgBlob.type || 'image/png',
+          })
+        );
+        imagePath = uploaded.path;
+      }
+      const created = await api.createArtwork({
+        title: ref.title || 'Artwork',
+        image_path: imagePath,
+      });
+      state.artworks = await api.listArtworks();
+      return { artworkId: created.id, imageSrc: imagePath };
+    },
   });
 
   if (el.indexMixerPane) {

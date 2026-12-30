@@ -376,3 +376,94 @@ export function applyMixerSpectralImport(payload) {
 export function rollbackMixerCalibration(calibrationId) {
   return request(`/api/mixer/calibrations/${calibrationId}/rollback`, { method: 'POST' });
 }
+
+// --- Layered Painting Simulator API (Step 3) ---
+
+export function fetchLayerSimStatus() {
+  return request('/api/layer-plans/status');
+}
+
+export function fetchDemoLayerPlan() {
+  return request('/api/layer-plans/demo');
+}
+
+export function listArtworkLayerPlans(artworkId) {
+  return request(`/api/artworks/${artworkId}/layer-plans`);
+}
+
+export function analyzeArtworkLayers(artworkId, { qualityTier = 'standard', targetStages = 5 } = {}) {
+  return request(`/api/artworks/${artworkId}/layer-plans/analyze`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      quality_tier: qualityTier,
+      target_stages: Number(targetStages),
+    }),
+  });
+}
+
+export function updateLayerPlan(planId, payload) {
+  return request(`/api/layer-plans/${planId}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function renderLayerPlanStream(planId, { onEvent } = {}) {
+  const res = await fetch(`/api/layer-plans/${planId}/render-stream`, {
+    method: 'POST',
+    credentials: 'same-origin',
+  });
+  if (!res.ok) {
+    let msg = `Render failed (${res.status})`;
+    const ct = res.headers.get('content-type') || '';
+    if (ct.includes('application/json')) {
+      const data = await res.json().catch(() => null);
+      if (data?.detail) msg = data.detail;
+    }
+    const err = new Error(msg);
+    err.status = res.status;
+    throw err;
+  }
+  const reader = res.body?.getReader();
+  if (!reader) throw new Error('Streaming response is not available in this browser.');
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let finalPlan = null;
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let idx;
+    while ((idx = buffer.indexOf('\n\n')) >= 0) {
+      const rawBlock = buffer.slice(0, idx);
+      buffer = buffer.slice(idx + 2);
+      for (const line of rawBlock.split('\n')) {
+        if (!line.startsWith('data: ')) continue;
+        const payload = JSON.parse(line.slice(6).trim());
+        onEvent?.(payload);
+        if (payload.event === 'error') {
+          throw new Error(payload.detail || 'Layer rendering failed.');
+        }
+        if (payload.event === 'complete' && payload.plan) {
+          finalPlan = payload.plan;
+        }
+      }
+    }
+  }
+  return finalPlan;
+}
+
+export function repeelLayerStage(planId, stageIndex, payload = {}) {
+  return request(`/api/layer-plans/${planId}/stages/${stageIndex}/repeel`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteLayerPlan(planId) {
+  return request(`/api/layer-plans/${planId}`, { method: 'DELETE' });
+}

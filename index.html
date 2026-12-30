@@ -651,8 +651,18 @@
           </div>
         </div>
         <div class="ld-step-pills" id="ld-step-pills" role="tablist" aria-label="Artwork guide steps">
-          <button type="button" class="ld-step-pill active" id="ld-step-lines" data-step="lines">1. Line Drawing</button>
-          <button type="button" class="ld-step-pill" id="ld-step-pbn" data-step="pbn" disabled>2. Paint-by-Numbers</button>
+          <button type="button" class="ld-step-pill active" id="ld-step-lines" data-step="lines">
+            <span class="desktop-only">1. Line Drawing</span>
+            <span class="mobile-only">1. Lines</span>
+          </button>
+          <button type="button" class="ld-step-pill" id="ld-step-pbn" data-step="pbn" disabled>
+            <span class="desktop-only">2. Paint-by-Numbers</span>
+            <span class="mobile-only">2. Numbers</span>
+          </button>
+          <button type="button" class="ld-step-pill" id="ld-step-layers" data-step="layers">
+            <span class="desktop-only">3. Layer Simulator</span>
+            <span class="mobile-only">3. Layers</span>
+          </button>
         </div>
         <div class="ld-header-right">
           <button type="button" class="btn btn-xs btn-subtle" id="ld-btn-goto-photos">
@@ -822,6 +832,9 @@
                 Download PNG
               </a>
             </div>
+            <button type="button" class="btn btn-subtle btn-layers-next" id="ld-btn-layers">
+              Simulate Painting Layers →
+            </button>
             <p class="tiny muted ld-save-hint" id="ld-save-hint"></p>
           </div>
         </aside>
@@ -1001,6 +1014,189 @@
             <button type="button" class="btn btn-subtle pbn-key-btn" id="pbn-download-key">
               Download Colour Key Card (PNG)
             </button>
+            <button type="button" class="btn btn-subtle btn-layers-next" id="pbn-btn-layers">
+              Simulate Painting Layers →
+            </button>
+          </div>
+        </aside>
+      </div>
+
+      <!-- STEP 3: INTERACTIVE LAYERED PAINTING SIMULATOR -->
+      <div class="ld-workspace layer-sim-workspace hidden" id="layer-sim-workspace">
+        <section class="ld-stage-col ls-stage-col">
+          <div class="ld-stage-bar ls-stage-bar">
+            <div class="seg-group ld-view-modes" id="ls-view-modes">
+              <button type="button" class="seg active" data-mode="stage">Stage View</button>
+              <button type="button" class="seg" data-mode="wipe">Split Wipe</button>
+              <button type="button" class="seg" data-mode="diff">New Paint</button>
+              <button type="button" class="seg" data-mode="lines">Line Overlay</button>
+            </div>
+            <div class="ls-stage-bar-right">
+              <button type="button" class="btn btn-xs btn-subtle ls-peek-btn" id="ls-btn-peek-final" title="Hold (or press Space) to peek finished painting">
+                👁 Finished
+              </button>
+              <label class="slider-pill hidden" id="ls-line-opacity-wrap" title="Blend construction lines over the active stage">
+                <span>Lines</span>
+                <input id="ls-line-opacity" type="range" min="0" max="80" value="45" />
+                <strong id="ls-line-opacity-val">45%</strong>
+              </label>
+              <label class="slider-pill hidden" id="ls-diff-thresh-wrap" title="Adjust sensitivity for newly added paint strokes">
+                <span>Diff</span>
+                <input id="ls-diff-thresh" type="range" min="2" max="22" value="6" />
+                <strong id="ls-diff-thresh-val">6</strong>
+              </label>
+            </div>
+          </div>
+
+          <div class="ld-stage-well ls-stage-well" id="ls-stage-well">
+            <div class="ls-canvas-frame hidden" id="ls-canvas-frame">
+              <canvas id="ls-canvas"></canvas>
+              <div class="ls-wipe-handle hidden" id="ls-wipe-handle" role="slider" aria-label="Split wipe position" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" tabindex="0">
+                <span class="ls-wipe-knob">↔</span>
+              </div>
+              <div class="ls-wipe-labels hidden" id="ls-wipe-labels">
+                <span id="ls-wipe-prev-label">Prev</span>
+                <span id="ls-wipe-curr-label">Current</span>
+              </div>
+              <div class="ls-stage-badge hidden" id="ls-stage-badge"></div>
+              <div class="pbn-loading-scrim ls-loading-scrim hidden" id="ls-loading-scrim">
+                <div class="ls-progress-box">
+                  <strong id="ls-progress-text">Peeling painting stages…</strong>
+                  <div class="ls-progress-track">
+                    <div class="ls-progress-fill" id="ls-progress-bar"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="ls-empty-card" id="ls-empty-card">
+              <div class="ls-empty-kicker">Step 3 · Oil Painting Sequence</div>
+              <h3>Simulate Painting Layers</h3>
+              <p class="muted" id="ls-empty-copy">
+                Analyse this artwork with Gemini Vision to plan 5 authentic painting stages (ground, washes, drying pauses, foreground masses, and crisp linear details), then reverse-peel geometry-locked visual stages you can scrub and mix in the shed.
+              </p>
+              <div class="ls-tier-row">
+                <span class="ld-input-label">Quality Tier</span>
+                <div class="seg-group" id="ls-empty-tier">
+                  <button type="button" class="seg active" data-tier="standard">Standard (~$0.20)</button>
+                  <button type="button" class="seg" data-tier="pro">Studio Pro (~$0.65)</button>
+                </div>
+              </div>
+              <div class="ls-empty-actions">
+                <button type="button" class="btn btn-accent" id="ls-btn-analyze">Analyse Painting Layers (AI)</button>
+                <button type="button" class="btn btn-subtle" id="ls-btn-load-demo">Try Pre-Rendered London Demo ($0)</button>
+              </div>
+              <p class="tiny muted" id="ls-empty-note"></p>
+            </div>
+          </div>
+
+          <div class="ls-filmstrip-bar hidden" id="ls-filmstrip-bar">
+            <div class="ls-filmstrip-head">
+              <div class="ls-nav-btns">
+                <button type="button" class="btn btn-xs btn-subtle" id="ls-prev-stage" title="Previous stage (←)">‹ Prev</button>
+                <strong id="ls-stage-indicator">Stage 0 / 3</strong>
+                <button type="button" class="btn btn-xs btn-subtle" id="ls-next-stage" title="Next stage (→)">Next ›</button>
+              </div>
+              <span class="tiny muted desktop-only">Use <kbd>←</kbd>/<kbd>→</kbd> to step · Hold <kbd>Space</kbd> to peek finished painting</span>
+            </div>
+            <div class="ls-filmstrip" id="ls-filmstrip"></div>
+          </div>
+        </section>
+
+        <aside class="ld-controls-panel ls-controls-panel">
+          <div class="ld-panel-head">
+            <div class="pbn-panel-title-row">
+              <h3>Layer Simulator</h3>
+              <button type="button" class="btn btn-xs btn-subtle" id="ls-btn-back-lines">← Lines</button>
+            </div>
+            <div class="ls-panel-subrow">
+              <span class="tiny muted" id="ls-plan-subtitle">Interactive studio progression</span>
+              <span class="ls-demo-pill hidden" id="ls-demo-pill">Demo · $0</span>
+            </div>
+          </div>
+
+          <div class="seg-group ls-panel-tabs" id="ls-panel-tabs">
+            <button type="button" class="seg active" data-tab="studio">Studio Card</button>
+            <button type="button" class="seg" data-tab="planner">Stage Plan</button>
+          </div>
+
+          <p class="ld-status hidden" id="ls-status" role="status"></p>
+
+          <details class="mobile-fold ls-strategy-fold hidden" id="ls-strategy-fold" open>
+            <summary class="mobile-fold-summary">
+              <span>Artist Strategy &amp; Ground</span>
+              <span class="mobile-fold-meta" id="ls-ground-meta">Warm Linen</span>
+            </summary>
+            <div class="mobile-fold-body ls-strategy-body">
+              <p class="tiny ls-summary-text" id="ls-artist-summary"></p>
+              <div class="ls-ground-row" id="ls-ground-row">
+                <span class="ls-color-chip" id="ls-ground-chip"></span>
+                <div class="ls-ground-info">
+                  <strong id="ls-ground-name">Warm Raw-Sienna Linen</strong>
+                  <span class="tiny muted" id="ls-ground-evidence"></span>
+                </div>
+                <button type="button" class="btn btn-xs btn-subtle" id="ls-btn-mix-ground">Mix →</button>
+              </div>
+            </div>
+          </details>
+
+          <div class="ls-studio-pane hidden" id="ls-studio-pane">
+            <div class="ls-stage-card">
+              <div class="ls-badges-row" id="ls-stage-badges"></div>
+              <h4 id="ls-card-title">Stage</h4>
+              <div class="ls-brush-line tiny muted" id="ls-card-brush"></div>
+
+              <div class="ls-aid-banner hidden" id="ls-aid-banner">
+                <div>
+                  <strong>Line Drawing Aid Recommended</strong>
+                  <p class="tiny muted" id="ls-aid-note"></p>
+                </div>
+                <button type="button" class="btn btn-xs btn-accent" id="ls-btn-apply-lines">Overlay Lines</button>
+              </div>
+
+              <div class="ld-control-group">
+                <label class="ld-input-label" for="ls-card-notes">Artist Notes</label>
+                <textarea id="ls-card-notes" class="ls-textarea" rows="4" placeholder="Studio notes for this stage…"></textarea>
+                <button type="button" class="btn btn-xs btn-subtle" id="ls-btn-save-notes">Save Note</button>
+              </div>
+
+              <div class="ls-mixes-section">
+                <span class="ld-input-label">Stage Palette Mixes</span>
+                <div class="ls-mixes-list" id="ls-mixes-list"></div>
+              </div>
+
+              <details class="ls-repeel-fold hidden" id="ls-repeel-fold">
+                <summary class="tiny">Re-peel this stage from above</summary>
+                <div class="ls-repeel-body">
+                  <textarea id="ls-repeel-prompt" class="ls-textarea" rows="3" placeholder="What should be removed from the next stage to reveal this one?"></textarea>
+                  <label class="check-row tiny">
+                    <input type="checkbox" id="ls-repeel-cascade" />
+                    <span>Cascade down to Stage 1</span>
+                  </label>
+                  <button type="button" class="btn btn-xs btn-accent" id="ls-btn-repeel">Re-Peel Stage</button>
+                </div>
+              </details>
+            </div>
+          </div>
+
+          <div class="ls-planner-pane hidden" id="ls-planner-pane">
+            <div class="ls-tier-row">
+              <span class="ld-input-label">Render Tier</span>
+              <div class="seg-group" id="ls-plan-tier">
+                <button type="button" class="seg active" data-tier="standard">Standard</button>
+                <button type="button" class="seg" data-tier="pro">Studio Pro</button>
+              </div>
+            </div>
+            <div class="ls-plan-stages-list" id="ls-plan-stages-list"></div>
+            <div class="ls-planner-actions">
+              <button type="button" class="btn btn-xs btn-subtle" id="ls-btn-add-stage">+ Add Stage</button>
+              <button type="button" class="btn btn-subtle" id="ls-btn-save-plan">Save Plan Edits</button>
+              <button type="button" class="btn btn-accent" id="ls-btn-render">Render Visual Progression</button>
+              <div class="ld-result-btn-row">
+                <button type="button" class="btn btn-xs btn-subtle" id="ls-btn-reanalyze">New AI Plan</button>
+                <button type="button" class="btn btn-xs btn-subtle hidden" id="ls-btn-delete-plan">Delete Plan</button>
+              </div>
+            </div>
           </div>
         </aside>
       </div>

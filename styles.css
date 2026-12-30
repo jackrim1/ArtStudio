@@ -4905,3 +4905,594 @@ kbd {
   .mx-bench-ch-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .mx-iso-host { height: 360px; }
 }
+
+/* =========================================================================
+   STEP 3: LAYERED PAINTING SIMULATOR
+   ========================================================================= */
+.btn-layers-next {
+  width: 100%;
+  border-color: rgba(212, 149, 116, 0.45);
+  color: #f3d7c6;
+  background: rgba(212, 149, 116, 0.12);
+}
+.btn-layers-next:hover {
+  border-color: var(--accent);
+  background: rgba(212, 149, 116, 0.22);
+  color: #fff;
+}
+
+.ls-stage-col {
+  gap: 10px;
+}
+
+.ls-stage-bar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ls-peek-btn.active {
+  background: var(--accent-dim);
+  border-color: var(--accent);
+  color: #f3d7c6;
+}
+
+.ls-stage-well {
+  position: relative;
+  min-height: 300px;
+  overflow: hidden;
+}
+
+.ls-canvas-frame {
+  position: relative;
+  width: min(100%, calc(58vh * var(--ls-ar, 1.39)));
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: #141518;
+  touch-action: none;
+}
+
+.ls-canvas-frame canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 58vh;
+  cursor: ew-resize;
+}
+
+.ls-wipe-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 28px;
+  margin-left: -14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: ew-resize;
+  touch-action: none;
+  z-index: 4;
+}
+
+.ls-wipe-knob {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: rgba(24, 25, 29, 0.88);
+  border: 1.5px solid rgba(255, 255, 255, 0.85);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+}
+
+.ls-wipe-labels {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  right: 10px;
+  display: flex;
+  justify-content: space-between;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.ls-wipe-labels span,
+.ls-stage-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(20, 21, 24, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #f0f1f4;
+}
+
+.ls-stage-badge {
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  max-width: calc(100% - 20px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.ls-loading-scrim {
+  pointer-events: auto;
+  z-index: 6;
+}
+
+.ls-progress-box {
+  width: min(320px, 86%);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: center;
+}
+
+.ls-progress-track {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  overflow: hidden;
+}
+
+.ls-progress-fill {
+  height: 100%;
+  width: 10%;
+  background: var(--accent);
+  transition: width 0.25s ease;
+}
+
+.ls-empty-card {
+  max-width: 480px;
+  padding: 24px 22px;
+  border-radius: var(--radius);
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  text-align: center;
+}
+
+.ls-empty-kicker {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--accent);
+}
+
+.ls-empty-card h3 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.ls-empty-card p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.ls-tier-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: center;
+}
+
+.ls-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+}
+
+.ls-filmstrip-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.ls-filmstrip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ls-nav-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.ls-filmstrip {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 6px;
+}
+
+.ls-dry-divider {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 6px 3px;
+  border-radius: 6px;
+  border: 1px dashed var(--border);
+  color: var(--text-muted);
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.ls-dry-divider.dry-break {
+  border-color: rgba(245, 158, 11, 0.65);
+  color: #fcd34d;
+  background: rgba(245, 158, 11, 0.08);
+}
+
+.ls-dry-divider.dry-tacky {
+  border-color: rgba(142, 178, 216, 0.55);
+  color: #bfdbfe;
+  background: rgba(142, 178, 216, 0.08);
+}
+
+.ls-dry-divider.dry-wet {
+  border-color: rgba(16, 185, 129, 0.45);
+  color: #86efac;
+  background: rgba(16, 185, 129, 0.07);
+}
+
+.ls-thumb-card {
+  appearance: none;
+  width: 146px;
+  flex-shrink: 0;
+  background: var(--bg-panel);
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0;
+  overflow: hidden;
+  color: var(--text);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  transition: border-color 0.12s, transform 0.12s;
+}
+
+.ls-thumb-card.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px rgba(212, 149, 116, 0.35);
+}
+
+.ls-thumb-img {
+  aspect-ratio: 4 / 3;
+  background: #141518;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.ls-thumb-img img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.ls-thumb-pending {
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.ls-thumb-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 7px;
+  border-top: 1px solid var(--border-soft);
+  font-size: 10.5px;
+}
+
+.ls-thumb-num {
+  font-weight: 700;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.ls-thumb-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ls-controls-panel {
+  gap: 12px;
+  padding: 14px 16px 20px;
+}
+
+.ls-panel-subrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ls-demo-pill {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(16, 185, 129, 0.45);
+  color: #6ee7b7;
+}
+
+.ls-panel-tabs {
+  display: flex;
+  width: 100%;
+}
+
+.ls-panel-tabs .seg {
+  flex: 1;
+  text-align: center;
+}
+
+.ls-strategy-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ls-summary-text {
+  margin: 0;
+  line-height: 1.48;
+  color: var(--text);
+}
+
+.ls-ground-row,
+.ls-mix-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-well);
+  border: 1px solid var(--border-soft);
+}
+
+.ls-color-chip {
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  flex-shrink: 0;
+}
+
+.ls-ground-info,
+.ls-mix-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11.5px;
+}
+
+.ls-stage-card {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.ls-stage-card h4 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.ls-badges-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.ls-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-well);
+  color: var(--text-muted);
+}
+
+.ls-badge.dry-break {
+  border-color: rgba(245, 158, 11, 0.55);
+  color: #fcd34d;
+  background: rgba(245, 158, 11, 0.12);
+}
+
+.ls-badge.dry-tacky {
+  border-color: rgba(142, 178, 216, 0.55);
+  color: #bfdbfe;
+  background: rgba(142, 178, 216, 0.12);
+}
+
+.ls-badge.dry-wet {
+  border-color: rgba(16, 185, 129, 0.5);
+  color: #86efac;
+  background: rgba(16, 185, 129, 0.1);
+}
+
+.ls-badge-session {
+  color: var(--text);
+}
+
+.ls-aid-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(116, 146, 181, 0.12);
+  border: 1px solid rgba(116, 146, 181, 0.45);
+  font-size: 11px;
+}
+
+.ls-aid-banner p {
+  margin: 2px 0 0;
+}
+
+.ls-textarea,
+.ls-plan-input,
+.ls-plan-select {
+  width: 100%;
+  box-sizing: border-box;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-well);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  padding: 7px 9px;
+}
+
+.ls-textarea {
+  resize: vertical;
+  line-height: 1.45;
+}
+
+.ls-mixes-section,
+.ls-mixes-list,
+.ls-plan-stages-list,
+.ls-planner-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.ls-mix-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.ls-repeel-fold {
+  border-top: 1px solid var(--border-soft);
+  padding-top: 8px;
+}
+
+.ls-repeel-fold summary {
+  cursor: pointer;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.ls-repeel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 8px;
+}
+
+.ls-plan-stage-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-well);
+  border: 1px solid var(--border-soft);
+}
+
+.ls-plan-stage-card.active {
+  border-color: var(--accent);
+}
+
+.ls-plan-stage-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ls-plan-move {
+  display: inline-flex;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.ls-plan-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+@media (max-width: 900px) {
+  #layer-sim-workspace {
+    display: flex;
+    flex-direction: column;
+    overflow: visible;
+    padding: 10px 12px calc(32px + env(safe-area-inset-bottom));
+    gap: 10px;
+  }
+  #layer-sim-workspace > .ls-stage-col {
+    display: contents;
+  }
+  #layer-sim-workspace .ls-stage-bar {
+    order: 1;
+    gap: 6px;
+  }
+  #layer-sim-workspace .ls-stage-well {
+    order: 2;
+    flex: none;
+    min-height: 200px;
+    padding: 8px;
+  }
+  #layer-sim-workspace .ls-canvas-frame,
+  #layer-sim-workspace .ls-canvas-frame canvas {
+    width: 100%;
+    max-height: 50dvh;
+  }
+  #layer-sim-workspace .ls-filmstrip-bar {
+    order: 3;
+  }
+  #layer-sim-workspace > .ls-controls-panel {
+    order: 4;
+    border: none;
+    background: transparent;
+    padding: 0;
+    overflow: visible;
+  }
+  .ls-thumb-card {
+    width: 122px;
+  }
+  .ls-view-modes .seg {
+    padding: 5px 8px;
+    font-size: 11px;
+  }
+  .ld-step-pill {
+    font-size: 11px;
+    padding: 6px 6px;
+  }
+}

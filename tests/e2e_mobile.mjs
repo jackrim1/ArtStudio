@@ -263,6 +263,23 @@ async function run() {
     await page.locator('#pbn-btn-save').tap();
     await page.waitForSelector('#pbn-status.ok', { timeout: 15000 });
 
+    // 5. Mobile Step 3 Layer Simulator (3 step pills fit cleanly, $0 London Demo, view modes)
+    console.log('5. Testing Mobile Step 3 Layer Simulator ...');
+    await page.locator('#ld-step-layers').tap();
+    await page.waitForSelector('#layer-sim-workspace:not(.hidden)');
+    await assertNoOverflow(page, 'Mobile Layer Simulator empty 390');
+    await page.locator('#ls-btn-load-demo').tap();
+    await page.waitForFunction(
+      () => document.querySelectorAll('#ls-filmstrip .ls-thumb-card').length === 4,
+      { timeout: 15000 }
+    );
+    await assertNoOverflow(page, 'Mobile Layer Simulator demo 390');
+    await page.locator('#ls-view-modes .seg[data-mode="wipe"]').tap();
+    assert.ok(await page.locator('#ls-wipe-handle:not(.hidden)').isVisible());
+    await page.locator('#ls-view-modes .seg[data-mode="diff"]').tap();
+    assert.ok(await page.locator('#ls-diff-thresh-wrap:not(.hidden)').isVisible());
+    await maybeShot(page, 'mobile_ls_demo.png');
+
     assert.deepEqual(consoleErrors, [], `Console errors: ${consoleErrors.join('; ')}`);
     assert.deepEqual(pageErrors, [], `Page errors: ${pageErrors.join('; ')}`);
     assert.deepEqual(httpErrors, [], `HTTP >=400 errors: ${httpErrors.join('; ')}`);

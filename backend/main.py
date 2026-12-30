@@ -9,6 +9,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from backend.auth import configure_oauth, router as auth_router
 from backend.config import ROOT_DIR, get_settings
 from backend.routes.artworks import router as artworks_router
+from backend.routes.layer_plans import router as layer_plans_router
 from backend.routes.line_drawings import router as line_drawings_router
 from backend.routes.mixer import router as mixer_router
 from backend.routes.paint_by_numbers import router as pbn_router
@@ -63,6 +64,7 @@ def create_app() -> FastAPI:
     app.include_router(uploads_router)
     app.include_router(line_drawings_router)
     app.include_router(pbn_router)
+    app.include_router(layer_plans_router)
     app.include_router(mixer_router)
 
     @app.get("/healthz", include_in_schema=False)

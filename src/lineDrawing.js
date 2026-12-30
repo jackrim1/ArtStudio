@@ -4,6 +4,7 @@
  */
 
 import * as api from './api.js';
+import { createLayerSimulatorController } from './layerSimulator.js';
 import { createPaintByNumbersController } from './paintByNumbers.js';
 
 const SETTINGS_KEY = 'art-studio-line-drawing-settings';
@@ -245,6 +246,8 @@ export function createLineDrawingController({
   onSaveDrawing,
   onDeleteDrawing,
   onInspectImage,
+  onOpenInMixer,
+  onPromoteArtwork,
 }) {
   const dom = {
     refTitle: document.getElementById('ld-ref-title'),
@@ -252,9 +255,13 @@ export function createLineDrawingController({
     btnBack: document.getElementById('ld-btn-back'),
     ldWorkspace: document.getElementById('ld-workspace'),
     pbnWorkspace: document.getElementById('pbn-workspace'),
+    layerSimWorkspace: document.getElementById('layer-sim-workspace'),
     stepLinesBtn: document.getElementById('ld-step-lines'),
     stepPbnBtn: document.getElementById('ld-step-pbn'),
+    stepLayersBtn: document.getElementById('ld-step-layers'),
     btnPbn: document.getElementById('ld-btn-pbn'),
+    btnLayers: document.getElementById('ld-btn-layers'),
+    btnPbnLayers: document.getElementById('pbn-btn-layers'),
 
     modeGroup: document.getElementById('ld-view-modes'),
     btnPeekOrig: document.getElementById('ld-btn-peek-orig'),
@@ -310,7 +317,8 @@ export function createLineDrawingController({
   let viewMode = 'side-by-side'; // 'side-by-side' | 'lines' | 'overlay' | 'original'
   let overlayOpacity = 75;
   let isGenerating = false;
-  let activeStep = 'lines'; // 'lines' | 'pbn'
+  let activeStep = 'lines'; // 'lines' | 'pbn' | 'layers'
+  let currentSignedIn = false;
   let peekingOriginal = false;
 
   const isMobileViewport = () => window.matchMedia('(max-width: 768px)').matches;
@@ -336,20 +344,35 @@ export function createLineDrawingController({
   }
 
   function setStep(step) {
-    activeStep = step === 'pbn' ? 'pbn' : 'lines';
+    activeStep = step === 'pbn' ? 'pbn' : step === 'layers' ? 'layers' : 'lines';
     const isPbn = activeStep === 'pbn';
-    dom.ldWorkspace.classList.toggle('hidden', isPbn);
+    const isLayers = activeStep === 'layers';
+    const isLines = activeStep === 'lines';
+    dom.ldWorkspace.classList.toggle('hidden', !isLines);
     dom.pbnWorkspace.classList.toggle('hidden', !isPbn);
-    dom.stepLinesBtn.classList.toggle('active', !isPbn);
+    dom.layerSimWorkspace?.classList.toggle('hidden', !isLayers);
+    dom.stepLinesBtn.classList.toggle('active', isLines);
     dom.stepPbnBtn.classList.toggle('active', isPbn);
+    dom.stepLayersBtn?.classList.toggle('active', isLayers);
     pbnCtrl.setActive(isPbn);
+    layerSimCtrl.setActive(isLayers);
     if (dom.titleKicker) {
-      dom.titleKicker.textContent = isPbn ? 'Paint-by-Numbers' : 'Line Drawing';
+      dom.titleKicker.textContent = isLayers
+        ? 'Layer Simulator'
+        : isPbn
+          ? 'Paint-by-Numbers'
+          : 'Line Drawing';
     }
     if (isStackedViewport()) {
       window.scrollTo({ top: 0, behavior: 'instant' });
     }
   }
+
+  const layerSimCtrl = createLayerSimulatorController({
+    onBackToLines: () => setStep('lines'),
+    onOpenInMixer,
+    onPromoteArtwork,
+  });
 
   const pbnCtrl = createPaintByNumbersController({
     onBackToLines: () => setStep('lines'),
@@ -375,6 +398,16 @@ export function createLineDrawingController({
       imageSrc: currentRef.imageSrc,
       lineDrawingUrl: activeResultUrl,
       subjectPrompt: settings.subjectPrompt,
+    });
+  }
+
+  async function openLayerSimulator() {
+    if (!currentRef) return;
+    setStep('layers');
+    await layerSimCtrl.open({
+      ...currentRef,
+      lineDrawingUrl: activeResultUrl,
+      isSignedIn: currentSignedIn,
     });
   }
 
@@ -730,8 +763,11 @@ export function createLineDrawingController({
   dom.btnLocalPreview.addEventListener('click', runLocalPreview);
   dom.btnSave.addEventListener('click', runSave);
   dom.btnPbn.addEventListener('click', openPaintByNumbers);
+  dom.btnLayers?.addEventListener('click', openLayerSimulator);
+  dom.btnPbnLayers?.addEventListener('click', openLayerSimulator);
   dom.stepLinesBtn.addEventListener('click', () => setStep('lines'));
   dom.stepPbnBtn.addEventListener('click', openPaintByNumbers);
+  dom.stepLayersBtn?.addEventListener('click', openLayerSimulator);
 
   dom.resultImg.addEventListener('click', () => {
     if (activeResultUrl) {
@@ -800,6 +836,7 @@ export function createLineDrawingController({
     open(ref, drawings = [], { isSignedIn = false } = {}) {
       revokePendingUrl();
       currentRef = { ...ref };
+      currentSignedIn = Boolean(isSignedIn);
       savedDrawings = Array.isArray(drawings) ? [...drawings] : [];
       pendingBlob = null;
       pendingSettings = null;
@@ -808,6 +845,7 @@ export function createLineDrawingController({
       dom.localPreviewRow.classList.add('hidden');
       setStatus('');
       pbnCtrl.reset();
+      layerSimCtrl.reset();
       setStep('lines');
 
       dom.refTitle.textContent = currentRef.title || 'Artwork';
@@ -839,6 +877,7 @@ export function createLineDrawingController({
     },
 
     setSignedIn(isSignedIn) {
+      currentSignedIn = Boolean(isSignedIn);
       dom.saveHint.textContent = isSignedIn
         ? 'Saves directly onto this artwork.'
         : 'Sign in with Google to persist saved drawings across sessions (saved for this session only while signed out).';
