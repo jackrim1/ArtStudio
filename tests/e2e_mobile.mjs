@@ -131,6 +131,10 @@ async function run() {
     assert.match(assetUrls.css, /styles\.css\?v=[0-9a-f]+/, `Expected versioned CSS, got ${assetUrls.css}`);
     assert.match(assetUrls.js, /src\/app\.js\?v=[0-9a-f]+/, `Expected versioned JS, got ${assetUrls.js}`);
 
+    // Verify nested ES module imports (like ./api.js) are also cache-busted
+    const ldSrc = await page.evaluate(async () => (await fetch('/src/lineDrawing.js')).text());
+    assert.match(ldSrc, /from '\.\/api\.js\?v=[0-9a-f]+'/, 'Nested ./api.js import must be versioned');
+
     await page.waitForSelector('#index-view:not(.hidden)');
     await assertNoOverflow(page, 'Mobile Photos 390');
     await maybeShot(page, 'mobile_photos.png');

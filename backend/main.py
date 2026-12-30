@@ -1,7 +1,8 @@
 import hashlib
+import re
 
-from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -12,6 +13,8 @@ from backend.routes.line_drawings import router as line_drawings_router
 from backend.routes.paint_by_numbers import router as pbn_router
 from backend.routes.studies import router as studies_router
 from backend.routes.uploads import router as uploads_router
+
+_LOCAL_JS_IMPORT_RE = re.compile(r"""(from\s+['"]\./[A-Za-z0-9_.-]+\.js)(['"])""")
 
 
 def _compute_frontend_version() -> str:
@@ -64,8 +67,26 @@ def create_app() -> FastAPI:
     def healthz():
         return {"ok": True}
 
-    # Serve existing frontend assets cleanly from the same origin (zero CORS hassle)
-    app.mount("/src", StaticFiles(directory=ROOT_DIR / "src"), name="src")
+    # Serve frontend ES modules with automatic versioned relative imports so iOS Safari
+    # never mixes fresh app.js with a stale cached api.js / lineDrawing.js / paintByNumbers.js
+    src_dir = (ROOT_DIR / "src").resolve()
+
+    @app.get("/src/{filename:path}", include_in_schema=False)
+    def serve_src(filename: str):
+        target = (src_dir / filename).resolve()
+        if not target.is_file() or src_dir not in target.parents:
+            raise HTTPException(status_code=404, detail="Not found")
+        if target.suffix == ".js":
+            ver = _compute_frontend_version()
+            code = target.read_text(encoding="utf-8")
+            code = _LOCAL_JS_IMPORT_RE.sub(rf"\1?v={ver}\2", code)
+            return Response(
+                content=code,
+                media_type="application/javascript; charset=utf-8",
+                headers={"Cache-Control": "no-cache, must-revalidate"},
+            )
+        return FileResponse(target, headers={"Cache-Control": "no-cache, must-revalidate"})
+
     app.mount("/assets", StaticFiles(directory=ROOT_DIR / "assets"), name="assets")
 
     @app.get("/styles.css", include_in_schema=False)
