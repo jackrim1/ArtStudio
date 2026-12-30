@@ -472,3 +472,18 @@ def test_pbn_api_endpoint_contract(test_env):
     for key in ("label_map_png_b64", "painted_preview_png_b64", "numbered_sheet_png_b64"):
         img = Image.open(io.BytesIO(base64.b64decode(payload[key])))
         assert img.size == (payload["width"], payload["height"])
+
+    # Verify upper limit of 30 distinct colours is accepted (and 31 rejected)
+    res30 = client.post(
+        "/api/paint-by-numbers/generate?num_colors=30&simplicity=20",
+        files={"file": ("church.jpg", raw, "image/jpeg")},
+    )
+    assert res30.status_code == 200, res30.text
+    p30 = res30.json()
+    assert 22 <= len(p30["palette"]) <= 30, f"Expected rich 22..30 palette, got {len(p30['palette'])}"
+
+    res31 = client.post(
+        "/api/paint-by-numbers/generate?num_colors=31&simplicity=20",
+        files={"file": ("church.jpg", raw, "image/jpeg")},
+    )
+    assert res31.status_code == 422

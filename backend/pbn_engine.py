@@ -235,13 +235,20 @@ def _select_gamut_wheel_palette(
     H = (np.degrees(np.arctan2(b, a)) + 360.0) % 360.0
     n_s = float(len(s))
 
+    # Keep <=16 behaviour identical; refine wheel granularity when user requests 17..30 mixes
+    fine_t = max(0.0, min(1.0, (num_colors - 16) / 14.0))
+    share_scale = 1.0 - 0.55 * fine_t
+    high_res_wheel = num_colors > 20
+
     bins: list[dict[str, Any]] = []
 
     def _add_bin(mask: np.ndarray, ring: str) -> None:
         cnt = int(mask.sum())
         share = cnt / n_s
-        min_share = 0.008 if ring == "neutral" else (0.007 if ring == "restrained" else 0.0045)
-        if cnt < 14 or share < min_share:
+        base_min = 0.008 if ring == "neutral" else (0.007 if ring == "restrained" else 0.0045)
+        min_share = base_min * share_scale
+        min_cnt = 10 if high_res_wheel else 14
+        if cnt < min_cnt or share < min_share:
             return
         bp = s[mask]
         bc = C[mask]
@@ -269,29 +276,46 @@ def _select_gamut_wheel_palette(
             }
         )
 
-    # Ring 1: True achromatic neutrals (C < 0.012) x 3 value bands
+    # Ring 1: True achromatic neutrals (C < 0.012)
     r1 = C < 0.012
-    for lo_L, hi_L in ((0.0, 0.36), (0.36, 0.66), (0.66, 1.01)):
+    r1_bands = (
+        ((0.0, 0.28), (0.28, 0.50), (0.50, 0.72), (0.72, 1.01))
+        if high_res_wheel
+        else ((0.0, 0.36), (0.36, 0.66), (0.66, 1.01))
+    )
+    for lo_L, hi_L in r1_bands:
         _add_bin(r1 & (L >= lo_L) & (L < hi_L), "neutral")
 
-    # Ring 2: Restrained / coloured greys (0.012 <= C < 0.058) x 6 painter's temperature sectors x 3 value bands
+    # Ring 2: Restrained / coloured greys (0.012 <= C < 0.058)
     # Separating cool slate-blue/violet from warm ochre/umber prevents them cancelling to dead grey!
     r2 = (C >= 0.012) & (C < 0.058)
-    for h0 in (330, 30, 90, 150, 210, 270):
-        h1 = (h0 + 60) % 360
+    r2_bands = (
+        ((0.0, 0.34), (0.34, 0.54), (0.54, 0.73), (0.73, 1.01))
+        if high_res_wheel
+        else ((0.0, 0.42), (0.42, 0.67), (0.67, 1.01))
+    )
+    r2_step = 30 if high_res_wheel else 60
+    r2_starts = range(0, 360, 30) if high_res_wheel else (330, 30, 90, 150, 210, 270)
+    for h0 in r2_starts:
+        h1 = (h0 + r2_step) % 360
         hm = r2 & ((H >= h0) | (H < h1) if h0 > h1 else (H >= h0) & (H < h1))
         if not hm.any():
             continue
-        for lo_L, hi_L in ((0.0, 0.42), (0.42, 0.67), (0.67, 1.01)):
+        for lo_L, hi_L in r2_bands:
             _add_bin(hm & (L >= lo_L) & (L < hi_L), "restrained")
 
-    # Ring 3: Vibrant chromatic (C >= 0.058) x 12 hue sectors (30 deg) x 3 value bands
+    # Ring 3: Vibrant chromatic (C >= 0.058) x 12 hue sectors (30 deg)
     r3 = C >= 0.058
+    r3_bands = (
+        ((0.0, 0.38), (0.38, 0.56), (0.56, 0.74), (0.74, 1.01))
+        if high_res_wheel
+        else ((0.0, 0.46), (0.46, 0.69), (0.69, 1.01))
+    )
     for h0 in range(0, 360, 30):
         hm = r3 & (H >= h0) & (H < h0 + 30)
         if not hm.any():
             continue
-        for lo_L, hi_L in ((0.0, 0.46), (0.46, 0.69), (0.69, 1.01)):
+        for lo_L, hi_L in r3_bands:
             _add_bin(hm & (L >= lo_L) & (L < hi_L), "vibrant")
 
     if len(bins) <= num_colors:
@@ -324,7 +348,9 @@ def _select_gamut_wheel_palette(
 
     cur_d = d_mat[:, chosen].min(axis=1) if chosen else np.full(len(bins), 10.0, dtype=np.float64)
     cur_raw_d = raw_d[:, chosen].min(axis=1) if chosen else np.full(len(bins), 10.0, dtype=np.float64)
-    min_sep = 0.13
+    min_sep = 0.13 - 0.045 * fine_t
+    min_raw_sep = 0.075 - 0.030 * fine_t
+    hue_family_cap = 2 if num_colors <= 18 else (3 if num_colors <= 24 else 4)
 
     # Facility-Location Greedy Selection: each added swatch maximizes total weighted error reduction
     # across all bins while enforcing distinct-mix spacing and per-hue-family diversity!
@@ -334,7 +360,7 @@ def _select_gamut_wheel_palette(
         gains[chosen] = -1.0
 
         if chosen:
-            too_close = (cur_d < min_sep) | (cur_raw_d < 0.075)
+            too_close = (cur_d < min_sep) | (cur_raw_d < min_raw_sep)
             penalty = np.ones(len(bins), dtype=np.float64)
 
             for i in range(len(bins)):
@@ -348,9 +374,9 @@ def _select_gamut_wheel_palette(
                     continue
                 min_dL = min(dL_mat[i, c] for c in same_hue_chosen)
                 min_dC = min(dC_mat[i, c] for c in same_hue_chosen)
-                if len(same_hue_chosen) >= 2:
+                if len(same_hue_chosen) >= hue_family_cap:
                     penalty[i] = 0.03
-                elif min_dL < 0.12 and min_dC < 0.055:
+                elif min_dL < (0.12 - 0.04 * fine_t) and min_dC < (0.055 - 0.02 * fine_t):
                     too_close[i] = True
                 elif min_dL < 0.10:
                     penalty[i] = 0.40
@@ -536,7 +562,7 @@ def generate_paint_by_numbers(
 ) -> PbnResult:
     """Run Painter's Gamut-Extrema Hue Wheel + OKLab RAG + Vibrant Rescue PBN extraction."""
     t0 = time.perf_counter()
-    num_colors = max(4, min(24, int(num_colors)))
+    num_colors = max(4, min(30, int(num_colors)))
     simplicity = max(0, min(100, int(simplicity)))
 
     ld_engine = get_line_drawing_engine(models_dir)

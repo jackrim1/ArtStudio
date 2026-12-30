@@ -16,7 +16,7 @@ async def create_paint_by_numbers(
     settings: Annotated[Settings, Depends(get_settings)],
     file: UploadFile = File(...),
     line_drawing: UploadFile | None = File(default=None),
-    num_colors: int = Query(default=10, ge=4, le=24),
+    num_colors: int = Query(default=10, ge=4, le=30),
     simplicity: int = Query(default=55, ge=0, le=100),
     subject_prompt: str = Query(default="", max_length=300),
 ) -> dict[str, Any]:
