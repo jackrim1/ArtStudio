@@ -1,30 +1,34 @@
 """
-Paint-by-Numbers Engine — Approach 2 (Branch: exp/pbn-oklab-rag):
-Painterly OKLab SLIC Superpixels + Edge-Guided Ward Hierarchical RAG Merge Tree +
-Form-Level Palette Grouping.
+Paint-by-Numbers Engine — Vibrancy Branch B (exp/pbn-vib-gamut-extrema):
+Painter's Hue-Value Wheel Gamut-Extrema Palette + OKLab SLIC/Ward RAG + Vibrant Accent Rescue.
 
-Unlike Approach 1 (colour-first pixel quantization + edge-snapped watershed), Approach 2
-works **form-first** like an oil painter blocking in big shapes before assigning mixes:
-  1. Reuse cached working artwork RGB, TEED soft edge map, and optional subject mask.
-  2. Smooth impasto chatter gently in RGB/OKLab (preserving crisp structural planes).
-  3. Partition directly in perceptual OKLab via compact SLIC superpixels (~450-650 organic
-     brushstroke-sized tiles) — prevents thin branches from shattering skies into jagged veins.
-  4. Build an Edge-Guided Region Adjacency Graph (RAG) recording shared border length and
-     mean user-line / TEED edge barrier between every adjacent tile pair.
-  5. Run a fast Ward-weighted hierarchical merge tree (WardArea * OKLab_dE^2 * LineBarrier)
-     bottom-up until only the big readable painterly forms remain (~45-120 forms driven by
-     `simplicity`), automatically absorbing leaves/twigs/specks BEFORE palette assignment.
-  6. Adjudicate N common-sense distinct colours across the merged major forms in OKLab,
-     unifying adjacent forms of the same colour, polishing borders gently, and labeling via
-     Pole of Inaccessibility.
+Unlike Branch A (explicit 60/40 Main-vs-Spark budget split), Branch B avoids K-Means
+centroid grey-collapse mathematically via a painter's colour wheel + farthest-point gamut
+sampling + coherent vibrant pixel rescue:
+  1. Decompose the painting into big sculptural forms with chroma-aware OKLab SLIC +
+     Edge-Guided Ward RAG (same ~200ms core).
+  2. Bin clean original pixels into a Painter's Colour Wheel:
+       - Neutral column (C < 0.032) x 4 value bands (Deep Dark / Dark Mid / Light Mid / High Light)
+       - 12 Hue sectors (30 deg each) x 3 value bands (Dark / Mid / Light)
+     Each populated bin stores its true un-muddied paint colour (median L/Hue, p75 Chroma).
+  3. Select K swatches via Area-Tempered Farthest-Point Gamut Sampling in OKLab:
+       - Automatically spans dark -> light values AND hits the extreme vibrant corners of the
+         painting's gamut (sunlit pink, cold winter blue, deep terracotta, vivid olive/gold)
+         without wasting 3-4 slots on near-identical sky blues or dull greys!
+  4. Assign RAG forms to their closest gamut swatch, THEN run a clean Vibrant Accent Rescue
+     pass that promotes coherent high-chroma patches peeking through branches (e.g., pink wall
+     behind winter twigs, narrow pink centre building) to their matching vibrant swatch.
+  5. Spark-protected facet cleanup + clean-core swatch calibration (`chroma_percentile=76`).
 """
 
 from __future__ import annotations
 
 import heapq
+import math
 import time
 from collections import defaultdict
 from pathlib import Path
+from typing import Any
 
 import cv2
 import numpy as np
@@ -33,7 +37,6 @@ from skimage.segmentation import slic
 from backend.line_drawing_engine import get_line_drawing_engine
 from backend.pbn_common import (
     PbnResult,
-    adjudicate_distinct_palette,
     build_valid_mask,
     decode_line_drawing_barrier,
     finalize_pbn_result,
@@ -42,33 +45,27 @@ from backend.pbn_common import (
     srgb_to_oklab,
 )
 
-ENGINE_NAME = "oklab-rag"
+ENGINE_NAME = "rag-gamut-extrema"
 
 
-def _build_edge_guided_rag_and_merge(
+def _build_chroma_aware_rag_and_merge(
     sp_labels: np.ndarray,
     lab_img: np.ndarray,
+    orig_lab: np.ndarray,
     line_barrier: np.ndarray,
     valid_mask: np.ndarray,
     target_forms: int,
 ) -> tuple[np.ndarray, list[int], np.ndarray, np.ndarray]:
-    """
-    Build a Region Adjacency Graph over superpixels inside valid_mask and merge bottom-up
-    using Ward area * OKLab perceptual distance * line-drawing barrier until `target_forms`
-    major painterly masses remain.
-    """
-    h, w = sp_labels.shape
+    """Build Edge + Chroma-Barrier RAG over OKLab superpixels and merge bottom-up via Ward cost."""
     max_sp = int(sp_labels.max())
-
-    # Vectorized per-superpixel statistics inside valid_mask
     flat_sp = sp_labels[valid_mask]
     flat_lab = lab_img[valid_mask]
+
     counts = np.bincount(flat_sp, minlength=max_sp + 1).astype(np.float64)
     sum_L = np.bincount(flat_sp, weights=flat_lab[:, 0], minlength=max_sp + 1)
     sum_a = np.bincount(flat_sp, weights=flat_lab[:, 1], minlength=max_sp + 1)
     sum_b = np.bincount(flat_sp, weights=flat_lab[:, 2], minlength=max_sp + 1)
 
-    # Extract all 4-connected inter-superpixel border pixels + their line barrier strength
     edge_len: dict[tuple[int, int], int] = defaultdict(int)
     edge_bar: dict[tuple[int, int], float] = defaultdict(float)
 
@@ -81,24 +78,28 @@ def _build_edge_guided_rag_and_merge(
         lo = np.minimum(u, v)
         hi = np.maximum(u, v)
         bars = bar_arr[diff]
-        # Pack (lo, hi) into int64 key for vectorized bincount/unique aggregation
         keys = lo.astype(np.int64) * (max_sp + 1) + hi.astype(np.int64)
         uniq_k, inv, cnts = np.unique(keys, return_inverse=True, return_counts=True)
         bar_sums = np.bincount(inv, weights=bars, minlength=len(uniq_k))
         for k_val, cnt, bsum in zip(uniq_k, cnts, bar_sums):
-            i_u = int(k_val // (max_sp + 1))
-            i_v = int(k_val % (max_sp + 1))
-            pair = (i_u, i_v)
+            pair = (int(k_val // (max_sp + 1)), int(k_val % (max_sp + 1)))
             edge_len[pair] += int(cnt)
             edge_bar[pair] += float(bsum)
 
     bar_dil = cv2.dilate(line_barrier.astype(np.float32), np.ones((3, 3), np.uint8))
-    vm_h = valid_mask[:, :-1] & valid_mask[:, 1:]
-    _accum_pairs(sp_labels[:, :-1], sp_labels[:, 1:], np.maximum(bar_dil[:, :-1], bar_dil[:, 1:]), vm_h)
-    vm_v = valid_mask[:-1, :] & valid_mask[1:, :]
-    _accum_pairs(sp_labels[:-1, :], sp_labels[1:, :], np.maximum(bar_dil[:-1, :], bar_dil[1:, :]), vm_v)
+    _accum_pairs(
+        sp_labels[:, :-1],
+        sp_labels[:, 1:],
+        np.maximum(bar_dil[:, :-1], bar_dil[:, 1:]),
+        valid_mask[:, :-1] & valid_mask[:, 1:],
+    )
+    _accum_pairs(
+        sp_labels[:-1, :],
+        sp_labels[1:, :],
+        np.maximum(bar_dil[:-1, :], bar_dil[1:, :]),
+        valid_mask[:-1, :] & valid_mask[1:, :],
+    )
 
-    # Disjoint-set union & adjacency tracking for fast lazy-heap Ward merging
     active = {int(i) for i in np.where(counts > 0)[0]}
     parent = {i: i for i in active}
     node_area = {i: float(counts[i]) for i in active}
@@ -118,21 +119,19 @@ def _build_edge_guided_rag_and_merge(
         return x
 
     def merge_cost(u: int, v: int) -> float:
-        au = node_area[u]
-        av = node_area[v]
-        mu = node_sum[u] / au
-        mv = node_sum[v] / av
+        au, av = node_area[u], node_area[v]
+        mu, mv = node_sum[u] / au, node_sum[v] / av
         dL = mu[0] - mv[0]
         da = mu[1] - mv[1]
         db = mu[2] - mv[2]
-        # Strong perceptual colour + value distance
-        color_d2 = dL * dL + 2.6 * (da * da + db * db)
+        color_d2 = dL * dL + 4.2 * (da * da + db * db)
+        cu = math.hypot(mu[1], mu[2])
+        cv_ = math.hypot(mv[1], mv[2])
+        chroma_barrier = 1.0 + 26.0 * ((cu - cv_) ** 2)
         ward = (au * av) / (au + av)
         ln, bs = adj[u][v]
-        mean_bar = bs / max(1.0, ln)
-        # Strong line barrier respects user's line drawing while open edges (mean_bar ~ 0) merge freely
-        bar_factor = 1.0 + 2.8 * mean_bar
-        return float(ward * (color_d2 + 1e-5) * bar_factor)
+        bar_factor = 1.0 + 2.6 * (bs / max(1.0, ln))
+        return float(ward * (color_d2 + 1e-5) * chroma_barrier * bar_factor)
 
     heap: list[tuple[float, int, int]] = []
     for u in active:
@@ -140,25 +139,20 @@ def _build_edge_guided_rag_and_merge(
             if u < v:
                 heapq.heappush(heap, (merge_cost(u, v), u, v))
 
-    alive_count = len(active)
     alive = set(active)
+    alive_count = len(alive)
 
     while alive_count > target_forms and heap:
         cost, u, v = heapq.heappop(heap)
-        if u not in alive or v not in alive:
+        if u not in alive or v not in alive or v not in adj[u]:
             continue
-        if v not in adj[u]:
-            continue
-        # Verify lazy heap entry isn't stale
         cur_cost = merge_cost(u, v)
         if abs(cur_cost - cost) > 1e-6 * max(1.0, cur_cost):
             heapq.heappush(heap, (cur_cost, u, v))
             continue
 
-        # Merge smaller node into larger node u
         if node_area[u] < node_area[v]:
             u, v = v, u
-
         parent[v] = u
         alive.remove(v)
         alive_count -= 1
@@ -180,11 +174,9 @@ def _build_edge_guided_rag_and_merge(
                 adj[nb][u] = [ln, bs]
         del adj[v]
 
-        # Push updated merge costs for all neighbours of merged form u
         for nb in adj[u]:
             heapq.heappush(heap, (merge_cost(u, nb), min(u, nb), max(u, nb)))
 
-    # Relabel superpixels -> surviving merged painterly form IDs (1..F)
     surviving = sorted(alive)
     sp_to_form = np.zeros(max_sp + 1, dtype=np.int32)
     root_to_fid = {root: idx for idx, root in enumerate(surviving, start=1)}
@@ -194,9 +186,194 @@ def _build_edge_guided_rag_and_merge(
     form_map = sp_to_form[sp_labels]
     form_map[~valid_mask] = 0
 
-    form_labs = np.stack([node_sum[r] / node_area[r] for r in surviving], axis=0).astype(np.float32)
-    form_areas = np.array([node_area[r] for r in surviving], dtype=np.float64)
-    return form_map, list(range(1, len(surviving) + 1)), form_labs, form_areas
+    # Chroma-weighted form representation prevents twigs/mortar from dragging forms to grey
+    n_forms = len(surviving)
+    flat_fm = form_map[valid_mask]
+    flat_orig = orig_lab[valid_mask]
+    flat_c = np.hypot(flat_orig[:, 1], flat_orig[:, 2])
+    pix_w = 1.0 + 16.0 * (flat_c ** 2)
+
+    f_area = np.bincount(flat_fm, minlength=n_forms + 1).astype(np.float64)
+    f_wsum = np.bincount(flat_fm, weights=pix_w, minlength=n_forms + 1) + 1e-8
+    f_L = np.bincount(flat_fm, weights=flat_orig[:, 0] * pix_w, minlength=n_forms + 1) / f_wsum
+    f_a = np.bincount(flat_fm, weights=flat_orig[:, 1] * pix_w, minlength=n_forms + 1) / f_wsum
+    f_b = np.bincount(flat_fm, weights=flat_orig[:, 2] * pix_w, minlength=n_forms + 1) / f_wsum
+
+    form_areas = f_area[1:]
+    form_labs = np.stack([f_L[1:], f_a[1:], f_b[1:]], axis=-1).astype(np.float32)
+    return form_map, list(range(1, n_forms + 1)), form_labs, form_areas
+
+
+def _select_gamut_wheel_palette(
+    orig_lab: np.ndarray,
+    valid_mask: np.ndarray,
+    num_colors: int,
+) -> np.ndarray:
+    """
+    Build a Painter's Hue-Value Wheel from clean pixels and pick K maximally distinct,
+    vibrancy-faithful swatches via Area-Tempered Farthest-Point Gamut Sampling in OKLab.
+    """
+    pts = orig_lab[valid_mask]
+    n_tot = len(pts)
+    if n_tot == 0:
+        return np.zeros((0, 3), dtype=np.float32)
+
+    # Subsample cleanly to ~20,000 pixels for fast (<15ms) wheel binning
+    step = max(1, n_tot // 20000)
+    s = pts[::step]
+    L = s[:, 0]
+    a = s[:, 1]
+    b = s[:, 2]
+    C = np.hypot(a, b)
+    H = (np.degrees(np.arctan2(b, a)) + 360.0) % 360.0
+    n_s = float(len(s))
+
+    bins: list[dict[str, Any]] = []
+
+    def _add_bin(mask: np.ndarray, is_neutral: bool) -> None:
+        cnt = int(mask.sum())
+        share = cnt / n_s
+        min_share = 0.008 if is_neutral else 0.0045
+        if cnt < 12 or share < min_share:
+            return
+        bp = s[mask]
+        bc = C[mask]
+        L_med = float(np.median(bp[:, 0]))
+        if is_neutral:
+            rep = np.median(bp, axis=0).astype(np.float32)
+        else:
+            # Anchor chromatic wheel bin at its true clean paint chroma (75th percentile)
+            c_hi = float(np.percentile(bc, 75.0))
+            w = np.maximum(bc, 1e-4)
+            ma = float(np.sum(bp[:, 1] * w) / np.sum(w))
+            mb = float(np.sum(bp[:, 2] * w) / np.sum(w))
+            hn = math.hypot(ma, mb) + 1e-6
+            rep = np.array([L_med, ma / hn * c_hi, mb / hn * c_hi], dtype=np.float32)
+        bins.append(
+            {
+                "lab": rep,
+                "share": share,
+                "chroma": float(math.hypot(float(rep[1]), float(rep[2]))),
+                "L": float(rep[0]),
+                "neutral": is_neutral,
+            }
+        )
+
+    # Neutral column (C < 0.032) x 4 value bands
+    neu = C < 0.032
+    for lo_L, hi_L in ((0.0, 0.34), (0.34, 0.54), (0.54, 0.72), (0.72, 1.01)):
+        _add_bin(neu & (L >= lo_L) & (L < hi_L), is_neutral=True)
+
+    # Chromatic wheel: 12 hue sectors (30 deg) x 3 value bands (Dark / Mid / Light)
+    chro = ~neu
+    for h0 in range(0, 360, 30):
+        hm = chro & (H >= h0) & (H < h0 + 30)
+        if not hm.any():
+            continue
+        for lo_L, hi_L in ((0.0, 0.46), (0.46, 0.69), (0.69, 1.01)):
+            _add_bin(hm & (L >= lo_L) & (L < hi_L), is_neutral=False)
+
+    if len(bins) <= num_colors:
+        return np.stack([bn["lab"] for bn in bins], axis=0).astype(np.float32)
+
+    scale = np.array([1.0, math.sqrt(3.0), math.sqrt(3.0)], dtype=np.float32)
+    b_labs = np.stack([bn["lab"] for bn in bins], axis=0)
+    b_scaled = b_labs * scale[None, :]
+    b_shares = np.array([bn["share"] for bn in bins], dtype=np.float64)
+    b_chromas = np.array([bn["chroma"] for bn in bins], dtype=np.float64)
+    b_L = np.array([bn["L"] for bn in bins], dtype=np.float64)
+
+    # Seed 1: Largest structural bin (main sky / canopy / ground anchor)
+    chosen = [int(np.argmax(b_shares))]
+
+    # Seed 2: Darkest substantial anchor (ensures deep value floor is always represented)
+    dark_cands = [i for i in range(len(bins)) if i != chosen[0] and b_L[i] < 0.40 and b_shares[i] >= 0.010]
+    if dark_cands:
+        chosen.append(min(dark_cands, key=lambda i: b_L[i]))
+
+    # Remaining seeds 3..K: Area-Tempered Farthest-Point Gamut Sampling in OKLab
+    # Automatically hits luminous pink, cold blue, deep terracotta, vivid olive/gold AND
+    # skips redundant near-duplicate sky blues or muddy greys!
+    while len(chosen) < num_colors:
+        chosen_s = b_scaled[chosen]
+        d_mat = np.sqrt(np.sum((b_scaled[:, None, :] - chosen_s[None, :, :]) ** 2, axis=2))
+        min_d = d_mat.min(axis=1)
+        min_d[chosen] = -1.0
+
+        # Strong vibrancy preference tempered by sublinear area share (share^0.28)
+        scores = min_d * np.power(np.maximum(b_shares, 1e-4), 0.28) * (1.0 + 6.5 * b_chromas)
+        nxt = int(np.argmax(scores))
+        if min_d[nxt] <= 0.0:
+            break
+        chosen.append(nxt)
+
+    return b_labs[chosen].astype(np.float32)
+
+
+def _rescue_vibrant_patches(
+    color_map: np.ndarray,
+    orig_lab: np.ndarray,
+    centers_lab: np.ndarray,
+    valid_mask: np.ndarray,
+    min_patch_px: int,
+) -> np.ndarray:
+    """
+    Rescue coherent high-chroma focal areas that were blurred into a dull neighbour form
+    (e.g., glowing pink wall peeking between winter branches, or narrow pink centre terrace).
+    """
+    if len(centers_lab) == 0:
+        return color_map
+
+    c_chromas = np.hypot(centers_lab[:, 1], centers_lab[:, 2])
+    vib_swatch_idxs = np.where(c_chromas >= 0.058)[0]
+    if len(vib_swatch_idxs) == 0:
+        return color_map
+
+    h, w = color_map.shape
+    orig_c = np.hypot(orig_lab[..., 1], orig_lab[..., 2])
+    # Only inspect genuinely vibrant original pixels
+    cand_pix = valid_mask & (orig_c >= 0.068)
+    if not cand_pix.any():
+        return color_map
+
+    scale = np.array([1.0, math.sqrt(3.2), math.sqrt(3.2)], dtype=np.float32)
+    cen_s = centers_lab * scale[None, :]
+    vib_cen_s = cen_s[vib_swatch_idxs]
+
+    ys, xs = np.where(cand_pix)
+    pts_s = orig_lab[ys, xs] * scale[None, :]
+    cur_c = color_map[ys, xs].astype(np.int32) - 1
+    valid_cur = cur_c >= 0
+
+    # Distance to currently assigned swatch vs closest vibrant swatch
+    cur_cen_s = cen_s[np.clip(cur_c, 0, len(cen_s) - 1)]
+    d_cur = np.sqrt(np.sum((pts_s - cur_cen_s) ** 2, axis=1))
+
+    d_vib_mat = np.sqrt(np.sum((pts_s[:, None, :] - vib_cen_s[None, :, :]) ** 2, axis=2))
+    best_vib_local = np.argmin(d_vib_mat, axis=1)
+    d_vib = d_vib_mat[np.arange(len(ys)), best_vib_local]
+    best_vib_global = vib_swatch_idxs[best_vib_local] + 1
+
+    # Promote pixels where the vibrant swatch is a dramatically truer match (by >= 0.048)
+    improve = valid_cur & (best_vib_global != (cur_c + 1)) & ((d_cur - d_vib) >= 0.048)
+    if not improve.any():
+        return color_map
+
+    out = color_map.copy()
+    open_k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+    for sw_id in (vib_swatch_idxs + 1):
+        sel = improve & (best_vib_global == sw_id)
+        if not sel.any():
+            continue
+        mask = np.zeros((h, w), dtype=np.uint8)
+        mask[ys[sel], xs[sel]] = 255
+        # Remove isolated 1-2px noise; keep only coherent brush-sized vibrant strokes!
+        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, open_k)
+        n_cc, cc_lbl, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=4)
+        for i in range(1, n_cc):
+            if int(stats[i, cv2.CC_STAT_AREA]) >= min_patch_px:
+                out[cc_lbl == i] = int(sw_id)
+    return out
 
 
 def generate_paint_by_numbers(
@@ -208,7 +385,7 @@ def generate_paint_by_numbers(
     simplicity: int = 55,
     subject_prompt: str = "",
 ) -> PbnResult:
-    """Run Painterly OKLab SLIC + Edge-Guided Ward RAG Paint-by-Numbers extraction."""
+    """Run Painter's Gamut-Extrema Hue Wheel + OKLab RAG + Vibrant Rescue PBN extraction."""
     t0 = time.perf_counter()
     num_colors = max(4, min(24, int(num_colors)))
     simplicity = max(0, min(100, int(simplicity)))
@@ -227,15 +404,14 @@ def generate_paint_by_numbers(
     else:
         line_guide = teed_norm
 
-    # 1. Gentle chroma-preserving bilateral smooth in RGB -> convert to OKLab
-    med = cv2.medianBlur(rgb, 3)
-    sigma_c = float(22.0 + (simplicity / 100.0) * 22.0)
-    sigma_s = float(18.0 + (simplicity / 100.0) * 20.0)
-    smooth_rgb = cv2.bilateralFilter(med, d=7, sigmaColor=sigma_c, sigmaSpace=sigma_s)
+    # 1. Light chroma-preserving bilateral smooth
+    sigma_c = float(18.0 + (simplicity / 100.0) * 18.0)
+    sigma_s = float(14.0 + (simplicity / 100.0) * 14.0)
+    smooth_rgb = cv2.bilateralFilter(rgb, d=5, sigmaColor=sigma_c, sigmaSpace=sigma_s)
     smooth_lab = srgb_to_oklab(smooth_rgb)
+    orig_lab = srgb_to_oklab(rgb)
 
-    # 2. Native OKLab SLIC superpixels (compact organic brush tiles, weighted for hue sensitivity)
-    # Run SLIC at <=512px for crisp speed (~160ms) then nearest-upsample cleanly to working res
+    # 2. High-chroma OKLab SLIC superpixels
     slic_scale = min(1.0, 512.0 / float(max(h, w)))
     if slic_scale < 1.0:
         sw, sh = max(32, int(round(w * slic_scale))), max(32, int(round(h * slic_scale)))
@@ -243,35 +419,31 @@ def generate_paint_by_numbers(
     else:
         lab_small = smooth_lab
 
-    # Scale chroma channels slightly so SLIC respects warm-vs-cool borders at equal luminance
     slic_input = np.stack(
-        [lab_small[..., 0], lab_small[..., 1] * 1.8, lab_small[..., 2] * 1.8], axis=-1
+        [lab_small[..., 0], lab_small[..., 1] * 2.2, lab_small[..., 2] * 2.2], axis=-1
     )
-    n_segments = int(round(680 - (simplicity / 100.0) * 240))  # 680 (detail) -> 440 (simple)
+    n_segments = int(round(760 - (simplicity / 100.0) * 260))
     sp_small = slic(
         slic_input,
         n_segments=n_segments,
         compactness=0.14,
-        sigma=0.6,
+        sigma=0.5,
         channel_axis=-1,
         convert2lab=False,
         start_label=1,
         enforce_connectivity=True,
     ).astype(np.int32)
 
-    if slic_scale < 1.0:
-        sp_labels = cv2.resize(sp_small, (w, h), interpolation=cv2.INTER_NEAREST).astype(np.int32)
-    else:
-        sp_labels = sp_small
-
-    # 3. Edge-Guided Ward Hierarchical RAG Merge Tree -> coherent painterly forms
-    # Simplicity=0 -> ~145 forms; Simplicity=55 -> ~80 forms; Simplicity=100 -> ~26 big forms
-    target_forms = max(
-        num_colors + 4,
-        int(round(145 - (simplicity / 100.0) * 119)),
+    sp_labels = (
+        cv2.resize(sp_small, (w, h), interpolation=cv2.INTER_NEAREST).astype(np.int32)
+        if slic_scale < 1.0
+        else sp_small
     )
-    form_map, form_ids, form_labs, form_areas = _build_edge_guided_rag_and_merge(
-        sp_labels, smooth_lab, line_guide, valid_mask, target_forms=target_forms
+
+    # 3. Edge + Chroma-Barrier Ward RAG -> coherent painterly forms
+    target_forms = max(num_colors + 6, int(round(155 - (simplicity / 100.0) * 124)))
+    form_map, form_ids, form_labs, _ = _build_chroma_aware_rag_and_merge(
+        sp_labels, smooth_lab, orig_lab, line_guide, valid_mask, target_forms=target_forms
     )
 
     if len(form_ids) == 0:
@@ -285,10 +457,15 @@ def generate_paint_by_numbers(
             elapsed_ms=int(round((time.perf_counter() - t0) * 1000)),
         )
 
-    # 4. Form-level common-sense distinct palette adjudication in OKLab
-    centers_lab, assignments = adjudicate_distinct_palette(
-        form_labs, form_areas, num_colors, chroma_metric_weight=1.9
-    )
+    # 4. Painter's Hue-Value Wheel Gamut-Extrema Palette Selection (directly from clean pixels!)
+    centers_lab = _select_gamut_wheel_palette(orig_lab, valid_mask, num_colors)
+
+    # Assign each RAG form to its closest gamut swatch using strong hue fidelity
+    scale = np.array([1.0, math.sqrt(3.2), math.sqrt(3.2)], dtype=np.float32)
+    pts_s = form_labs * scale[None, :]
+    cen_s = centers_lab * scale[None, :]
+    d2 = np.sum((pts_s[:, None, :] - cen_s[None, :, :]) ** 2, axis=2)
+    assignments = np.argmin(d2, axis=1).astype(np.int32)
 
     fid_to_color = np.zeros(len(form_ids) + 1, dtype=np.uint8)
     for fid, ci in zip(form_ids, assignments):
@@ -296,11 +473,16 @@ def generate_paint_by_numbers(
     color_map = fid_to_color[form_map]
     color_map[~valid_mask] = 0
 
-    # 5. Light boundary polish + sliver cleanup (much lighter than Approach 1 since Ward RAG
-    # already merged micro-specks into cohesive painterly forms!)
+    # 5. Coherent Vibrant Accent Rescue (recovers vivid focal planes even behind branches!)
     total_valid = max(1, int(valid_mask.sum()))
-    min_area_px = max(32, int(round(total_valid * (0.00025 + 0.0028 * ((simplicity / 100.0) ** 1.5)))))
-    color_map = majority_smooth_labels(color_map, valid_mask, radius=2 if simplicity >= 35 else 1)
+    rescue_min_px = max(48, int(round(total_valid * (0.0005 + 0.0014 * (simplicity / 100.0)))))
+    color_map = _rescue_vibrant_patches(
+        color_map, orig_lab, centers_lab, valid_mask, min_patch_px=rescue_min_px
+    )
+
+    # 6. Gentle boundary polish + spark-protected facet cleanup
+    min_area_px = max(32, int(round(total_valid * (0.00025 + 0.0032 * ((simplicity / 100.0) ** 1.5)))))
+    color_map = majority_smooth_labels(color_map, valid_mask, radius=2 if simplicity >= 40 else 1)
     color_map = reduce_small_facets(
         color_map,
         centers_lab,
@@ -309,6 +491,8 @@ def generate_paint_by_numbers(
         min_area_px=min_area_px,
         min_radius_px=1.6 + 1.4 * (simplicity / 100.0),
         passes=2,
+        spark_chroma_threshold=0.058,
+        spark_area_scale=0.38,
     )
 
     elapsed_ms = int(round((time.perf_counter() - t0) * 1000))
@@ -319,4 +503,5 @@ def generate_paint_by_numbers(
         valid_mask=valid_mask,
         line_barrier=user_line if user_line is not None else teed_norm,
         elapsed_ms=elapsed_ms,
+        chroma_percentile=76.0,
     )
