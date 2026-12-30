@@ -1534,7 +1534,7 @@ export function createPaintMixerController({ mountEl }) {
           </label>
           <label class="mx-slider-row">
             <span>Manual Clutch Drop <strong class="mono" id="mx-opt3-clutch-val">${Number(clutchVal).toFixed(1)} mm</strong></span>
-            <input id="mx-opt3-clutch-slider" type="range" min="0" max="10" step="0.2" value="${Number(clutchVal).toFixed(1)}" />
+            <input id="mx-opt3-clutch-slider" type="range" min="0" max="17" step="0.2" value="${Number(clutchVal).toFixed(1)}" />
           </label>
         </div>
         <div class="mx-opt3-compare-strip tiny">

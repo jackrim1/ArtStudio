@@ -26,26 +26,26 @@ export const OPT3_ANIM_STAGES = [
     camera: 'bearing',
     focusParts: ['drum', 'bearing', 'belt_drive', 'motor2', 'stop2'],
     summary: 'MOTOR 2 turns the 6:1 GT2 belt beneath the nozzle plane, spinning the wire-free drum from 120° until Slot 1’s homing fin triggers STOP2 at front 6 o’clock.',
-    mechanical: 'Upper clutch teeth stay lifted +10 mm clear (STOP3 lit). The GT2 belt sits at y=41..47 mm — 9 mm below the conical tips so nothing snags during 360° spin.',
+    mechanical: 'Upper clutch teeth stay lifted +8 mm clear above the y=344 mm crests (STOP3 lit). The GT2 belt sits at y=41..47 mm — 9 mm below the conical tips so nothing snags during 360° spin.',
   },
   {
     id: 'drop_clutch',
     num: 2,
     duration: 2.0,
-    label: 'Drop Clutch & V-Fork Lock (−10 mm)',
+    label: 'Drop Clutch & V-Fork Lock (−17 mm)',
     camera: 'clutch',
     focusParts: ['motor3', 'vfork', 'bendix_spring', 'clutch_head'],
-    summary: 'MOTOR 3 drives the short drop-slide −10 mm downward. The stationary V-fork enters the upper ring notch 2 mm before the 45° clutch teeth meet.',
-    mechanical: 'If Tip-on-Tip Spring Test is ON, the teeth arrest crest-on-crest and visibly compress the helical Bendix spring 6 mm instead of stalling MOTOR 3!',
+    summary: 'MOTOR 3 drives the short drop-slide −17 mm downward (8 mm air gap + 9 mm full jaw interlock). The stationary V-fork enters the upper ring notch 2 mm before the beveled clutch jaws meet.',
+    mechanical: 'If Tip-on-Tip Spring Test is ON, the teeth arrest crest-on-crest at 8 mm and compress the helical Bendix spring 9 mm safely instead of stalling MOTOR 3!',
   },
   {
     id: 'prime_engage',
     num: 3,
-    duration: 1.7,
+    duration: 1.9,
     label: 'Spring Snap & Prime (+0.8 mm)',
     camera: 'clutch',
     focusParts: ['motor1', 'bendix_spring', 'clutch_head', 'leadscrew'],
-    summary: 'MOTOR 1 turns gently (~20°): any tip-on-tip landing snaps straight into full valley lock via the Bendix spring, then advances +0.8 mm to pressurize the oil paint.',
+    summary: 'With both 3-jaw halves interlocked 9 mm deep, MOTOR 1 drives the lower teal hub and TR8×2 screw together (+0.8 mm prime). With Tip-on-Tip ON, the upper jaw first turns 60° so the spring snaps it down into the valleys.',
     mechanical: 'Toggle "Put Cap On CH1" to see forgotten-cap protection: TMC2209 StallGuard halts MOTOR 1 instantly and relieves pressure before anything breaks.',
   },
   {
@@ -82,10 +82,10 @@ export const OPT3_ANIM_STAGES = [
     id: 'lift_clutch',
     num: 7,
     duration: 1.8,
-    label: 'Lift Clutch (+10 mm) — Self-Locked',
+    label: 'Lift Clutch (+17 mm) — Self-Locked',
     camera: 'clutch',
     focusParts: ['motor3', 'clutch_head', 'thrust'],
-    summary: 'MOTOR 3 raises the overhead socket back +10 mm until STOP3 triggers. Completely disconnected, the TR8×2 screw keeps the syringe locked at its exact fill height.',
+    summary: 'MOTOR 3 raises the overhead socket back +17 mm (8 mm above y=344 mm crests) until STOP3 triggers. Completely disconnected, the TR8×2 screw keeps the lower teal clutch and plunger frozen.',
     mechanical: 'Notice the flat top plane: even when CH1 is 25% full and ghost Slots 2–6 are 40–90% full, ALL 6 top drive heads stay flush at y=344 mm forever.',
   },
   {
@@ -108,8 +108,8 @@ export const OPT3_LIMITATIONS = [
     camera: 'clutch',
     highlight: ['bendix_spring', 'clutch_head', 'motor1'],
     animHint: 'tipOnTip',
-    problem: 'If two 3-tooth PETG dog-clutch crowns stop point-to-point during the 10 mm drop, a rigid shaft jams MOTOR 3 or grinds the printed tooth tips.',
-    fix: '45° pointed teeth ride on a telescoping Bendix helical coil spring (visible in 3D). If crests touch, the spring compresses 6 mm safely; the moment MOTOR 1 rotates ~20°, the socket snaps smoothly down into full lock.',
+    problem: 'If two 3-tooth PETG dog-clutch crowns stop point-to-point during the 17 mm drop, a rigid shaft jams MOTOR 3 or grinds the printed tooth tips.',
+    fix: '45° beveled curved-sector jaws ride on a telescoping Bendix helical coil spring (visible in 3D). If crests touch at 8 mm, the spring compresses 9 mm safely; turning MOTOR 1 up to 60° snaps the blue jaws 9 mm deep into full lock.',
   },
   {
     id: 'belt_twist',
@@ -292,26 +292,26 @@ export const OPT3_PART_CATALOG = {
   },
   motor3: {
     name: 'MOTOR 3 — Short-Stroke Drop Slide (NEMA 17)',
-    spec: '10 mm vertical TR8×2 slide + twin 8 mm rods + STOP3 upper home switch',
-    role: 'Drops the overhead drill & V-fork just 10 mm to lock in, then lifts +10 mm clear to spin.',
+    spec: '17 mm vertical TR8×2 slide (8 mm air gap + 9 mm jaw interlock) + twin 8 mm rods + STOP3',
+    role: 'Drops the overhead drill & V-fork 17 mm to lock flank-to-flank, then lifts back +8 mm clear to spin.',
     limitationId: 'tip_on_tip',
   },
   stop3: {
     name: 'STOP3 Upper Clutch-Clearance Switch',
-    spec: 'Red PCB microswitch lighting green/red when socket is safely lifted +10 mm',
+    spec: 'Red PCB microswitch lighting green/red when socket is safely lifted +8 mm above crests',
     role: 'Hardware interlock confirming the upper socket is clear before MOTOR 2 rotates the drum.',
     limitationId: 'height_drift',
   },
   bendix_spring: {
     name: 'Telescoping Bendix Compression Spring',
-    spec: 'Stainless helical coil spring inside hex spline upper shaft (~8 mm travel)',
-    role: 'Absorbs tip-on-tip dog-clutch landings without stalling MOTOR 3; snaps socket down on first 20° turn.',
+    spec: 'Stainless helical coil spring on hex spline upper shaft (~9 mm travel)',
+    role: 'Absorbs tip-on-tip dog-clutch landings without stalling MOTOR 3; snaps jaws 9 mm deep on first turn.',
     limitationId: 'tip_on_tip',
   },
   clutch_head: {
-    name: '45° Beveled 3-Tooth Dog Clutch (“Blender Teeth”)',
-    spec: 'PETG teal lower head (fixed at y=344 mm crest) + blue mating upper socket',
-    role: 'Self-centers under gentle torque (~1 kg per tooth — above screw’s 4× mechanical advantage!).',
+    name: '3-Jaw Curved-Sector Dog Clutch (“Blender Teeth”)',
+    spec: 'PETG teal lower head (fixed at y=344 mm crest) + blue mating upper socket (9 mm interlock)',
+    role: 'Self-centers under gentle torque (~1 kg per jaw — above screw’s 4× mechanical advantage!). Both hubs carry chrome set-screw index markers.',
     limitationId: 'tip_on_tip',
   },
   vfork: {
@@ -616,36 +616,57 @@ function buildAnnularRingGeometry(outerR, innerR, height, withDetents = false, w
 }
 
 /**
- * 3-jaw beveled "blender-tooth" dog clutch puck (pointing +Y when flipped=false, -Y when flipped=true).
+ * Chunky interlocking 3-jaw curved-sector dog clutch puck (jaws point +Y when flipped=false, -Y when flipped=true).
+ * Includes a bright chrome set-screw index marker on the hub side so rotation reads unmistakably.
  */
-function buildDogClutchGroup({ matBase, matTeeth, radius = 15, hubHeight = 6, toothHeight = 10, flipped = false }) {
+function buildDogClutchGroup({ matBase, matTeeth, radius = 15.2, hubHeight = 6, toothHeight = 10, flipped = false }) {
   const g = new THREE.Group();
   const hub = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, hubHeight, 32), matBase);
-  hub.position.y = flipped ? hubHeight / 2 : hubHeight / 2;
+  hub.position.y = hubHeight / 2;
   hub.castShadow = true;
   g.add(hub);
 
-  // 3 wedge-shaped 45° chamfered teeth spaced 120° around the hub
-  const toothShape = new THREE.Shape();
-  toothShape.moveTo(-4.8, 0);
-  toothShape.lineTo(-1.8, toothHeight);
-  toothShape.lineTo(1.8, toothHeight);
-  toothShape.lineTo(4.8, 0);
-  toothShape.closePath();
-  const toothGeo = new THREE.ExtrudeGeometry(toothShape, { depth: 6.2, bevelEnabled: true, bevelThickness: 0.4, bevelSize: 0.4, bevelSegments: 1 });
-  toothGeo.translate(0, 0, -3.1);
+  // Chrome index grub-screw marker on the side of the hub (+X)
+  const indexPin = new THREE.Mesh(
+    new THREE.CylinderGeometry(2.0, 2.0, 4.4, 14),
+    new THREE.MeshStandardMaterial({ color: 0xf1f5f9, metalness: 0.92, roughness: 0.14 })
+  );
+  indexPin.rotation.z = Math.PI / 2;
+  indexPin.position.set(radius - 0.6, hubHeight / 2, 0);
+  g.add(indexPin);
+
+  // 3 wide curved-sector jaws (46° span inside 120° pitch -> leaves 74° valley for clean interlock)
+  const rIn = 6.8;
+  const rOut = radius - 0.2;
+  const halfSpan = (23 * Math.PI) / 180;
+  const jawShape = new THREE.Shape();
+  jawShape.absarc(0, 0, rOut, -halfSpan, halfSpan, false);
+  jawShape.absarc(0, 0, rIn, halfSpan, -halfSpan, true);
+  jawShape.closePath();
+
+  const bevelT = 0.7;
+  const coreDepth = Math.max(2.0, toothHeight - bevelT * 2);
+  const jawGeo = new THREE.ExtrudeGeometry(jawShape, {
+    depth: coreDepth,
+    curveSegments: 16,
+    bevelEnabled: true,
+    bevelThickness: bevelT,
+    bevelSize: 0.65,
+    bevelSegments: 2,
+  });
+  // Map shape XY -> world XZ and extrude cleanly along +Y from [0 .. toothHeight]
+  jawGeo.rotateX(-Math.PI / 2);
+  jawGeo.translate(0, bevelT, 0);
 
   for (let i = 0; i < 3; i++) {
-    const ang = (i / 3) * Math.PI * 2;
     const tWrap = new THREE.Group();
-    tWrap.rotation.y = ang;
-    const tooth = new THREE.Mesh(toothGeo, matTeeth);
-    // When flipped=true, rotation.z=PI flips tooth [0..+toothHeight] -> [0..-toothHeight],
-    // so place base flush at y=0.4 (tips descend to y=-toothHeight+0.4).
-    tooth.position.set(radius - 5.4, flipped ? 0.4 : hubHeight - 0.4, 0);
-    if (flipped) tooth.rotation.z = Math.PI;
-    tooth.castShadow = true;
-    tWrap.add(tooth);
+    tWrap.rotation.y = (i / 3) * Math.PI * 2;
+    const jaw = new THREE.Mesh(jawGeo, matTeeth);
+    // Lower teeth sit flush on hub top (y = hubHeight..hubHeight+toothHeight);
+    // upper flipped teeth hang flush from hub bottom (y = -toothHeight..0).
+    jaw.position.y = flipped ? -toothHeight : hubHeight;
+    jaw.castShadow = true;
+    tWrap.add(jaw);
     g.add(tWrap);
   }
   return g;
@@ -1345,10 +1366,10 @@ export function createOption3CarouselRenderer({
   dropPlate.castShadow = true;
   dropCarriageGroup.add(dropPlate);
 
-  // MOTOR 1 ("Torque Drill" NEMA 17) raised slightly so the helical Bendix spring stays 100% visible below it!
+  // MOTOR 1 ("Torque Drill" NEMA 17) positioned so the Bendix spring stays cleanly visible even at full 9 mm compression!
   const motor1Group = new THREE.Group();
-  motor1Group.position.set(0, 398, 0);
-  const m1Body = new THREE.Mesh(buildChamferedSquareGeometry(42, 4.5, 32), mats.steelDark);
+  motor1Group.position.set(0, 403, 0);
+  const m1Body = new THREE.Mesh(buildChamferedSquareGeometry(42, 4.5, 26), mats.steelDark);
   m1Body.position.y = -15;
   m1Body.castShadow = true;
   const m1Bot = new THREE.Mesh(buildChamferedSquareGeometry(42.2, 4.5, 4.5), mats.alu);
@@ -1358,35 +1379,35 @@ export function createOption3CarouselRenderer({
     new THREE.MeshBasicMaterial({ map: makeMotorLabelTexture('M1') })
   );
   m1Lbl.rotation.x = -Math.PI / 2;
-  m1Lbl.position.set(0, 18.2, 0);
+  m1Lbl.position.set(0, 12.2, 0);
   m1Lbl.userData._skipHighlight = true;
-  const m1Shaft = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.2, 26, 16), mats.chrome);
-  m1Shaft.position.y = -27;
+  const m1Shaft = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.2, 30, 16), mats.chrome);
+  m1Shaft.position.y = -29;
   motor1Group.add(m1Body, m1Bot, m1Lbl, m1Shaft);
   tagPart(motor1Group, 'motor1');
   registerPart('motor1', motor1Group);
   dropCarriageGroup.add(motor1Group);
   anchors.set('motor1', motor1Group);
 
-  // Stationary Alignment V-Fork (engages upper drum rim V-notch 2 mm BEFORE teeth touch!)
+  // Stationary Alignment V-Fork (enters rim V-notch at drop=6 mm -> 2 mm BEFORE teeth kiss at drop=8 mm!)
   const vforkGroup = new THREE.Group();
   const vfArm = new THREE.Mesh(new THREE.BoxGeometry(10, 62, 7), mats.petgBlue);
-  vfArm.position.set(0, 368, 22); // outside front rim of upper ring (R=72+15=87 -> z=+15 relative!)
+  vfArm.position.set(0, 373, 22);
   const vfTip = new THREE.Mesh(new THREE.ConeGeometry(5.5, 16, 4), mats.petgBlueBright);
   vfTip.rotation.x = Math.PI;
   vfTip.rotation.y = Math.PI / 4;
-  vfTip.position.set(0, 330, 16.5); // dips into notch before teeth at 344!
+  vfTip.position.set(0, 334, 16.5); // bottom at y=326 -> enters y=320 notch at drop=6 mm, seats y=309 at drop=17 mm
   vforkGroup.add(vfArm, vfTip);
   tagPart(vforkGroup, 'vfork');
   registerPart('vfork', vforkGroup);
   dropCarriageGroup.add(vforkGroup);
   anchors.set('vfork', vfTip);
 
-  // Telescoping Bendix Spring-Loaded Upper Socket (fully visible coil between M1 & blue socket!)
+  // Telescoping Bendix Spring-Loaded Upper Socket (spans y=368..384.5 at rest; compresses to y=377..384.5 at 9 mm)
   const bendixSpringGroup = new THREE.Group();
-  const springCoilGeo = buildHelixGeometry(7.8, 16, 5, 1.45);
+  const springCoilGeo = buildHelixGeometry(7.8, 16.5, 5, 1.45);
   const bendixSpringMesh = new THREE.Mesh(springCoilGeo, mats.springSteel);
-  bendixSpringMesh.position.set(0, 366, 0);
+  bendixSpringMesh.position.set(0, 368, 0);
   bendixSpringGroup.add(bendixSpringMesh);
   tagPart(bendixSpringGroup, 'bendix_spring');
   registerPart('bendix_spring', bendixSpringGroup);
@@ -1397,13 +1418,14 @@ export function createOption3CarouselRenderer({
   const upperClutchMesh = buildDogClutchGroup({
     matBase: mats.petgBlue,
     matTeeth: mats.petgBlueBright,
-    radius: 15,
+    radius: 15.2,
     hubHeight: 6,
     toothHeight: 10,
     flipped: true,
   });
-  // At rest (drop=0, springCompress=0): hub bottom y=364, teeth descend 364->354 (+10 mm clear above 344!)
-  upperClutchMesh.position.y = 364;
+  // At rest (drop=0, springComp=0): hub bottom y=362, jaws descend 352..362 (+8 mm clear above 344!).
+  // At full drop (drop=17): hub bottom y=345, jaws descend 335..345 (9 mm deep inside 334..344 teal valleys!).
+  upperClutchMesh.position.y = 362;
   upperSocketGroup.add(upperClutchMesh);
   tagPart(upperSocketGroup, 'clutch_head');
   dropCarriageGroup.add(upperSocketGroup);
@@ -1789,68 +1811,98 @@ export function createOption3CarouselRenderer({
     } else if (viewState.manualDrumDeg !== null || viewState.manualClutchMm !== null) {
       drumDeg = viewState.manualDrumDeg ?? 0;
       clutchMm = viewState.manualClutchMm ?? 0;
-      if (viewState.tipOnTipDemo && clutchMm > 4) {
-        springCompMm = Math.min(6, clutchMm - 4);
+      if (viewState.tipOnTipDemo && clutchMm > 8) {
+        springCompMm = Math.min(9, clutchMm - 8);
       }
     } else if (viewState.mode === 'animate') {
+      const tipOffset = viewState.tipOnTipDemo ? Math.PI / 3 : 0;
       switch (activeStage.id) {
         case 'home_drum':
           drumDeg = 120 * (1 - p);
           clutchMm = 0;
+          screwRotRad = 0;
+          upperRotRad = 0;
+          fillOffset = 0;
           break;
         case 'drop_clutch':
           drumDeg = 0;
-          clutchMm = 10 * p;
-          if (viewState.tipOnTipDemo && clutchMm > 4) {
-            springCompMm = Math.min(6, clutchMm - 4); // compresses instead of stalling M3!
+          clutchMm = 17 * p;
+          if (viewState.tipOnTipDemo && clutchMm > 8) {
+            springCompMm = Math.min(9, clutchMm - 8); // arrests at y=344 crest-on-crest instead of stalling M3!
           }
+          screwRotRad = 0;
+          upperRotRad = 0;
+          fillOffset = 0;
           break;
         case 'prime_engage':
           drumDeg = 0;
-          clutchMm = 10;
-          if (viewState.tipOnTipDemo) {
-            // Rotates gently 20°, spring snaps down into full valley lock!
-            upperRotRad = (p < 0.55 ? (p / 0.55) : 1) * 0.35;
-            springCompMm = p < 0.45 ? 6 : 6 * (1 - (p - 0.45) / 0.2);
-          }
+          clutchMm = 17;
           if (viewState.capInstalled) {
             showCapFault = true;
+            screwRotRad = 0;
+            upperRotRad = 0;
+            if (viewState.tipOnTipDemo) springCompMm = 9;
+          } else if (viewState.tipOnTipDemo) {
+            if (p < 0.42) {
+              // Upper blue jaw rotates 60° from crest-on-crest (0°) to valley-aligned (+PI/3)
+              upperRotRad = (p / 0.42) * (Math.PI / 3);
+              springCompMm = p < 0.34 ? 9 : 9 * (1 - (p - 0.34) / 0.14);
+              screwRotRad = 0;
+            } else {
+              const sp = (p - 0.42) / 0.58;
+              springCompMm = 0;
+              screwRotRad = sp * 1.6;
+              upperRotRad = Math.PI / 3 + screwRotRad;
+              fillOffset = -0.025 * sp;
+            }
           } else {
-            screwRotRad = p * 4.5;
+            screwRotRad = p * 1.6;
             upperRotRad = screwRotRad;
+            fillOffset = -0.025 * p;
           }
           break;
         case 'extrude':
           drumDeg = 0;
-          clutchMm = 10;
+          clutchMm = 17;
           if (viewState.capInstalled) {
             showCapFault = true;
+            screwRotRad = 0;
+            upperRotRad = tipOffset;
           } else {
             extruding = true;
-            screwRotRad = 4.5 + p * 18;
-            upperRotRad = screwRotRad;
-            fillOffset = -0.14 * p;
+            screwRotRad = 1.6 + p * 8.4; // smooth 1.6 -> 10.0 rad (~1.34 turns)
+            upperRotRad = tipOffset + screwRotRad;
+            fillOffset = -0.025 - 0.155 * p;
             viewState.livePilePct = Math.min(1.0, 0.3 + 0.7 * p);
           }
           break;
         case 'dwell':
           drumDeg = 0;
-          clutchMm = 10;
+          clutchMm = 17;
+          screwRotRad = 10.0;
+          upperRotRad = tipOffset + 10.0;
+          fillOffset = -0.18;
           break;
         case 'retract':
           drumDeg = 0;
-          clutchMm = 10;
-          screwRotRad = -p * 7.5;
-          upperRotRad = screwRotRad;
-          fillOffset = 0.03 * p;
+          clutchMm = 17;
+          screwRotRad = 10.0 - p * 2.4; // reverses together 10.0 -> 7.6 rad
+          upperRotRad = tipOffset + screwRotRad;
+          fillOffset = -0.18 + 0.03 * p;
           break;
         case 'lift_clutch':
           drumDeg = 0;
-          clutchMm = 10 * (1 - p);
+          clutchMm = 17 * (1 - p);
+          screwRotRad = 7.6; // self-locking screw freezes lower clutch & plunger!
+          upperRotRad = tipOffset + 7.6;
+          fillOffset = -0.15;
           break;
         case 'free_spin':
           drumDeg = 360 * p;
           clutchMm = 0;
+          screwRotRad = 7.6;
+          upperRotRad = tipOffset + 7.6;
+          fillOffset = -0.15;
           break;
         default:
           break;
@@ -1866,13 +1918,13 @@ export function createOption3CarouselRenderer({
     // Upper tower & drop carriage kinematics
     towerRoot.position.y = ex * 38;
     dropCarriageGroup.position.y = -clutchMm;
-    // Upper socket alignment: +60° (PI/3) centers blue teeth cleanly over teal valleys;
-    // when tipOnTipDemo is ON, 0° lands crest-on-crest and compresses the Bendix spring!
+    // Upper socket alignment: +60° (PI/3) centers blue jaws cleanly over teal valleys;
+    // when tipOnTipDemo is ON, 0° lands crest-on-crest and compresses the Bendix spring 9 mm!
     const restRot = viewState.tipOnTipDemo ? 0 : Math.PI / 3;
     upperSocketGroup.position.y = springCompMm;
     upperSocketGroup.rotation.y = restRot + upperRotRad;
-    bendixSpringMesh.scale.y = Math.max(0.55, 1 - springCompMm * 0.065);
-    bendixSpringMesh.position.y = 366 + springCompMm;
+    bendixSpringMesh.scale.y = Math.max(0.42, (16.5 - springCompMm) / 16.5);
+    bendixSpringMesh.position.y = 368 + springCompMm;
     lowerClutch.position.y = 328 + ex * 26;
     thrustUpper.position.y = 322.5 + ex * 16;
     thrustLower.position.y = 301.5 - ex * 12;
@@ -1892,7 +1944,9 @@ export function createOption3CarouselRenderer({
     paintCol.position.y = 100 + paintH / 2;
     stopperGroup.position.y = 100 + paintH;
     carriageGroup.position.y = 100 + paintH + 82;
+    // Lower teal dog-clutch hub is rigidly keyed to the TR8x2 leadscrew -> always co-rotates!
     screwGroup.rotation.y = screwRotRad;
+    lowerClutch.rotation.y = screwRotRad;
 
     // Toggles
     ghostSlotsGroup.visible = Boolean(viewState.showGhosts);
