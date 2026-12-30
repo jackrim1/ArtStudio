@@ -4,6 +4,7 @@
  */
 
 import * as api from './api.js';
+import { createPaintByNumbersController } from './paintByNumbers.js';
 
 const SETTINGS_KEY = 'art-studio-line-drawing-settings';
 const LEGACY_SETTINGS_KEY = 'line-drawing-settings';
@@ -231,7 +232,13 @@ export function createLineDrawingController({
 }) {
   const dom = {
     refTitle: document.getElementById('ld-ref-title'),
+    titleKicker: document.getElementById('ld-title-kicker'),
     btnBack: document.getElementById('ld-btn-back'),
+    ldWorkspace: document.getElementById('ld-workspace'),
+    pbnWorkspace: document.getElementById('pbn-workspace'),
+    stepLinesBtn: document.getElementById('ld-step-lines'),
+    stepPbnBtn: document.getElementById('ld-step-pbn'),
+    btnPbn: document.getElementById('ld-btn-pbn'),
 
     modeGroup: document.getElementById('ld-view-modes'),
     overlayOpacityWrap: document.getElementById('ld-overlay-opacity-wrap'),
@@ -282,8 +289,36 @@ export function createLineDrawingController({
   let viewMode = 'side-by-side'; // 'side-by-side' | 'lines' | 'overlay' | 'original'
   let overlayOpacity = 75;
   let isGenerating = false;
+  let activeStep = 'lines'; // 'lines' | 'pbn'
 
   const settings = loadSavedSettings();
+
+  function setStep(step) {
+    activeStep = step === 'pbn' ? 'pbn' : 'lines';
+    const isPbn = activeStep === 'pbn';
+    dom.ldWorkspace.classList.toggle('hidden', isPbn);
+    dom.pbnWorkspace.classList.toggle('hidden', !isPbn);
+    dom.stepLinesBtn.classList.toggle('active', !isPbn);
+    dom.stepPbnBtn.classList.toggle('active', isPbn);
+    if (dom.titleKicker) {
+      dom.titleKicker.textContent = isPbn ? 'Paint-by-Numbers' : 'Line Drawing';
+    }
+  }
+
+  const pbnCtrl = createPaintByNumbersController({
+    onBackToLines: () => setStep('lines'),
+  });
+
+  async function openPaintByNumbers() {
+    if (!currentRef || !activeResultUrl) return;
+    setStep('pbn');
+    await pbnCtrl.open({
+      title: currentRef.title,
+      imageSrc: currentRef.imageSrc,
+      lineDrawingUrl: activeResultUrl,
+      subjectPrompt: settings.subjectPrompt,
+    });
+  }
 
   function syncPromptPresetPills() {
     if (!dom.promptPresets) return;
@@ -353,6 +388,7 @@ export function createLineDrawingController({
 
     // Show result actions whenever a drawing is displayed (Save enabled only for unsaved blobs)
     dom.resultActions.classList.toggle('hidden', !hasResult);
+    dom.stepPbnBtn.disabled = !hasResult;
     dom.btnSave.classList.toggle('hidden', !pendingBlob);
     if (pendingBlob) {
       dom.btnSave.disabled = false;
@@ -618,6 +654,9 @@ export function createLineDrawingController({
   dom.btnGenerate.addEventListener('click', runGenerate);
   dom.btnLocalPreview.addEventListener('click', runLocalPreview);
   dom.btnSave.addEventListener('click', runSave);
+  dom.btnPbn.addEventListener('click', openPaintByNumbers);
+  dom.stepLinesBtn.addEventListener('click', () => setStep('lines'));
+  dom.stepPbnBtn.addEventListener('click', openPaintByNumbers);
 
   dom.resultImg.addEventListener('click', () => {
     if (activeResultUrl) {
@@ -636,6 +675,8 @@ export function createLineDrawingController({
       activeResultUrl = null;
       dom.localPreviewRow.classList.add('hidden');
       setStatus('');
+      pbnCtrl.reset();
+      setStep('lines');
 
       dom.refTitle.textContent = currentRef.title || 'Artwork';
       dom.saveHint.textContent = isSignedIn

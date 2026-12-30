@@ -637,9 +637,13 @@
           <button type="button" class="btn btn-xs btn-subtle" id="ld-btn-back">← Artworks</button>
           <span class="ld-header-sep" aria-hidden="true"></span>
           <div class="ld-title-group">
-            <span class="ld-title-kicker">Line Drawing</span>
+            <span class="ld-title-kicker" id="ld-title-kicker">Line Drawing</span>
             <h2 id="ld-ref-title">Artwork</h2>
           </div>
+        </div>
+        <div class="ld-step-pills" id="ld-step-pills" role="tablist" aria-label="Artwork guide steps">
+          <button type="button" class="ld-step-pill active" id="ld-step-lines" data-step="lines">1. Line Drawing</button>
+          <button type="button" class="ld-step-pill" id="ld-step-pbn" data-step="pbn" disabled>2. Paint-by-Numbers</button>
         </div>
         <div class="ld-header-right">
           <button type="button" class="btn btn-xs btn-subtle" id="ld-btn-goto-photos">
@@ -648,7 +652,7 @@
         </div>
       </header>
 
-      <div class="ld-workspace">
+      <div class="ld-workspace" id="ld-workspace">
         <!-- Left: Artwork / Result Stage + Saved Line Drawings Strip -->
         <section class="ld-stage-col">
           <div class="ld-stage-bar">
@@ -777,6 +781,9 @@
           </div>
 
           <div class="ld-result-actions hidden" id="ld-result-actions">
+            <button type="button" class="btn btn-pbn-next" id="ld-btn-pbn">
+              Turn into Paint-by-Numbers →
+            </button>
             <div class="ld-result-btn-row">
               <button type="button" class="btn btn-accent" id="ld-btn-save">Save to artwork</button>
               <a class="btn btn-subtle ld-download-btn" id="ld-download-link" download="line-drawing.png">
@@ -784,6 +791,106 @@
               </a>
             </div>
             <p class="tiny muted ld-save-hint" id="ld-save-hint"></p>
+          </div>
+        </aside>
+      </div>
+
+      <!-- STEP 2: PAINT-BY-NUMBERS FOLLOW-ON WORKSPACE -->
+      <div class="ld-workspace pbn-workspace hidden" id="pbn-workspace">
+        <section class="ld-stage-col">
+          <div class="ld-stage-bar">
+            <div class="seg-group ld-view-modes" id="pbn-view-modes">
+              <button type="button" class="seg active" data-mode="side-by-side">Side-by-Side</button>
+              <button type="button" class="seg" data-mode="painted">Colour Masses</button>
+              <button type="button" class="seg" data-mode="sheet">Numbered Sheet</button>
+            </div>
+            <div class="pbn-hover-badge hidden" id="pbn-hover-badge"></div>
+          </div>
+
+          <div class="ld-stage-well mode-side-by-side" id="pbn-stage-well">
+            <figure class="ld-image-pane" id="pbn-ref-pane">
+              <span class="canvas-tag">Original Artwork</span>
+              <div class="ld-img-frame">
+                <img id="pbn-ref-img" src="" alt="Original Artwork" />
+              </div>
+            </figure>
+
+            <figure class="ld-image-pane" id="pbn-canvas-pane">
+              <span class="canvas-tag" id="pbn-canvas-caption">Colour Masses</span>
+              <div class="ld-img-frame pbn-canvas-frame">
+                <canvas id="pbn-canvas"></canvas>
+              </div>
+            </figure>
+          </div>
+        </section>
+
+        <aside class="ld-controls-panel pbn-controls-panel">
+          <div class="ld-panel-head">
+            <div class="pbn-panel-title-row">
+              <h3>Paint-by-Numbers</h3>
+              <button type="button" class="btn btn-xs btn-subtle" id="pbn-btn-back-lines">← Lines</button>
+            </div>
+            <p class="tiny muted" id="pbn-engine-tag">Main forms, colours &amp; values</p>
+          </div>
+
+          <div class="ld-control-group">
+            <div class="ld-slider-head">
+              <label for="pbn-colors">Distinct colours</label>
+              <span id="pbn-colors-val" class="ld-val-num">10</span>
+            </div>
+            <input id="pbn-colors" type="range" min="4" max="20" value="10" class="ld-range" />
+            <div class="ld-axis-labels">
+              <span>Limited (4)</span>
+              <span>Full (20)</span>
+            </div>
+          </div>
+
+          <div class="ld-control-group">
+            <div class="ld-slider-head">
+              <label for="pbn-simplicity">Main form simplicity</label>
+              <span id="pbn-simplicity-val" class="ld-val-num">55</span>
+            </div>
+            <input id="pbn-simplicity" type="range" min="0" max="100" value="55" class="ld-range" />
+            <div class="ld-axis-labels">
+              <span>More detail</span>
+              <span>Big shapes</span>
+            </div>
+          </div>
+
+          <div class="pbn-checks">
+            <label class="check-row tiny">
+              <input id="pbn-show-numbers" type="checkbox" />
+              <span>Show numbers on colour view</span>
+            </label>
+            <label class="check-row tiny">
+              <input id="pbn-show-outlines" type="checkbox" />
+              <span>Show zone outlines</span>
+            </label>
+            <label class="check-row tiny">
+              <input id="pbn-show-drawing" type="checkbox" />
+              <span>Overlay line drawing</span>
+            </label>
+          </div>
+
+          <button type="button" class="btn btn-accent ld-generate-btn" id="pbn-btn-generate">
+            Update Paint-by-Numbers
+          </button>
+
+          <p class="ld-status hidden" id="pbn-status" role="status"></p>
+
+          <div class="pbn-palette-section">
+            <div class="ld-slider-head">
+              <label>Palette (Light → Dark)</label>
+              <span class="tiny muted">Hover / click to spotlight</span>
+            </div>
+            <div class="pbn-palette-list" id="pbn-palette-list"></div>
+          </div>
+
+          <div class="ld-result-actions">
+            <div class="ld-result-btn-row">
+              <button type="button" class="btn btn-accent" id="pbn-download-sheet">Sheet PNG</button>
+              <button type="button" class="btn btn-subtle" id="pbn-download-key">Colour Key</button>
+            </div>
           </div>
         </aside>
       </div>

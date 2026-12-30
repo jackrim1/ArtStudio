@@ -7,6 +7,7 @@ from backend.auth import configure_oauth, router as auth_router
 from backend.config import ROOT_DIR, get_settings
 from backend.routes.artworks import router as artworks_router
 from backend.routes.line_drawings import router as line_drawings_router
+from backend.routes.paint_by_numbers import router as pbn_router
 from backend.routes.studies import router as studies_router
 from backend.routes.uploads import router as uploads_router
 
@@ -36,6 +37,7 @@ def create_app() -> FastAPI:
     app.include_router(artworks_router)
     app.include_router(uploads_router)
     app.include_router(line_drawings_router)
+    app.include_router(pbn_router)
 
     @app.get("/healthz", include_in_schema=False)
     def healthz():

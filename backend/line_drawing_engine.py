@@ -521,6 +521,60 @@ class LineDrawingEngine:
             "used_mask": mask_entry.mask is not None,
         }
 
+    def get_cached_context(
+        self,
+        image_bytes: bytes,
+        *,
+        subject_prompt: str = "",
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
+        """Return (working_rgb, teed_edges_u8, soft_subject_mask_or_None), reusing LRU caches."""
+        norm_prompt = self._normalize_prompt(subject_prompt)
+        img_hash = hashlib.sha256(image_bytes).hexdigest()[:24]
+        mask_key = (img_hash, norm_prompt)
+
+        with self._infer_lock:
+            img_entry = self._image_cache.get(img_hash)
+            if img_entry is not None:
+                self._image_cache.move_to_end(img_hash)
+            else:
+                pil_img = ImageOps.exif_transpose(Image.open(io.BytesIO(image_bytes))).convert("RGB")
+                w, h = pil_img.size
+                longest = max(w, h)
+                if longest > MAX_WORKING_DIM:
+                    scale = MAX_WORKING_DIM / float(longest)
+                    pil_img = pil_img.resize(
+                        (max(16, int(round(w * scale))), max(16, int(round(h * scale)))),
+                        Image.Resampling.LANCZOS,
+                    )
+                elif longest < MIN_WORKING_DIM:
+                    scale = MIN_WORKING_DIM / float(longest)
+                    pil_img = pil_img.resize(
+                        (max(16, int(round(w * scale))), max(16, int(round(h * scale)))),
+                        Image.Resampling.LANCZOS,
+                    )
+                rgb = np.array(pil_img, dtype=np.uint8)
+                closed = self._compute_closed_edges(rgb)
+                img_entry = _CachedImageEdges(rgb=rgb, closed=closed)
+                self._image_cache[img_hash] = img_entry
+                while len(self._image_cache) > self._cache_size:
+                    self._image_cache.popitem(last=False)
+
+            if not norm_prompt:
+                soft_mask = None
+            else:
+                mask_entry = self._mask_cache.get(mask_key)
+                if mask_entry is not None:
+                    self._mask_cache.move_to_end(mask_key)
+                    soft_mask = mask_entry.mask
+                else:
+                    boxes = self.detect_subject(img_entry.rgb, norm_prompt)
+                    soft_mask = self.segment_boxes_grabcut(img_entry.rgb, boxes)
+                    self._mask_cache[mask_key] = _CachedMask(mask=soft_mask, box_count=len(boxes))
+                    while len(self._mask_cache) > self._cache_size * 2:
+                        self._mask_cache.popitem(last=False)
+
+        return img_entry.rgb, img_entry.closed, soft_mask
+
     @staticmethod
     def _encode_black_on_white_png(binary_white_edges: np.ndarray) -> bytes:
         black_on_white = cv2.bitwise_not(binary_white_edges)

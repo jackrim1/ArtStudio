@@ -228,8 +228,28 @@ async function run() {
     assert.ok(await page.locator('#ld-ref-pane:not(.hidden)').isVisible());
     assert.ok(await page.locator('#ld-result-pane:not(.hidden)').isVisible());
 
-    // 7. Test localized multi-phrase prompt ("people . windows") -> isolated subjects
-    console.log('7. Testing localized multi-phrase prompt ("people . windows") ...');
+    // 7. Follow-on Paint-by-Numbers flow (clean borderless masses + hover-to-reveal + sheet mode)
+    console.log('7. Testing Paint-by-Numbers follow-on workspace + hover-to-reveal ...');
+    await page.click('#ld-btn-pbn');
+    await page.waitForSelector('#pbn-workspace:not(.hidden)');
+    await page.waitForSelector('#pbn-status.ok', { timeout: 60000 });
+    const pbnStatus = (await page.textContent('#pbn-status')).trim();
+    console.log(`   PBN Status: ${pbnStatus}`);
+    assert.ok((await page.locator('#pbn-palette-list .pbn-swatch-row').count()) >= 6);
+    const canvasBox = await page.locator('#pbn-canvas').boundingBox();
+    assert.ok(canvasBox && canvasBox.width > 120 && canvasBox.height > 120);
+    // Hover center of canvas -> reveals section info badge without lines cluttering default view
+    await page.mouse.move(canvasBox.x + canvasBox.width * 0.5, canvasBox.y + canvasBox.height * 0.5);
+    await page.waitForSelector('#pbn-hover-badge:not(.hidden)');
+    await maybeShot(page, 'e2e_pbn_side_by_side_hover.png');
+
+    await page.click('#pbn-view-modes .seg[data-mode="sheet"]');
+    await maybeShot(page, 'e2e_pbn_sheet.png');
+    await page.click('#pbn-btn-back-lines');
+    await page.waitForSelector('#ld-workspace:not(.hidden)');
+
+    // 8. Test localized multi-phrase prompt ("people . windows") -> isolated subjects
+    console.log('8. Testing localized multi-phrase prompt ("people . windows") ...');
     await page.fill('#ld-subject', 'people . windows');
     await page.click('#ld-btn-generate');
     await page.waitForFunction(

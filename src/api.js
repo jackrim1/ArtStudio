@@ -185,3 +185,38 @@ export function deleteLineDrawing(artworkId, drawingId) {
     method: 'DELETE',
   });
 }
+
+export async function generatePaintByNumbers(
+  artworkBlob,
+  { lineDrawingBlob = null, numColors = 10, simplicity = 55, subjectPrompt = '' } = {}
+) {
+  const qs = new URLSearchParams({
+    num_colors: String(numColors),
+    simplicity: String(simplicity),
+    subject_prompt: subjectPrompt,
+  });
+  const fd = new FormData();
+  const ext =
+    artworkBlob.type === 'image/png' ? 'png' : artworkBlob.type === 'image/webp' ? 'webp' : 'jpg';
+  fd.append('file', artworkBlob, `artwork.${ext}`);
+  if (lineDrawingBlob) {
+    fd.append('line_drawing', lineDrawingBlob, 'line-drawing.png');
+  }
+
+  const res = await fetch(`/api/paint-by-numbers/generate?${qs.toString()}`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    body: fd,
+  });
+  if (!res.ok) {
+    let msg = `Paint-by-numbers generation failed (${res.status})`;
+    try {
+      const data = await res.json();
+      if (data?.detail) msg = typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail);
+    } catch {
+      // ignore non-JSON body
+    }
+    throw new Error(msg);
+  }
+  return res.json();
+}
