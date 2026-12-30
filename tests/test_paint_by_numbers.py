@@ -332,6 +332,93 @@ def test_pbn_simplicity_and_color_count_controls():
 
 
 @pytest.mark.skipif(not HAS_MODELS, reason="ONNX models not present in data/models")
+def test_pbn_high_detail_preserves_all_small_windows_on_facade():
+    """
+    User regression: at highest detail settings (simplicity=0), all small architectural windows
+    (including top-row pale/pink/dark windows) on a brick facade must be preserved cleanly
+    without unassigned background holes.
+    """
+    # Build a synthetic London terrace scene (800x600): sky, foliage, brick facade + 3x3 small windows
+    h, w = 600, 800
+    img = np.zeros((h, w, 3), dtype=np.uint8)
+    img[:140, :] = [156, 166, 198]          # cool pale blue-lavender sky
+    img[140:440, :180] = [184, 78, 52]      # left red brick house
+    img[140:440, 180:460] = [148, 102, 74]  # centre warm brown brick house
+    img[140:440, 460:] = [142, 126, 108]    # right tree canopy
+    img[440:, :340] = [56, 98, 86]          # dark teal bushes
+    img[440:, 340:] = [194, 188, 174]       # pale stone path
+
+    # Draw a 3x3 grid of small bi-tone windows (18x24 px each) on the centre brown brick building
+    win_centers = []
+    rows_y = [175, 250, 335]
+    cols_x = [215, 305, 395]
+    for ri, wy in enumerate(rows_y):
+        for ci, wx in enumerate(cols_x):
+            if ri == 0:
+                # Top row small windows: pale cream, warm pink-lit, and cool pale-blue+dark
+                if ci == 0:
+                    img[wy : wy + 18, wx : wx + 18] = [215, 214, 206]
+                elif ci == 1:
+                    img[wy : wy + 18, wx : wx + 18] = [238, 168, 146]
+                else:
+                    img[wy : wy + 10, wx : wx + 18] = [186, 198, 212]
+                    img[wy + 10 : wy + 18, wx : wx + 18] = [44, 48, 52]
+                win_centers.append((wx + 9, wy + 9))
+            elif ri == 1:
+                # Middle row bi-tone windows (pale upper sash + dark lower sash)
+                img[wy : wy + 14, wx : wx + 22] = [220, 224, 224] if ci != 1 else [238, 172, 148]
+                img[wy + 14 : wy + 28, wx : wx + 22] = [46, 52, 56]
+                win_centers.append((wx + 11, wy + 14))
+            else:
+                # Bottom row tall dark windows
+                img[wy : wy + 34, wx : wx + 22] = [42, 48, 52]
+                win_centers.append((wx + 11, wy + 17))
+
+    buf = io.BytesIO()
+    Image.fromarray(img, mode="RGB").save(buf, format="PNG")
+    raw = buf.getvalue()
+
+    res_hi = generate_paint_by_numbers(raw, models_dir=MODELS_DIR, num_colors=12, simplicity=0)
+    res_mid = generate_paint_by_numbers(raw, models_dir=MODELS_DIR, num_colors=12, simplicity=65)
+
+    # Zero unassigned background pixels allowed on full-scene image
+    assert int((res_hi.color_idx_map == 0).sum()) == 0, "Unassigned 0-label hole leaked into result"
+
+    # Determine dominant brick wall swatch on the centre building
+    sh, sw = res_hi.height, res_hi.width
+    sx, sy = sw / w, sh / h
+    wall_crop = res_hi.color_idx_map[int(150 * sy) : int(430 * sy), int(185 * sx) : int(455 * sx)]
+    vals, cnts = np.unique(wall_crop, return_counts=True)
+    brick_swatch = int(vals[int(np.argmax(cnts))])
+
+    # Every single one of the 9 windows must stand out distinctly from the brick wall swatch!
+    detected = 0
+    for cx, cy in win_centers:
+        px, py = int(round(cx * sx)), int(round(cy * sy))
+        patch = res_hi.color_idx_map[max(0, py - 5) : py + 6, max(0, px - 5) : px + 6]
+        if bool((patch != brick_swatch).any()):
+            detected += 1
+
+    assert detected == 9, f"Expected all 9/9 windows visible at simplicity=0, only found {detected}/9"
+    assert res_hi.metrics["value_corr"] >= res_mid.metrics["value_corr"]
+    assert res_hi.metrics["mean_oklab_de"] <= res_mid.metrics["mean_oklab_de"]
+
+
+@pytest.mark.skipif(not HAS_MODELS, reason="ONNX models not present in data/models")
+def test_pbn_high_detail_improves_fidelity_on_real_artwork():
+    """Highest detail (simplicity=0) on London Winter Sun must meaningfully sharpen forms & value fidelity."""
+    raw = WINTER_ART.read_bytes()
+    res_hi = generate_paint_by_numbers(raw, models_dir=MODELS_DIR, num_colors=16, simplicity=0)
+    res_std = generate_paint_by_numbers(raw, models_dir=MODELS_DIR, num_colors=10, simplicity=55)
+
+    assert int((res_hi.color_idx_map == 0).sum()) == 0
+    assert res_hi.metrics["value_corr"] >= res_std.metrics["value_corr"] + 0.05
+    assert res_hi.metrics["mean_oklab_de"] < res_std.metrics["mean_oklab_de"]
+    assert len(res_hi.regions) > len(res_std.regions) * 2
+    assert res_hi.elapsed_ms < 5000
+
+
+@pytest.mark.skipif(not HAS_MODELS, reason="ONNX models not present in data/models")
 def test_pbn_respects_localized_subject_mask():
     raw = WINTER_ART.read_bytes()
     ld_eng = get_line_drawing_engine(MODELS_DIR)

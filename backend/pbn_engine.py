@@ -32,6 +32,7 @@ from typing import Any
 
 import cv2
 import numpy as np
+from scipy.ndimage import distance_transform_edt
 from skimage.segmentation import slic
 
 from backend.line_drawing_engine import get_line_drawing_engine
@@ -438,6 +439,92 @@ def _rescue_vibrant_patches(
     return out
 
 
+def _rescue_contrast_details(
+    color_map: np.ndarray,
+    orig_lab: np.ndarray,
+    centers_lab: np.ndarray,
+    valid_mask: np.ndarray,
+    *,
+    min_patch_px: int,
+    improve_margin: float,
+    min_radius_px: float = 1.3,
+) -> np.ndarray:
+    """
+    At detailed settings (low simplicity), rescue compact high-contrast shapes
+    (e.g., upper-story windows, mullions, dark/light openings on brick facades) where
+    another palette swatch fits the original pixels substantially better than the current form.
+
+    Evaluates connected-component coherence on the combined contrasting-detail mask so bi-tone
+    windows (e.g., pale upper pane + dark lower sash) count as one coherent window rather than
+    getting rejected as two tiny halves, while strictly filtering 1px twig hairlines.
+    """
+    if len(centers_lab) == 0:
+        return color_map
+
+    h, w = color_map.shape
+    ys, xs = np.where(valid_mask & (color_map > 0))
+    if len(ys) == 0:
+        return color_map
+
+    scale = np.array([1.15, math.sqrt(2.8), math.sqrt(2.8)], dtype=np.float32)
+    cen_s = centers_lab * scale[None, :]
+    pts_s = orig_lab[ys, xs] * scale[None, :]
+    cur_c = color_map[ys, xs].astype(np.int32) - 1
+
+    cur_cen_s = cen_s[np.clip(cur_c, 0, len(cen_s) - 1)]
+    d_cur = np.sqrt(np.sum((pts_s - cur_cen_s) ** 2, axis=1))
+
+    # Fast pre-filter: only inspect pixels with a strong contrast mismatch right now
+    bad = d_cur >= (improve_margin + 0.045)
+    if not bad.any():
+        return color_map
+
+    ys_b = ys[bad]
+    xs_b = xs[bad]
+    pts_b = pts_s[bad]
+    d_cur_b = d_cur[bad]
+    cur_c_b = cur_c[bad]
+
+    d_mat = np.sqrt(np.sum((pts_b[:, None, :] - cen_s[None, :, :]) ** 2, axis=2))
+    best_idx = np.argmin(d_mat, axis=1)
+    d_best = d_mat[np.arange(len(ys_b)), best_idx]
+
+    improve = (best_idx != cur_c_b) & ((d_cur_b - d_best) >= improve_margin)
+    if not improve.any():
+        return color_map
+
+    out = color_map.copy()
+    best_map = np.zeros((h, w), dtype=np.uint8)
+    best_map[ys_b[improve], xs_b[improve]] = (best_idx[improve] + 1).astype(np.uint8)
+
+    # Symmetric 3x3 cross open removes 1px twig noise without shifting coordinates
+    k3 = cv2.getStructuringElement(cv2.MORPH_CROSS, (3, 3))
+    comb_mask = cv2.morphologyEx((best_map > 0).astype(np.uint8) * 255, cv2.MORPH_OPEN, k3)
+    n_cc, cc_lbl, stats, _ = cv2.connectedComponentsWithStats(comb_mask, connectivity=4)
+
+    for i in range(1, n_cc):
+        area = int(stats[i, cv2.CC_STAT_AREA])
+        if area < min_patch_px:
+            continue
+        x = int(stats[i, cv2.CC_STAT_LEFT])
+        y = int(stats[i, cv2.CC_STAT_TOP])
+        bw = int(stats[i, cv2.CC_STAT_WIDTH])
+        bh = int(stats[i, cv2.CC_STAT_HEIGHT])
+        sub = cc_lbl[y : y + bh, x : x + bw] == i
+        max_r = float(distance_transform_edt(np.pad(sub, 1, mode="constant", constant_values=False)).max())
+        if max_r < min_radius_px:
+            continue
+
+        vals = best_map[y : y + bh, x : x + bw][sub]
+        vals = vals[vals > 0]
+        if len(vals) == 0:
+            continue
+        uniq, cnts = np.unique(vals, return_counts=True)
+        dom = int(uniq[int(np.argmax(cnts))])
+        out[y : y + bh, x : x + bw][sub] = dom
+    return out
+
+
 def generate_paint_by_numbers(
     image_bytes: bytes,
     *,
@@ -466,15 +553,20 @@ def generate_paint_by_numbers(
     else:
         line_guide = teed_norm
 
-    # 1. Light chroma-preserving bilateral smooth
-    sigma_c = float(18.0 + (simplicity / 100.0) * 18.0)
-    sigma_s = float(14.0 + (simplicity / 100.0) * 14.0)
-    smooth_rgb = cv2.bilateralFilter(rgb, d=5, sigmaColor=sigma_c, sigmaSpace=sigma_s)
+    # Smooth detail boost for simplicity < 45 (0 at Studio Study 55 / Big Block-In 75)
+    detail = max(0.0, (45.0 - simplicity) / 45.0)
+
+    # 1. Detail-aware bilateral smooth (preserves crisp window frames at low simplicity)
+    bilat_d = 3 if simplicity <= 20 else 5
+    sigma_c = float(7.0 + (simplicity / 100.0) * 29.0)
+    sigma_s = float(6.0 + (simplicity / 100.0) * 22.0)
+    smooth_rgb = cv2.bilateralFilter(rgb, d=bilat_d, sigmaColor=sigma_c, sigmaSpace=sigma_s)
     smooth_lab = srgb_to_oklab(smooth_rgb)
     orig_lab = srgb_to_oklab(rgb)
 
-    # 2. High-chroma OKLab SLIC superpixels
-    slic_scale = min(1.0, 512.0 / float(max(h, w)))
+    # 2. High-chroma OKLab SLIC superpixels (scales resolution & density cleanly for high detail)
+    slic_max_dim = 512.0 + detail * 288.0
+    slic_scale = min(1.0, slic_max_dim / float(max(h, w)))
     if slic_scale < 1.0:
         sw, sh = max(32, int(round(w * slic_scale))), max(32, int(round(h * slic_scale)))
         lab_small = cv2.resize(smooth_lab, (sw, sh), interpolation=cv2.INTER_AREA)
@@ -484,12 +576,12 @@ def generate_paint_by_numbers(
     slic_input = np.stack(
         [lab_small[..., 0], lab_small[..., 1] * 2.4, lab_small[..., 2] * 2.4], axis=-1
     )
-    n_segments = int(round(760 - (simplicity / 100.0) * 260))
+    n_segments = int(round(760 - (simplicity / 100.0) * 260 + (detail ** 1.35) * 1150))
     sp_small = slic(
         slic_input,
         n_segments=n_segments,
-        compactness=0.14,
-        sigma=0.5,
+        compactness=0.14 if simplicity >= 35 else 0.11,
+        sigma=0.5 if simplicity >= 30 else 0.25,
         channel_axis=-1,
         convert2lab=False,
         start_label=1,
@@ -503,7 +595,10 @@ def generate_paint_by_numbers(
     )
 
     # 3. Edge + Chroma-Barrier Ward RAG -> coherent painterly forms
-    target_forms = max(num_colors + 6, int(round(155 - (simplicity / 100.0) * 124)))
+    target_forms = max(
+        num_colors + 6,
+        int(round(155 - (simplicity / 100.0) * 124 + (detail ** 1.3) * 320)),
+    )
     form_map, form_ids, form_labs, _ = _build_chroma_aware_rag_and_merge(
         sp_labels, smooth_lab, orig_lab, line_guide, valid_mask, target_forms=target_forms
     )
@@ -535,26 +630,43 @@ def generate_paint_by_numbers(
     color_map = fid_to_color[form_map]
     color_map[~valid_mask] = 0
 
-    # 5. Coherent Vibrant Accent Rescue (recovers vivid focal planes even behind branches!)
+    # 5. Coherent Vibrant Accent Rescue + High-Contrast Detail Rescue (windows/openings at low simplicity!)
     total_valid = max(1, int(valid_mask.sum()))
-    rescue_min_px = max(48, int(round(total_valid * (0.0005 + 0.0014 * (simplicity / 100.0)))))
+    rescue_min_px = max(28, int(round(total_valid * (0.00018 + 0.0017 * (simplicity / 100.0)))))
     color_map = _rescue_vibrant_patches(
         color_map, orig_lab, centers_lab, valid_mask, min_patch_px=rescue_min_px
     )
+    if simplicity <= 35:
+        t_det = simplicity / 35.0
+        detail_min_px = max(20, int(round(total_valid * (0.000055 + 0.00030 * t_det))))
+        detail_margin = 0.072 + 0.045 * t_det
+        detail_min_r = 1.25 + 0.55 * t_det
+        color_map = _rescue_contrast_details(
+            color_map,
+            orig_lab,
+            centers_lab,
+            valid_mask,
+            min_patch_px=detail_min_px,
+            improve_margin=detail_margin,
+            min_radius_px=detail_min_r,
+        )
 
-    # 6. Gentle boundary polish + spark-protected facet cleanup
-    min_area_px = max(32, int(round(total_valid * (0.00025 + 0.0032 * ((simplicity / 100.0) ** 1.5)))))
-    color_map = majority_smooth_labels(color_map, valid_mask, radius=2 if simplicity >= 40 else 1)
+    # 6. Gentle boundary polish + spark & high-contrast protected facet cleanup
+    min_area_px = max(18, int(round(total_valid * (0.00007 + 0.0033 * ((simplicity / 100.0) ** 1.55)))))
+    if simplicity >= 15:
+        color_map = majority_smooth_labels(color_map, valid_mask, radius=2 if simplicity >= 40 else 1)
     color_map = reduce_small_facets(
         color_map,
         centers_lab,
         valid_mask,
         user_line if user_line is not None else teed_norm,
         min_area_px=min_area_px,
-        min_radius_px=1.6 + 1.4 * (simplicity / 100.0),
+        min_radius_px=1.25 + 1.75 * (simplicity / 100.0),
         passes=2,
         spark_chroma_threshold=0.058,
         spark_area_scale=0.38,
+        contrast_protect_de=0.14 + 0.12 * (simplicity / 100.0),
+        contrast_min_area_px=max(16, int(round(total_valid * (0.000045 + 0.00025 * (simplicity / 100.0))))),
     )
 
     elapsed_ms = int(round((time.perf_counter() - t0) * 1000))

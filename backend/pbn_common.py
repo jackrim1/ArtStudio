@@ -354,6 +354,8 @@ def reduce_small_facets(
     passes: int = 3,
     spark_chroma_threshold: float = 0.0,
     spark_area_scale: float = 0.45,
+    contrast_protect_de: float = 0.0,
+    contrast_min_area_px: int = 24,
 ) -> np.ndarray:
     """
     Merge tiny confetti regions and razor-thin halo slivers into their best neighbour.
@@ -375,6 +377,9 @@ def reduce_small_facets(
     scale = np.array([1.0, 1.8, 1.8], dtype=np.float32)
     p_scaled = palette_oklab * scale[None, :]
     p_dist = np.sqrt(np.sum((p_scaled[:, None, :] - p_scaled[None, :, :]) ** 2, axis=2))
+    p_raw_dist = np.sqrt(
+        np.sum((palette_oklab[:, None, :] - palette_oklab[None, :, :]) ** 2, axis=2)
+    )
 
     # Dilate line barrier slightly so shared borders adjacent to a line feel its cost
     barrier_dil = (
@@ -420,11 +425,12 @@ def reduce_small_facets(
                 and self_c <= len(pal_chromas)
                 and float(pal_chromas[self_c - 1]) >= spark_chroma_threshold
             )
-            eff_min_area = max(24, int(round(min_area_px * spark_area_scale))) if is_spark else min_area_px
-            eff_min_rad = max(1.3, min_radius_px * 0.72) if is_spark else min_radius_px
+            eff_min_area = max(20, int(round(min_area_px * spark_area_scale))) if is_spark else min_area_px
+            eff_min_rad = max(1.2, min_radius_px * 0.72) if is_spark else min_radius_px
 
             x1, y1, x2, y2 = comp_bboxes[cid]
             is_small = area < eff_min_area
+            max_r: float | None = None
             is_sliver = False
             if not is_small and area < eff_min_area * 3:
                 # Check if region is a razor-thin fringe/halo sliver
@@ -472,6 +478,17 @@ def reduce_small_facets(
                     best_c = nc_int
 
             if best_c != self_c:
+                # Protect compact high-contrast details (e.g., light/dark windows on brick walls)
+                # from being erased into their surrounding wall colour
+                if contrast_protect_de > 0.0 and area >= contrast_min_area_px and not is_sliver:
+                    raw_de = float(p_raw_dist[self_c - 1, best_c - 1])
+                    if raw_de >= contrast_protect_de:
+                        if max_r is None:
+                            sub_mask = comp_id[y1:y2, x1:x2] == cid
+                            padded = np.pad(sub_mask, 1, mode="constant", constant_values=False)
+                            max_r = float(distance_transform_edt(padded).max())
+                        if max_r >= max(1.4, min_radius_px * 0.85):
+                            continue
                 sub_col[m] = best_c
                 changed = True
 
