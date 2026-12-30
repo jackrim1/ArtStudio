@@ -36,6 +36,10 @@
             <span>Artworks</span>
             <span class="index-tab-count" id="tab-artworks-count"></span>
           </button>
+          <button type="button" class="index-tab" id="tab-mixer" data-tab="mixer">
+            <span>Paint Mixer</span>
+            <span class="index-tab-beta">Beta</span>
+          </button>
         </nav>
 
         <div class="index-header-right">
@@ -110,6 +114,9 @@
             <div class="ref-grid" id="index-sample-artworks-grid"></div>
           </section>
         </div>
+
+        <!-- PAINT MIXER (Automated Oil Paint Colour Mixer + Virtual Shed Bench) -->
+        <div class="index-pane hidden" id="index-mixer-pane"></div>
 
         <p class="index-guest-note tiny muted hidden" id="index-guest-note">
           Sign in with Google to save your photos, Art Tutor studies, artworks, and line drawings across sessions.
@@ -416,6 +423,7 @@
                 <button id="btn-mixer-add" class="btn btn-accent">Add to Mixes</button>
                 <button id="btn-mixer-apply" class="btn btn-subtle hidden">Apply to Form</button>
                 <button id="btn-mixer-paint" class="btn btn-subtle">Paint Brush</button>
+                <button id="btn-mixer-send-shed" class="btn btn-subtle" title="Open this colour in the Automated Oil Paint Mixer (Beta)">Mix in Shed (Beta) →</button>
               </div>
             </div>
           </div>

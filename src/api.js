@@ -220,3 +220,159 @@ export async function generatePaintByNumbers(
   }
   return res.json();
 }
+
+// --- Paint Mixer API ---
+
+export function fetchMixerBootstrap() {
+  return request('/api/mixer/bootstrap');
+}
+
+export function previewMixerRecipe({ targetHex, volumeMl = 1.0, illuminant = 'D65' }) {
+  return request('/api/mixer/preview', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      target_hex: targetHex,
+      volume_ml: Number(volumeMl),
+      illuminant,
+    }),
+  });
+}
+
+export function createMixerSession(payload) {
+  return request('/api/mixer/sessions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function dispenseMixerSession(sessionId, { dispenseMode = 'remote_tray', stepOnly = false } = {}) {
+  const qs = new URLSearchParams({
+    dispense_mode: dispenseMode,
+    step_only: stepOnly ? 'true' : 'false',
+  });
+  return request(`/api/mixer/sessions/${sessionId}/dispense?${qs.toString()}`, { method: 'POST' });
+}
+
+export function toggleStarMixerSession(sessionId) {
+  return request(`/api/mixer/sessions/${sessionId}/star`, { method: 'POST' });
+}
+
+export function collectPaletteMixerSession(sessionId) {
+  return request(`/api/mixer/sessions/${sessionId}/collect`, { method: 'POST' });
+}
+
+export function updateMixerChannel(channelId, payload) {
+  return request(`/api/mixer/channels/${channelId}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function homeMixerChannel(channelId) {
+  return request(`/api/mixer/channels/${channelId}/home`, { method: 'POST' });
+}
+
+export function jogMixerChannel(channelId, deltaMm) {
+  return request(`/api/mixer/channels/${channelId}/jog?delta_mm=${encodeURIComponent(deltaMm)}`, {
+    method: 'POST',
+  });
+}
+
+export function refillMixerChannel(channelId) {
+  return request(`/api/mixer/channels/${channelId}/refill`, { method: 'POST' });
+}
+
+export function createMixerPigment(payload) {
+  return request('/api/mixer/pigments', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateMixerConfig(payload) {
+  return request('/api/mixer/config', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function armMixerShed() {
+  return request('/api/mixer/hardware/arm', { method: 'POST' });
+}
+
+export function disarmMixerShed() {
+  return request('/api/mixer/hardware/disarm', { method: 'POST' });
+}
+
+export function abortMixerHardware() {
+  return request('/api/mixer/hardware/abort', { method: 'POST' });
+}
+
+export function rotateMixerAgentToken() {
+  return request('/api/mixer/hardware/agent-token', { method: 'POST' });
+}
+
+export function toggleSimCap(channelId) {
+  return request(`/api/mixer/simulator/toggle-cap/${channelId}`, { method: 'POST' });
+}
+
+export function toggleSimWifi() {
+  return request('/api/mixer/simulator/toggle-wifi', { method: 'POST' });
+}
+
+export function clearSimPalette() {
+  return request('/api/mixer/simulator/clear-palette', { method: 'POST' });
+}
+
+export function clearSimLog() {
+  return request('/api/mixer/simulator/clear-log', { method: 'POST' });
+}
+
+export function simulateMixerScaleShot(channelId, volumeMl) {
+  return request('/api/mixer/calibrations/simulate-scale', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ channel_id: channelId, volume_ml: Number(volumeMl) }),
+  });
+}
+
+export function applyMixerGravimetric(payload) {
+  return request('/api/mixer/calibrations/gravimetric', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function applyMixerManualTinting(payload) {
+  return request('/api/mixer/calibrations/manual-tinting', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function applyMixerPostMixFeedback(payload) {
+  return request('/api/mixer/calibrations/post-mix-feedback', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function applyMixerSpectralImport(payload) {
+  return request('/api/mixer/calibrations/spectral-import', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function rollbackMixerCalibration(calibrationId) {
+  return request(`/api/mixer/calibrations/${calibrationId}/rollback`, { method: 'POST' });
+}

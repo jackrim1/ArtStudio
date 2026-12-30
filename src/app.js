@@ -22,6 +22,7 @@ import { buildFormHierarchy, extractForms } from './forms.js';
 import { computeSemanticMap } from './semantics.js';
 import { analyzeStudy } from './studioGuide.js';
 import { createLineDrawingController } from './lineDrawing.js';
+import { createPaintMixerController } from './paintMixer.js';
 import * as api from './api.js';
 
 const DEFAULT_STYLES = [
@@ -172,6 +173,7 @@ const state = {
 };
 
 let lineDrawingCtrl = null;
+let paintMixerCtrl = null;
 
 // DOM Elements
 const el = {
@@ -182,6 +184,7 @@ const el = {
   indexMain: document.getElementById('index-main'),
   tabPhotos: document.getElementById('tab-photos'),
   tabArtworks: document.getElementById('tab-artworks'),
+  tabMixer: document.getElementById('tab-mixer'),
   tabPhotosCount: document.getElementById('tab-photos-count'),
   tabArtworksCount: document.getElementById('tab-artworks-count'),
   indexAddPhotoBtn: document.getElementById('index-add-photo-btn'),
@@ -196,6 +199,8 @@ const el = {
   indexAuthNotice: document.getElementById('index-auth-notice'),
   indexPhotosPane: document.getElementById('index-photos-pane'),
   indexArtworksPane: document.getElementById('index-artworks-pane'),
+  indexMixerPane: document.getElementById('index-mixer-pane'),
+  btnMixerSendShed: document.getElementById('btn-mixer-send-shed'),
   indexPhotosCount: document.getElementById('index-photos-count'),
   indexPhotosGrid: document.getElementById('index-photos-grid'),
   indexDemoPhotosGrid: document.getElementById('index-demo-photos-grid'),
@@ -2709,12 +2714,16 @@ function buildArtworkCard({
 
 function syncIndexTabUI() {
   const isPhotos = state.indexTab === 'photos';
+  const isArtworks = state.indexTab === 'artworks';
+  const isMixer = state.indexTab === 'mixer';
   el.tabPhotos.classList.toggle('active', isPhotos);
-  el.tabArtworks.classList.toggle('active', !isPhotos);
+  el.tabArtworks.classList.toggle('active', isArtworks);
+  el.tabMixer?.classList.toggle('active', isMixer);
   el.indexPhotosPane.classList.toggle('hidden', !isPhotos);
-  el.indexArtworksPane.classList.toggle('hidden', isPhotos);
+  el.indexArtworksPane.classList.toggle('hidden', !isArtworks);
+  el.indexMixerPane?.classList.toggle('hidden', !isMixer);
   el.indexAddPhotoBtn.classList.toggle('hidden', !isPhotos);
-  el.indexAddArtworkBtn.classList.toggle('hidden', isPhotos);
+  el.indexAddArtworkBtn.classList.toggle('hidden', !isArtworks);
 
   const photoCount = state.authUser ? state.studies.length : state.localPhotos.length;
   const artworkCount = state.authUser ? state.artworks.length : state.localArtworks.length;
@@ -2930,9 +2939,9 @@ function renderIndexView() {
   renderArtworksGrid();
 }
 
-async function showIndexView({ tab = null, pushHash = true } = {}) {
+async function showIndexView({ tab = null, pushHash = true, mixerTargetHex = null } = {}) {
   if (state.autosaveTimer) await flushAutosave();
-  if (tab === 'photos' || tab === 'artworks') {
+  if (tab === 'photos' || tab === 'artworks' || tab === 'mixer') {
     state.indexTab = tab;
   }
   if (state.authUser) {
@@ -2947,8 +2956,12 @@ async function showIndexView({ tab = null, pushHash = true } = {}) {
   }
   setActiveView('index');
   renderIndexView();
+  if (state.indexTab === 'mixer' && paintMixerCtrl) {
+    await paintMixerCtrl.open({ targetHex: mixerTargetHex });
+  }
   if (pushHash) {
-    setHashSilently(state.indexTab === 'artworks' ? '#/artworks' : '#/photos');
+    const h = state.indexTab === 'artworks' ? '#/artworks' : state.indexTab === 'mixer' ? '#/mixer' : '#/photos';
+    setHashSilently(h);
   }
 }
 
@@ -3190,6 +3203,11 @@ async function handleRouteFromHash() {
     return;
   }
 
+  if (hash === '#/mixer') {
+    await showIndexView({ tab: 'mixer', pushHash: false });
+    return;
+  }
+
   const artworkLinesMatch = hash.match(/^#\/artwork\/(\d+)\/lines$/);
   if (artworkLinesMatch && state.authUser) {
     await openLineDrawingForArtwork(Number(artworkLinesMatch[1]), { pushHash: false });
@@ -3287,9 +3305,15 @@ function bindEvents() {
     e.target.value = '';
   });
 
-  // Top Photos / Artworks index tabs
+  // Top Photos / Artworks / Paint Mixer index tabs
   el.tabPhotos.addEventListener('click', () => showIndexView({ tab: 'photos' }));
   el.tabArtworks.addEventListener('click', () => showIndexView({ tab: 'artworks' }));
+  el.tabMixer?.addEventListener('click', () => showIndexView({ tab: 'mixer' }));
+  el.btnMixerSendShed?.addEventListener('click', () => {
+    const hex = oklchToHex(state.mixerLch);
+    closeMixer();
+    showIndexView({ tab: 'mixer', mixerTargetHex: hex });
+  });
 
   // Index page uploads (Photos & Artworks file pickers + drag-and-drop)
   el.indexPhotoUpload.addEventListener('change', async (e) => {
@@ -3324,6 +3348,7 @@ function bindEvents() {
     if (indexDragDepth === 0) el.indexMain.classList.remove('drag-over');
   });
   el.indexMain.addEventListener('drop', async (e) => {
+    if (state.indexTab === 'mixer') return;
     e.preventDefault();
     indexDragDepth = 0;
     el.indexMain.classList.remove('drag-over');
@@ -3384,6 +3409,7 @@ function bindEvents() {
     if (file) {
       e.preventDefault();
       if (state.activeView === 'index') {
+        if (state.indexTab === 'mixer') return;
         if (state.indexTab === 'artworks') {
           await handleIndexArtworkFiles([file], 'Pasted Artwork');
         } else {
@@ -3946,6 +3972,10 @@ async function init() {
     onDeleteDrawing: handleDeleteLineDrawing,
     onInspectImage: (src, title) => openLightboxModal(src, title || 'Line Drawing'),
   });
+
+  if (el.indexMixerPane) {
+    paintMixerCtrl = createPaintMixerController({ mountEl: el.indexMixerPane });
+  }
 
   bindEvents();
 

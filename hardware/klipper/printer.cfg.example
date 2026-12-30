@@ -1,0 +1,155 @@
+# BIGTREETECH Manta M8P V2.0 (STM32H723) + CB1 — 6-Channel Oil Paint Mixer Template
+# Pair with MainsailOS (Klipper + Moonraker) + hardware/shed_agent.py talking outbound to https://artstudio.cloud.
+# Verify your exact PCB revision (V1.1 vs V2.0) before flashing firmware.bin.
+# NOTE: No heaters, thermistors, or hotend fans are used in this machine.
+
+[mcu]
+serial: /dev/serial/by-id/usb-Klipper_stm32h723xx_REPLACE_ME-if00
+
+[printer]
+kinematics: none
+max_velocity: 20
+max_accel: 200
+
+# Single-start TR8x2 leadscrew: 2 mm travel per revolution (rotation_distance: 2)
+[manual_stepper ch1]
+step_pin: PE6
+dir_pin: PE5
+enable_pin: !PC14
+microsteps: 16
+rotation_distance: 2
+velocity: 2.0
+accel: 25
+endstop_pin: ^PF4
+position_endstop: 0
+position_min: 0
+position_max: 75
+
+[tmc2209 manual_stepper ch1]
+uart_pin: PC13
+run_current: 0.90
+hold_current: 0.05
+stealthchop_threshold: 0
+driver_SGTHRS: 70
+
+[manual_stepper ch2]
+step_pin: PE2
+dir_pin: PE1
+enable_pin: !PE4
+microsteps: 16
+rotation_distance: 2
+velocity: 2.0
+accel: 25
+endstop_pin: ^PF3
+position_endstop: 0
+position_min: 0
+position_max: 65
+
+[tmc2209 manual_stepper ch2]
+uart_pin: PE3
+run_current: 0.90
+hold_current: 0.05
+stealthchop_threshold: 0
+driver_SGTHRS: 70
+
+[manual_stepper ch3]
+step_pin: PB8
+dir_pin: PB7
+enable_pin: !PE0
+microsteps: 16
+rotation_distance: 2
+velocity: 2.0
+accel: 25
+endstop_pin: ^PF2
+position_endstop: 0
+position_min: 0
+position_max: 65
+
+[tmc2209 manual_stepper ch3]
+uart_pin: PB9
+run_current: 0.90
+hold_current: 0.05
+stealthchop_threshold: 0
+driver_SGTHRS: 70
+
+[manual_stepper ch4]
+step_pin: PB4
+dir_pin: PB3
+enable_pin: !PB6
+microsteps: 16
+rotation_distance: 2
+velocity: 2.0
+accel: 25
+endstop_pin: ^PF1
+position_endstop: 0
+position_min: 0
+position_max: 65
+
+[tmc2209 manual_stepper ch4]
+uart_pin: PB5
+run_current: 0.90
+hold_current: 0.05
+stealthchop_threshold: 0
+driver_SGTHRS: 70
+
+[manual_stepper ch5]
+step_pin: PG13
+dir_pin: PG12
+enable_pin: !PG15
+microsteps: 16
+rotation_distance: 2
+velocity: 2.0
+accel: 25
+endstop_pin: ^PF0
+position_endstop: 0
+position_min: 0
+position_max: 65
+
+[tmc2209 manual_stepper ch5]
+uart_pin: PG14
+run_current: 0.90
+hold_current: 0.05
+stealthchop_threshold: 0
+driver_SGTHRS: 70
+
+[manual_stepper ch6]
+step_pin: PG9
+dir_pin: PD7
+enable_pin: !PG11
+microsteps: 16
+rotation_distance: 2
+velocity: 2.0
+accel: 25
+endstop_pin: ^PC15
+position_endstop: 0
+position_min: 0
+position_max: 65
+
+[tmc2209 manual_stepper ch6]
+uart_pin: PG10
+run_current: 0.90
+hold_current: 0.05
+stealthchop_threshold: 0
+driver_SGTHRS: 70
+
+[gcode_macro DISPENSE_CHANNEL]
+description: Atomic 4-phase paste dispense (prime -> extrude -> dwell -> retract)
+gcode:
+  {% set ch = params.CHANNEL|default("ch1")|string %}
+  {% set start_mm = params.START_MM|default(0.0)|float %}
+  {% set prime_mm = params.PRIME_MM|default(0.8)|float %}
+  {% set extrude_mm = params.EXTRUDE_MM|default(0.0)|float %}
+  {% set extrude_speed = params.EXTRUDE_SPEED|default(1.2)|float %}
+  {% set dwell_ms = params.DWELL_MS|default(450)|int %}
+  {% set retract_mm = params.RETRACT_MM|default(0.8)|float %}
+  {% set retract_speed = params.RETRACT_SPEED|default(4.0)|float %}
+  {% set target_prime = start_mm + prime_mm %}
+  {% set target_extrude = target_prime + extrude_mm %}
+  {% set target_retract = [target_extrude - retract_mm, 0.0]|max %}
+
+  MANUAL_STEPPER STEPPER={ch} ENABLE=1 SET_POSITION={start_mm}
+  MANUAL_STEPPER STEPPER={ch} MOVE={target_prime} SPEED={retract_speed} SYNC=1
+  MANUAL_STEPPER STEPPER={ch} MOVE={target_extrude} SPEED={extrude_speed} SYNC=1
+  G4 P{dwell_ms}
+  MANUAL_STEPPER STEPPER={ch} MOVE={target_retract} SPEED={retract_speed} SYNC=1
+  MANUAL_STEPPER STEPPER={ch} ENABLE=0

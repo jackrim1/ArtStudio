@@ -13,7 +13,7 @@ Run from the repo root (`/Users/j/code/colour-eye`):
 - **Run backend tests:** `.venv/bin/pytest -v`
 - **Run migrations:** `.venv/bin/alembic upgrade head`
 - **Create migration after changing `backend/models.py`:** `.venv/bin/alembic revision --autogenerate -m "describe change"`
-- **JS syntax check:** `node --check src/color.js src/styleEngine.js src/semantics.js src/forms.js src/studioGuide.js src/api.js src/app.js`
+- **JS syntax check:** `node --check src/color.js src/styleEngine.js src/semantics.js src/forms.js src/studioGuide.js src/api.js src/paintMixer.js src/app.js`
 - **Deploy to Fly.io (`artstudio.cloud`):** `fly deploy --ha=false --remote-only` *(always keep `--ha=false` so SQLite stays on a single machine + `artstudio_data` volume)*
 
 ## Core Invariants (Do Not Break)
@@ -22,7 +22,7 @@ Run from the repo root (`/Users/j/code/colour-eye`):
 3. **Deterministic form keys for saved studies:** `Study.state_json.formFills` maps stable form keys (`rootId` / `rootId_sN`) to colours. Changing segmentation parameters (`WORK_MAX_DIM`, SLIC seed count, merge weights) can shift form keys for previously saved studies — treat segmentation tuning carefully.
 4. **Strict per-user ownership & media security:** Every `/api/studies/*`, `/api/styles/*`, `/api/uploads/*`, and `/api/media/*` endpoint must require `get_current_user` and filter by `user.id` (returning `404` for other users' resources). Always validate uploaded image magic bytes and never serve `data/` directly as unauthenticated `StaticFiles`.
 5. **Never commit secrets or user data:** `.env` and `data/` are git-ignored; never log or print `GOOGLE_CLIENT_SECRET` or `SESSION_SECRET`.
-6. **Respect scope boundaries:** Keep physical oil-tube mixing (Mixbox/pigment inventories) and AI image-generation paint-overs out of scope unless explicitly requested by the user.
+6. **Respect scope boundaries:** AI image-generation paint-overs remain out of scope; the **Paint Mixer** module (`backend/mixer_engine.py`, `backend/mixer_hardware.py`, `backend/routes/mixer.py`, `src/paintMixer.js`, `hardware/shed_agent.py`) is now a first-class opt-in tab for physical oil paint dispensing and calibration.
 
 ## File Ownership Map
 - `src/color.js` — OKLab/OKLCH conversions, gamut mapping, Warm↔Cool shift, 1–9 value scale.
@@ -32,4 +32,7 @@ Run from the repo root (`/Users/j/code/colour-eye`):
 - `src/studioGuide.js` — Local area-weighted 5-check painter critique & stage-aware next-step cue.
 - `src/api.js` — Fetch wrapper for FastAPI routes (degrades gracefully if backend is absent).
 - `src/app.js` — Main UI controller, canvas renderer, hexagon palette + `Your Mixes`, 2D OKLCH mixer, debounced autosave, `My Works` modal.
+- `src/paintMixer.js` — Automated oil paint mixer tab, Kubelka-Munk recipe preview, Virtual Shed Bench simulator, syringe rack & calibration UI.
+- `backend/mixer_engine.py`, `backend/mixer_hardware.py`, `backend/routes/mixer.py` — NumPy/SciPy Kubelka-Munk + CIEDE2000 solver, virtual shed simulator, calibration fitters, and outbound Shed Agent protocol (`/api/mixer/*`).
+- `hardware/shed_agent.py`, `hardware/klipper/printer.cfg.example` — Standalone shed CB1 outbound agent (`--simulate` & Moonraker) + Manta M8P V2.0 Klipper config template.
 - `backend/config.py`, `backend/db.py`, `backend/models.py`, `backend/schemas.py`, `backend/auth.py`, `backend/routes/*.py`, `backend/main.py` — FastAPI CRUD + Google OAuth backend.
