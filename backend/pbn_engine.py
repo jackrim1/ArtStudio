@@ -210,16 +210,22 @@ def _select_gamut_wheel_palette(
     num_colors: int,
 ) -> np.ndarray:
     """
-    Build a Painter's Hue-Value Wheel from clean pixels and pick K maximally distinct,
-    vibrancy-faithful swatches via Area-Tempered Farthest-Point Gamut Sampling in OKLab.
+    Build a 3-Ring Painter's Colour Wheel from clean original pixels:
+      - Ring 1 (True neutrals, C < 0.012) x 3 value bands
+      - Ring 2 (Restrained / coloured greys, 0.012 <= C < 0.058) x 6 temperature sectors x 3 value bands
+      - Ring 3 (Vibrant accents, C >= 0.058) x 12 hue sectors x 3 value bands
+
+    Selects K distinct mixes via Weighted Facility-Location Gain with a per-hue-family budget cap,
+    so BOTH large restrained coloured-grey masses (cool slate-blue shadows, warm canopies, skies)
+    AND vibrant ~10% focal accents (sunlit pink, cold blue, deep terracotta) are accurately kept!
     """
     pts = orig_lab[valid_mask]
     n_tot = len(pts)
     if n_tot == 0:
         return np.zeros((0, 3), dtype=np.float32)
 
-    # Subsample cleanly to ~20,000 pixels for fast (<15ms) wheel binning
-    step = max(1, n_tot // 20000)
+    # Subsample cleanly to ~24,000 pixels for fast (<15ms) wheel binning
+    step = max(1, n_tot // 24000)
     s = pts[::step]
     L = s[:, 0]
     a = s[:, 1]
@@ -230,20 +236,22 @@ def _select_gamut_wheel_palette(
 
     bins: list[dict[str, Any]] = []
 
-    def _add_bin(mask: np.ndarray, is_neutral: bool) -> None:
+    def _add_bin(mask: np.ndarray, ring: str) -> None:
         cnt = int(mask.sum())
         share = cnt / n_s
-        min_share = 0.008 if is_neutral else 0.0045
-        if cnt < 12 or share < min_share:
+        min_share = 0.008 if ring == "neutral" else (0.007 if ring == "restrained" else 0.0045)
+        if cnt < 14 or share < min_share:
             return
         bp = s[mask]
         bc = C[mask]
         L_med = float(np.median(bp[:, 0]))
-        if is_neutral:
+        if ring == "neutral":
             rep = np.median(bp, axis=0).astype(np.float32)
         else:
-            # Anchor chromatic wheel bin at its true clean paint chroma (75th percentile)
-            c_hi = float(np.percentile(bc, 75.0))
+            # Restrained uses gentle p60 chroma so subtle blues/greys stay authentic;
+            # vibrant uses p75 chroma so sunlit accents keep un-muddied punch
+            pct = 60.0 if ring == "restrained" else 75.0
+            c_hi = float(np.percentile(bc, pct))
             w = np.maximum(bc, 1e-4)
             ma = float(np.sum(bp[:, 1] * w) / np.sum(w))
             mb = float(np.sum(bp[:, 2] * w) / np.sum(w))
@@ -255,57 +263,111 @@ def _select_gamut_wheel_palette(
                 "share": share,
                 "chroma": float(math.hypot(float(rep[1]), float(rep[2]))),
                 "L": float(rep[0]),
-                "neutral": is_neutral,
+                "H": float((math.degrees(math.atan2(float(rep[2]), float(rep[1]))) + 360.0) % 360.0),
+                "ring": ring,
             }
         )
 
-    # Neutral column (C < 0.032) x 4 value bands
-    neu = C < 0.032
-    for lo_L, hi_L in ((0.0, 0.34), (0.34, 0.54), (0.54, 0.72), (0.72, 1.01)):
-        _add_bin(neu & (L >= lo_L) & (L < hi_L), is_neutral=True)
+    # Ring 1: True achromatic neutrals (C < 0.012) x 3 value bands
+    r1 = C < 0.012
+    for lo_L, hi_L in ((0.0, 0.36), (0.36, 0.66), (0.66, 1.01)):
+        _add_bin(r1 & (L >= lo_L) & (L < hi_L), "neutral")
 
-    # Chromatic wheel: 12 hue sectors (30 deg) x 3 value bands (Dark / Mid / Light)
-    chro = ~neu
+    # Ring 2: Restrained / coloured greys (0.012 <= C < 0.058) x 6 painter's temperature sectors x 3 value bands
+    # Separating cool slate-blue/violet from warm ochre/umber prevents them cancelling to dead grey!
+    r2 = (C >= 0.012) & (C < 0.058)
+    for h0 in (330, 30, 90, 150, 210, 270):
+        h1 = (h0 + 60) % 360
+        hm = r2 & ((H >= h0) | (H < h1) if h0 > h1 else (H >= h0) & (H < h1))
+        if not hm.any():
+            continue
+        for lo_L, hi_L in ((0.0, 0.42), (0.42, 0.67), (0.67, 1.01)):
+            _add_bin(hm & (L >= lo_L) & (L < hi_L), "restrained")
+
+    # Ring 3: Vibrant chromatic (C >= 0.058) x 12 hue sectors (30 deg) x 3 value bands
+    r3 = C >= 0.058
     for h0 in range(0, 360, 30):
-        hm = chro & (H >= h0) & (H < h0 + 30)
+        hm = r3 & (H >= h0) & (H < h0 + 30)
         if not hm.any():
             continue
         for lo_L, hi_L in ((0.0, 0.46), (0.46, 0.69), (0.69, 1.01)):
-            _add_bin(hm & (L >= lo_L) & (L < hi_L), is_neutral=False)
+            _add_bin(hm & (L >= lo_L) & (L < hi_L), "vibrant")
 
     if len(bins) <= num_colors:
         return np.stack([bn["lab"] for bn in bins], axis=0).astype(np.float32)
 
-    scale = np.array([1.0, math.sqrt(3.0), math.sqrt(3.0)], dtype=np.float32)
     b_labs = np.stack([bn["lab"] for bn in bins], axis=0)
-    b_scaled = b_labs * scale[None, :]
     b_shares = np.array([bn["share"] for bn in bins], dtype=np.float64)
     b_chromas = np.array([bn["chroma"] for bn in bins], dtype=np.float64)
     b_L = np.array([bn["L"] for bn in bins], dtype=np.float64)
+    b_H = np.array([bn["H"] for bn in bins], dtype=np.float64)
 
-    # Seed 1: Largest structural bin (main sky / canopy / ground anchor)
-    chosen = [int(np.argmax(b_shares))]
+    # Strong chromaticity weighting so cool blue-grey != warm brown-grey of identical value
+    scale = np.array([1.0, math.sqrt(3.8), math.sqrt(3.8)], dtype=np.float32)
+    b_s = b_labs * scale[None, :]
+    d_mat = np.sqrt(np.sum((b_s[:, None, :] - b_s[None, :, :]) ** 2, axis=2)).astype(np.float64)
+    raw_d = np.sqrt(np.sum((b_labs[:, None, :] - b_labs[None, :, :]) ** 2, axis=2)).astype(np.float64)
 
-    # Seed 2: Darkest substantial anchor (ensures deep value floor is always represented)
-    dark_cands = [i for i in range(len(bins)) if i != chosen[0] and b_L[i] < 0.40 and b_shares[i] >= 0.010]
+    dh_mat = np.abs(((b_H[:, None] - b_H[None, :] + 180.0) % 360.0) - 180.0)
+    dL_mat = np.abs(b_L[:, None] - b_L[None, :])
+    dC_mat = np.abs(b_chromas[:, None] - b_chromas[None, :])
+
+    # Painterly importance weight: balances big restrained forms AND vibrant focal colours
+    b_weights = np.power(np.maximum(b_shares, 1e-4), 0.56) * (1.0 + 4.5 * b_chromas)
+
+    chosen: list[int] = []
+    # Seed 1: Deepest substantial dark anchor (value floor)
+    dark_cands = [i for i in range(len(bins)) if b_L[i] < 0.36 and b_shares[i] >= 0.010]
     if dark_cands:
         chosen.append(min(dark_cands, key=lambda i: b_L[i]))
 
-    # Remaining seeds 3..K: Area-Tempered Farthest-Point Gamut Sampling in OKLab
-    # Automatically hits luminous pink, cold blue, deep terracotta, vivid olive/gold AND
-    # skips redundant near-duplicate sky blues or muddy greys!
-    while len(chosen) < num_colors:
-        chosen_s = b_scaled[chosen]
-        d_mat = np.sqrt(np.sum((b_scaled[:, None, :] - chosen_s[None, :, :]) ** 2, axis=2))
-        min_d = d_mat.min(axis=1)
-        min_d[chosen] = -1.0
+    cur_d = d_mat[:, chosen].min(axis=1) if chosen else np.full(len(bins), 10.0, dtype=np.float64)
+    cur_raw_d = raw_d[:, chosen].min(axis=1) if chosen else np.full(len(bins), 10.0, dtype=np.float64)
+    min_sep = 0.13
 
-        # Strong vibrancy preference tempered by sublinear area share (share^0.28)
-        scores = min_d * np.power(np.maximum(b_shares, 1e-4), 0.28) * (1.0 + 6.5 * b_chromas)
-        nxt = int(np.argmax(scores))
-        if min_d[nxt] <= 0.0:
+    # Facility-Location Greedy Selection: each added swatch maximizes total weighted error reduction
+    # across all bins while enforcing distinct-mix spacing and per-hue-family diversity!
+    while len(chosen) < num_colors:
+        improv = np.maximum(0.0, cur_d[:, None] - d_mat)
+        gains = (b_weights[:, None] * improv).sum(axis=0)
+        gains[chosen] = -1.0
+
+        if chosen:
+            too_close = (cur_d < min_sep) | (cur_raw_d < 0.075)
+            penalty = np.ones(len(bins), dtype=np.float64)
+
+            for i in range(len(bins)):
+                if b_chromas[i] < 0.016:
+                    continue
+                same_hue_chosen = [
+                    c for c in chosen
+                    if b_chromas[c] >= 0.016 and dh_mat[i, c] < 36.0
+                ]
+                if not same_hue_chosen:
+                    continue
+                min_dL = min(dL_mat[i, c] for c in same_hue_chosen)
+                min_dC = min(dC_mat[i, c] for c in same_hue_chosen)
+                if len(same_hue_chosen) >= 2:
+                    penalty[i] = 0.03
+                elif min_dL < 0.12 and min_dC < 0.055:
+                    too_close[i] = True
+                elif min_dL < 0.10:
+                    penalty[i] = 0.40
+                else:
+                    penalty[i] = 0.65
+
+            gains *= penalty
+            if not bool(np.all(too_close | (gains <= 0.0))):
+                gains[too_close] = -1.0
+            else:
+                gains[too_close] *= 0.02
+
+        nxt = int(np.argmax(gains))
+        if gains[nxt] <= 0.0:
             break
         chosen.append(nxt)
+        cur_d = np.minimum(cur_d, d_mat[:, nxt])
+        cur_raw_d = np.minimum(cur_raw_d, raw_d[:, nxt])
 
     return b_labs[chosen].astype(np.float32)
 
@@ -420,7 +482,7 @@ def generate_paint_by_numbers(
         lab_small = smooth_lab
 
     slic_input = np.stack(
-        [lab_small[..., 0], lab_small[..., 1] * 2.2, lab_small[..., 2] * 2.2], axis=-1
+        [lab_small[..., 0], lab_small[..., 1] * 2.4, lab_small[..., 2] * 2.4], axis=-1
     )
     n_segments = int(round(760 - (simplicity / 100.0) * 260))
     sp_small = slic(
@@ -460,8 +522,8 @@ def generate_paint_by_numbers(
     # 4. Painter's Hue-Value Wheel Gamut-Extrema Palette Selection (directly from clean pixels!)
     centers_lab = _select_gamut_wheel_palette(orig_lab, valid_mask, num_colors)
 
-    # Assign each RAG form to its closest gamut swatch using strong hue fidelity
-    scale = np.array([1.0, math.sqrt(3.2), math.sqrt(3.2)], dtype=np.float32)
+    # Assign each RAG form to its closest palette swatch using strong chromaticity/temperature fidelity
+    scale = np.array([1.0, math.sqrt(3.8), math.sqrt(3.8)], dtype=np.float32)
     pts_s = form_labs * scale[None, :]
     cen_s = centers_lab * scale[None, :]
     d2 = np.sum((pts_s[:, None, :] - cen_s[None, :, :]) ** 2, axis=2)

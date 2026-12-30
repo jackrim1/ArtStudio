@@ -510,8 +510,11 @@ def _extract_swatch_oklab(
 
     At `chroma_percentile == 50.0`, uses plain component-wise median.
     At higher percentiles (e.g. 72-78), samples interior core pixels (eroded 1px away from
-    muddying twig/edge transitions) and keeps the true un-muddied paint-stroke chroma while
-    preserving authentic median Lightness and Hue (clamped strictly <= painting's real gamut).
+    muddying twig/edge transitions) and protects BOTH:
+      - Vibrant accents (C_p75 >= 0.055): preserves clean un-muddied paint-stroke chroma.
+      - Restrained / coloured greys (0.020 <= C_p75 < 0.055): uses gentle p58 clean-core
+        hue/chroma extraction when pixels share a coherent hue direction so cool slate-blue
+        buildings and subtle skies don't wash out to dead grey (while avoiding artificial boost).
     """
     if chroma_percentile <= 50.5:
         return np.median(orig_lab[region_mask], axis=0).astype(np.float32)
@@ -522,29 +525,37 @@ def _extract_swatch_oklab(
     pts = orig_lab[core_mask]
     chromas = np.hypot(pts[:, 1], pts[:, 2])
 
-    # For vivid clusters (where clean paint strokes have notable chroma), extract median L & Hue
-    # from the upper-chroma half so stray dark branches or canvas ground don't grey out the mix!
-    c_target = float(np.percentile(chromas, chroma_percentile))
+    c_hi = float(np.percentile(chromas, chroma_percentile))
     c_med = float(np.median(chromas))
 
-    if c_target >= 0.055:
-        top_half = pts[chromas >= c_med]
-        if len(top_half) >= 8:
-            # Median lightness & chroma-weighted mean hue direction from clean strokes
-            L_rep = float(np.median(top_half[:, 0]))
-            th_c = np.hypot(top_half[:, 1], top_half[:, 2])
-            w = np.maximum(th_c, 1e-4)
-            mean_a = float(np.sum(top_half[:, 1] * w) / np.sum(w))
-            mean_b = float(np.sum(top_half[:, 2] * w) / np.sum(w))
-            hue_norm = math.hypot(mean_a, mean_b)
-            if hue_norm > 1e-5:
-                final_c = min(c_target, max_chroma_cap)
-                return np.array(
-                    [L_rep, mean_a / hue_norm * final_c, mean_b / hue_norm * final_c],
-                    dtype=np.float32,
-                )
+    if c_hi >= 0.055:
+        pct_use = chroma_percentile
+        c_floor = c_med
+    elif c_hi >= 0.020:
+        pct_use = min(58.0, chroma_percentile)
+        c_floor = float(np.percentile(chromas, 38.0))
+    else:
+        return np.median(pts, axis=0).astype(np.float32)
 
-    # Quiet neutral/chromatic grey clusters stay true to their calm median colour
+    c_target = float(np.percentile(chromas, pct_use))
+    top_pts = pts[chromas >= c_floor]
+    if len(top_pts) >= 8:
+        L_rep = float(np.median(top_pts[:, 0]))
+        th_c = np.hypot(top_pts[:, 1], top_pts[:, 2])
+        w = np.maximum(th_c, 1e-4)
+        mean_a = float(np.sum(top_pts[:, 1] * w) / np.sum(w))
+        mean_b = float(np.sum(top_pts[:, 2] * w) / np.sum(w))
+        hue_norm = math.hypot(mean_a, mean_b)
+        # Coherence guard: only preserve chroma when interior pixels agree on hue direction
+        coherence = hue_norm / (float(np.sum(th_c * w) / np.sum(w)) + 1e-6)
+        if hue_norm > 1e-5 and coherence >= 0.55:
+            final_c = min(c_target * min(1.0, coherence / 0.72), max_chroma_cap)
+            return np.array(
+                [L_rep, mean_a / hue_norm * final_c, mean_b / hue_norm * final_c],
+                dtype=np.float32,
+            )
+
+    # Quiet neutral/incoherent clusters stay true to their calm median colour
     return np.median(pts, axis=0).astype(np.float32)
 
 
@@ -712,6 +723,9 @@ def compute_pbn_metrics(
             "p95_chroma_retention": 0.0,
             "vibrant_de": 1.0,
             "vibrant_hue_recall": 0.0,
+            "restrained_de": 1.0,
+            "restrained_chroma_retention": 0.0,
+            "restrained_hue_accuracy": 0.0,
             "max_chroma_ratio": 0.0,
             "region_count": 0,
             "labeled_count": 0,
@@ -747,7 +761,27 @@ def compute_pbn_metrics(
     max_chroma_ratio = float((pal_C.max() if len(pal_C) else 0.0) / orig_p99_c)
 
     oH = (np.degrees(np.arctan2(orig_lab[valid, 2], orig_lab[valid, 1])) + 360.0) % 360.0
+    rH = (np.degrees(np.arctan2(recon_lab[valid, 2], recon_lab[valid, 1])) + 360.0) % 360.0
     o_pts = orig_lab[valid]
+
+    # Non-vibrant / restrained coloured-grey fidelity (0.024 <= oC < 0.075):
+    # ensures cool slate-blue walls, overcast skies, and warm canopies keep their authentic
+    # temperature & subtle chroma rather than collapsing into dead neutral grey!
+    rest_band = (oC >= 0.024) & (oC < 0.075)
+    restrained_de = float(de[rest_band].mean()) if rest_band.any() else float(de.mean())
+    restrained_chroma_ret = (
+        float(np.median(rC[rest_band]) / (np.median(oC[rest_band]) + 1e-5))
+        if rest_band.any()
+        else 1.0
+    )
+    rest_hue_band = (oC >= 0.030) & (oC < 0.075)
+    if rest_hue_band.any():
+        dh = np.abs(((oH[rest_hue_band] - rH[rest_hue_band] + 180.0) % 360.0) - 180.0)
+        rest_ok = (rC[rest_hue_band] >= oC[rest_hue_band] * 0.50) & (dh <= 50.0)
+        restrained_hue_accuracy = float(rest_ok.mean())
+    else:
+        restrained_hue_accuracy = 1.0
+
     vib_mask = oC >= 0.075
     fam_total = 0
     fam_matched = 0
@@ -801,6 +835,9 @@ def compute_pbn_metrics(
         "p95_chroma_retention": round(p95_chroma_ret, 3),
         "vibrant_de": round(vibrant_de, 4),
         "vibrant_hue_recall": round(vibrant_hue_recall, 3),
+        "restrained_de": round(restrained_de, 4),
+        "restrained_chroma_retention": round(restrained_chroma_ret, 3),
+        "restrained_hue_accuracy": round(restrained_hue_accuracy, 3),
         "max_chroma_ratio": round(max_chroma_ratio, 3),
         "region_count": len(regions),
         "labeled_count": labeled_count,

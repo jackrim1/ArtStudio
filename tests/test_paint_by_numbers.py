@@ -27,7 +27,7 @@ from backend.pbn_common import (
     render_painted_preview_png,
     srgb_to_oklab,
 )
-from backend.pbn_engine import ENGINE_NAME, generate_paint_by_numbers
+from backend.pbn_engine import ENGINE_NAME, _select_gamut_wheel_palette, generate_paint_by_numbers
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 MODELS_DIR = REPO_ROOT / "data" / "models"
@@ -72,6 +72,37 @@ def test_adjudicate_distinct_palette_merges_duplicates_and_keeps_accents():
     # The two near-identical sky blues should merge into the same swatch
     assert assign[0] == assign[1]
     assert len({int(assign[0]), int(assign[2]), int(assign[3])}) == 3
+
+
+def test_three_ring_wheel_keeps_cool_and_warm_restrained_colours_separate():
+    """
+    Pure unit test: two large restrained masses of the SAME mid-value (cool slate-blue wall vs
+    warm umber canopy) must stay separate mixes rather than cancelling into dead neutral grey,
+    while still keeping the vibrant focal accent and deep dark value floor.
+    """
+    h, w = 100, 100
+    img = np.zeros((h, w, 3), dtype=np.uint8)
+    img[:45, :50] = [115, 126, 152]   # cool restrained slate-blue wall (mid value)
+    img[:45, 50:] = [145, 125, 106]   # warm restrained umber canopy (same mid value!)
+    img[45:80, :65] = [176, 186, 194] # pale cool sky/path
+    img[45:80, 65:] = [242, 178, 146] # vibrant sunlit salmon pink (~12%)
+    img[80:, :] = [42, 38, 35]        # deep dark shadow floor
+
+    lab = srgb_to_oklab(img)
+    valid = np.ones((h, w), dtype=bool)
+    centers = _select_gamut_wheel_palette(lab, valid, num_colors=5)
+    assert len(centers) == 5
+
+    # Every one of the 5 distinct paint mixes must be matched closely (cool blue != warm brown!)
+    targets = srgb_to_oklab(
+        np.array(
+            [[115, 126, 152], [145, 125, 106], [176, 186, 194], [242, 178, 146], [42, 38, 35]],
+            dtype=np.uint8,
+        )
+    )
+    for idx, t in enumerate(targets):
+        d = float(np.min(np.linalg.norm(centers - t[None, :], axis=1)))
+        assert d <= 0.035, f"Target mix #{idx} lost or muddied in palette (min dE={d:.4f})"
 
 
 # ----- Real PBN engine quality & visual inspection tests -----
@@ -121,6 +152,17 @@ def test_pbn_main_forms_fidelity_and_simplicity(tag: str, img_path: Path, min_va
     assert m["vibrant_hue_recall"] >= 0.65, (
         f"{tag}: vibrant colour families dropped (recall={m['vibrant_hue_recall']})"
     )
+    # Non-vibrant / restrained coloured-grey balance tests: subtle cool blues, skies, and
+    # warm taupe shadows must keep their temperature & chroma rather than washing out to dead grey!
+    assert m["restrained_de"] <= 0.115, (
+        f"{tag}: restrained colour regions drifted too far (restrained_de={m['restrained_de']})"
+    )
+    assert m["restrained_chroma_retention"] >= 0.68, (
+        f"{tag}: restrained colours washed out to grey (retained={m['restrained_chroma_retention']})"
+    )
+    assert m["restrained_hue_accuracy"] >= 0.58, (
+        f"{tag}: restrained colours lost hue/temperature (acc={m['restrained_hue_accuracy']})"
+    )
     assert res.elapsed_ms < 5000, f"{tag}: too slow ({res.elapsed_ms}ms)"
 
     # Palette must be cleanly sorted Lightest -> Darkest
@@ -164,6 +206,85 @@ def test_pbn_winter_preserves_vibrant_pink_vs_cold_blue_contrast():
     b_lab = srgb_to_oklab(np.array(blue_swatches[0]["rgb"], dtype=np.uint8))
     contrast_de = float(np.linalg.norm(p_lab - b_lab))
     assert contrast_de >= 0.16, f"Pink vs cold blue contrast too weak (dE={contrast_de:.3f})"
+
+
+@pytest.mark.skipif(not HAS_MODELS, reason="ONNX models not present in data/models")
+def test_pbn_winter_preserves_restrained_blue_building_not_grey():
+    """
+    User regression: non-vibrant / restrained colours matter too — the shadowed left building on
+    London Winter Sun is a cool slate/periwinkle blue (not warm/dead grey), and must stay distinct
+    from BOTH the warm umber tree canopy (same mid value, opposite temperature) AND the brighter blue sky.
+    """
+    raw = WINTER_ART.read_bytes()
+    ld_eng = get_line_drawing_engine(MODELS_DIR)
+    rgb, _, _ = ld_eng.get_cached_context(raw, subject_prompt="")
+    ld_png, _ = ld_eng.generate(raw, edge_threshold=85, feature_focus=30, subject_prompt="")
+    res = generate_paint_by_numbers(
+        raw, models_dir=MODELS_DIR, line_drawing_bytes=ld_png, num_colors=10, simplicity=55
+    )
+
+    h, w = rgb.shape[:2]
+    orig_lab = srgb_to_oklab(rgb)
+    pal_lab = np.vstack([np.zeros((1, 3), dtype=np.float32), srgb_to_oklab(res.palette_rgb)])
+    rec_lab = pal_lab[res.color_idx_map]
+
+    # Left shadowed building crop (x: 8..38%, y: 38..66%), filtered to its actual cool wall pixels
+    sub_o = orig_lab[int(h * 0.38) : int(h * 0.66), int(w * 0.08) : int(w * 0.38)]
+    sub_r = rec_lab[int(h * 0.38) : int(h * 0.66), int(w * 0.08) : int(w * 0.38)]
+    oL = sub_o[..., 0]
+    oC = np.hypot(sub_o[..., 1], sub_o[..., 2])
+    oH = (np.degrees(np.arctan2(sub_o[..., 2], sub_o[..., 1])) + 360.0) % 360.0
+    wall = (oH >= 220.0) & (oH <= 300.0) & (oC >= 0.025) & (oC <= 0.10) & (oL >= 0.42) & (oL <= 0.72)
+    assert int(wall.sum()) > 1000
+
+    wr = sub_r[wall]
+    rC = np.hypot(wr[:, 1], wr[:, 2])
+    rH = (np.degrees(np.arctan2(wr[:, 2], wr[:, 1])) + 360.0) % 360.0
+    med_c = float(np.median(rC))
+    med_h = float(np.median(rH))
+    mean_b = float(wr[:, 2].mean())
+
+    # Must genuinely read as cool slate/periwinkle blue (not collapsed into dead/warm grey!)
+    assert 0.028 <= med_c <= 0.075, f"Left building chroma drifted (expected restrained blue, got C={med_c:.3f})"
+    assert 225.0 <= med_h <= 295.0, f"Left building hue drifted away from blue (got H={med_h:.1f})"
+    assert mean_b <= -0.020, f"Left building lost cool blue temperature (mean b={mean_b:+.3f})"
+
+    # Palette must separately represent cool restrained mid-blue AND warm restrained mid-taupe
+    cool_mid = [
+        sw for sw in res.palette
+        if 0.48 <= sw["oklch"]["L"] <= 0.68 and 0.028 <= sw["oklch"]["C"] <= 0.068 and 230.0 <= sw["oklch"]["H"] <= 290.0
+    ]
+    warm_mid = [
+        sw for sw in res.palette
+        if 0.48 <= sw["oklch"]["L"] <= 0.68 and 0.025 <= sw["oklch"]["C"] <= 0.070 and 35.0 <= sw["oklch"]["H"] <= 85.0
+    ]
+    assert cool_mid, f"Missing restrained cool slate-blue mix in winter palette: {res.palette}"
+    assert warm_mid, f"Missing restrained warm taupe mix in winter palette: {res.palette}"
+
+
+@pytest.mark.skipif(not HAS_MODELS, reason="ONNX models not present in data/models")
+def test_pbn_restrained_colours_separate_cool_and_warm_on_brick():
+    """Overcast Brick must preserve restrained cool-vs-warm architectural greys alongside vivid accents."""
+    raw = BRICK_ART.read_bytes()
+    ld_eng = get_line_drawing_engine(MODELS_DIR)
+    ld_png, _ = ld_eng.generate(raw, edge_threshold=85, feature_focus=30, subject_prompt="")
+    res = generate_paint_by_numbers(
+        raw, models_dir=MODELS_DIR, line_drawing_bytes=ld_png, num_colors=10, simplicity=55
+    )
+    m = res.metrics
+    assert m["restrained_hue_accuracy"] >= 0.62, f"Brick restrained hue accuracy too low: {m}"
+    assert 0.72 <= m["restrained_chroma_retention"] <= 1.35, f"Brick restrained chroma drift: {m}"
+    # Must contain both restrained warm taupe/stone AND cool teal/slate-blue mixes
+    cool_restrained = [
+        sw for sw in res.palette
+        if 0.25 <= sw["oklch"]["L"] <= 0.70 and sw["oklch"]["C"] >= 0.022 and 160.0 <= sw["oklch"]["H"] <= 280.0
+    ]
+    warm_restrained = [
+        sw for sw in res.palette
+        if 0.50 <= sw["oklch"]["L"] <= 0.88 and 0.024 <= sw["oklch"]["C"] <= 0.070 and 35.0 <= sw["oklch"]["H"] <= 85.0
+    ]
+    assert cool_restrained, f"Brick missing cool restrained mixes: {res.palette}"
+    assert warm_restrained, f"Brick missing warm restrained mixes: {res.palette}"
 
 
 @pytest.mark.skipif(not HAS_MODELS, reason="ONNX models not present in data/models")
