@@ -797,30 +797,70 @@
 
       <!-- STEP 2: PAINT-BY-NUMBERS FOLLOW-ON WORKSPACE -->
       <div class="ld-workspace pbn-workspace hidden" id="pbn-workspace">
-        <section class="ld-stage-col">
+        <section class="ld-stage-col pbn-stage-col">
           <div class="ld-stage-bar">
             <div class="seg-group ld-view-modes" id="pbn-view-modes">
               <button type="button" class="seg active" data-mode="side-by-side">Side-by-Side</button>
               <button type="button" class="seg" data-mode="painted">Colour Masses</button>
-              <button type="button" class="seg" data-mode="sheet">Numbered Sheet</button>
+              <button type="button" class="seg" data-mode="overlay">Overlay</button>
+              <button type="button" class="seg" data-mode="sheet">Print Sheet</button>
             </div>
-            <div class="pbn-hover-badge hidden" id="pbn-hover-badge"></div>
+
+            <div class="pbn-stage-bar-right">
+              <label class="slider-pill hidden" id="pbn-overlay-opacity-wrap" title="Blend colour masses over the original painting">
+                <span>Blend</span>
+                <input id="pbn-overlay-opacity" type="range" min="15" max="100" value="65" />
+                <strong id="pbn-overlay-opacity-val">65%</strong>
+              </label>
+
+              <label class="slider-pill hidden" id="pbn-ink-opacity-wrap" title="Make printed numbers & outlines lighter for painting over in oils">
+                <span>Ink darkness</span>
+                <input id="pbn-ink-opacity" type="range" min="20" max="90" value="50" />
+                <strong id="pbn-ink-opacity-val">50%</strong>
+              </label>
+
+              <div class="pbn-stepper hidden" id="pbn-stepper" aria-label="Step through colours">
+                <button type="button" class="pbn-step-btn" id="pbn-step-prev" title="Previous colour (←)">‹</button>
+                <span class="pbn-step-label" id="pbn-step-label">
+                  <span class="pbn-badge-dot" id="pbn-step-dot"></span>
+                  <strong id="pbn-step-text">#1 of 10</strong>
+                </span>
+                <button type="button" class="pbn-step-btn" id="pbn-step-next" title="Next colour (→)">›</button>
+                <button type="button" class="pbn-step-clear" id="pbn-step-clear" title="Show all colours (Esc)">×</button>
+              </div>
+            </div>
           </div>
 
           <div class="ld-stage-well mode-side-by-side" id="pbn-stage-well">
             <figure class="ld-image-pane" id="pbn-ref-pane">
-              <span class="canvas-tag">Original Artwork</span>
-              <div class="ld-img-frame">
+              <span class="canvas-tag">Original Artwork <span class="muted">· hover to match</span></span>
+              <div class="ld-img-frame pbn-ref-frame">
                 <img id="pbn-ref-img" src="" alt="Original Artwork" />
               </div>
             </figure>
 
             <figure class="ld-image-pane" id="pbn-canvas-pane">
               <span class="canvas-tag" id="pbn-canvas-caption">Colour Masses</span>
-              <div class="ld-img-frame pbn-canvas-frame">
+              <div class="ld-img-frame pbn-canvas-frame" id="pbn-canvas-frame">
                 <canvas id="pbn-canvas"></canvas>
+                <div class="pbn-loading-scrim hidden" id="pbn-loading-scrim">
+                  <span>Extracting main colour masses…</span>
+                </div>
               </div>
             </figure>
+          </div>
+
+          <!-- Calm bottom hover readout bar (never overlaps the painting) -->
+          <div class="pbn-inspector-bar" id="pbn-inspector-bar">
+            <div class="pbn-inspector-idle tiny muted" id="pbn-inspector-idle">
+              Hover any area on the painting or colour map to reveal its outline &amp; mix · Click to isolate one colour · Use <kbd>←</kbd>/<kbd>→</kbd> to step through mixes
+            </div>
+            <div class="pbn-inspector-active hidden" id="pbn-inspector-active">
+              <span class="pbn-inspector-swatch" id="pbn-insp-swatch"></span>
+              <strong class="pbn-inspector-num" id="pbn-insp-num">#1</strong>
+              <span class="pbn-inspector-desc" id="pbn-insp-desc"></span>
+              <span class="pbn-inspector-meta tiny muted" id="pbn-insp-meta"></span>
+            </div>
           </div>
         </section>
 
@@ -830,7 +870,16 @@
               <h3>Paint-by-Numbers</h3>
               <button type="button" class="btn btn-xs btn-subtle" id="pbn-btn-back-lines">← Lines</button>
             </div>
-            <p class="tiny muted" id="pbn-engine-tag">Main forms, colours &amp; values</p>
+            <p class="tiny muted" id="pbn-summary-line">Main forms, colours &amp; vibrant accents</p>
+          </div>
+
+          <div class="ld-control-group">
+            <span class="ld-input-label">Study style</span>
+            <div class="ld-prompt-presets" id="pbn-presets">
+              <button type="button" class="pill" data-colors="7" data-simplicity="75">Big Block-In</button>
+              <button type="button" class="pill active" data-colors="10" data-simplicity="55">Studio Study</button>
+              <button type="button" class="pill" data-colors="14" data-simplicity="30">Detailed</button>
+            </div>
           </div>
 
           <div class="ld-control-group">
@@ -860,7 +909,7 @@
           <div class="pbn-checks">
             <label class="check-row tiny">
               <input id="pbn-show-numbers" type="checkbox" />
-              <span>Show numbers on colour view</span>
+              <span>Always show numbers</span>
             </label>
             <label class="check-row tiny">
               <input id="pbn-show-outlines" type="checkbox" />
@@ -872,25 +921,30 @@
             </label>
           </div>
 
-          <button type="button" class="btn btn-accent ld-generate-btn" id="pbn-btn-generate">
-            Update Paint-by-Numbers
-          </button>
-
           <p class="ld-status hidden" id="pbn-status" role="status"></p>
 
           <div class="pbn-palette-section">
-            <div class="ld-slider-head">
-              <label>Palette (Light → Dark)</label>
-              <span class="tiny muted">Hover / click to spotlight</span>
+            <div class="pbn-palette-head">
+              <span class="ld-input-label" id="pbn-palette-heading">Palette · Light → Dark</span>
+              <div class="pbn-palette-tools">
+                <button type="button" class="btn btn-xs btn-subtle" id="pbn-btn-merge" title="Combine two similar swatches into one mix">Merge</button>
+                <button type="button" class="btn btn-xs btn-subtle hidden" id="pbn-btn-reset-merges" title="Restore original palette">Reset</button>
+              </div>
+            </div>
+            <div class="pbn-merge-banner hidden" id="pbn-merge-banner">
+              Pick two swatches to combine into one mix
             </div>
             <div class="pbn-palette-list" id="pbn-palette-list"></div>
           </div>
 
-          <div class="ld-result-actions">
+          <div class="ld-result-actions pbn-export-actions">
             <div class="ld-result-btn-row">
-              <button type="button" class="btn btn-accent" id="pbn-download-sheet">Sheet PNG</button>
-              <button type="button" class="btn btn-subtle" id="pbn-download-key">Colour Key</button>
+              <button type="button" class="btn btn-accent" id="pbn-btn-save">Save to artwork</button>
+              <button type="button" class="btn btn-subtle" id="pbn-download-sheet">Print Sheet PNG</button>
             </div>
+            <button type="button" class="btn btn-subtle pbn-key-btn" id="pbn-download-key">
+              Download Colour Key Card (PNG)
+            </button>
           </div>
         </aside>
       </div>

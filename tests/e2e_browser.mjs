@@ -228,25 +228,124 @@ async function run() {
     assert.ok(await page.locator('#ld-ref-pane:not(.hidden)').isVisible());
     assert.ok(await page.locator('#ld-result-pane:not(.hidden)').isVisible());
 
-    // 7. Follow-on Paint-by-Numbers flow (clean borderless masses + hover-to-reveal + sheet mode)
-    console.log('7. Testing Paint-by-Numbers follow-on workspace + hover-to-reveal ...');
+    // 7. Follow-on Paint-by-Numbers UX (clean borderless masses, cross-hover, isolate+step, merge/reset, modes, save)
+    console.log('7. Testing Paint-by-Numbers follow-on workspace UX ...');
     await page.click('#ld-btn-pbn');
     await page.waitForSelector('#pbn-workspace:not(.hidden)');
-    await page.waitForSelector('#pbn-status.ok', { timeout: 60000 });
-    const pbnStatus = (await page.textContent('#pbn-status')).trim();
-    console.log(`   PBN Status: ${pbnStatus}`);
-    assert.ok((await page.locator('#pbn-palette-list .pbn-swatch-row').count()) >= 6);
+    await page.waitForFunction(
+      () =>
+        document.querySelectorAll('#pbn-palette-list .pbn-swatch-row').length >= 6 &&
+        document.getElementById('pbn-loading-scrim')?.classList.contains('hidden'),
+      { timeout: 60000 }
+    );
+    const initialSwatchCount = await page.locator('#pbn-palette-list .pbn-swatch-row').count();
+    console.log(`   PBN loaded: ${initialSwatchCount} colours (${(await page.textContent('#pbn-summary-line')).trim()})`);
+
+    // Check PBN view-mode buttons are unclipped at 1440x900 and 1100x800
+    for (const [vw, vh] of [
+      [1440, 900],
+      [1100, 800],
+    ]) {
+      await page.setViewportSize({ width: vw, height: vh });
+      await checkNoHorizontalOverflow(page, `PBN ${vw}x${vh}`);
+      const pbnSegs = await page.evaluate(() =>
+        [...document.querySelectorAll('#pbn-view-modes .seg')].map((el) => {
+          const r = el.getBoundingClientRect();
+          return {
+            text: el.textContent.trim(),
+            left: r.left,
+            right: r.right,
+            scrollWidth: el.scrollWidth,
+            clientWidth: el.clientWidth,
+          };
+        })
+      );
+      assert.equal(pbnSegs.length, 4, 'Expected 4 PBN view mode buttons');
+      for (const btn of pbnSegs) {
+        assert.ok(btn.left >= 0, `[PBN ${vw}] button "${btn.text}" clipped left`);
+        assert.ok(btn.right <= vw, `[PBN ${vw}] button "${btn.text}" clipped right`);
+        assert.ok(
+          btn.scrollWidth <= btn.clientWidth + 2,
+          `[PBN ${vw}] button "${btn.text}" truncated (${btn.scrollWidth} > ${btn.clientWidth})`
+        );
+      }
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+
     const canvasBox = await page.locator('#pbn-canvas').boundingBox();
+    const refBox = await page.locator('#pbn-ref-img').boundingBox();
     assert.ok(canvasBox && canvasBox.width > 120 && canvasBox.height > 120);
-    // Hover center of canvas -> reveals section info badge without lines cluttering default view
-    await page.mouse.move(canvasBox.x + canvasBox.width * 0.5, canvasBox.y + canvasBox.height * 0.5);
-    await page.waitForSelector('#pbn-hover-badge:not(.hidden)');
-    await maybeShot(page, 'e2e_pbn_side_by_side_hover.png');
+    assert.ok(refBox && Math.abs(canvasBox.height - refBox.height) < 6,
+      `Side-by-side heights should match closely: ref=${refBox?.height}, canvas=${canvasBox.height}`);
+
+    // Hover Colour Masses canvas -> reveals outline + # pill + bottom inspector bar
+    await page.mouse.move(canvasBox.x + canvasBox.width * 0.52, canvasBox.y + canvasBox.height * 0.48);
+    await page.waitForSelector('#pbn-inspector-active:not(.hidden)');
+    const inspText = (await page.textContent('#pbn-inspector-active')).trim();
+    assert.match(inspText, /#\d+.*Val\s+\d+\.\d+\/9/s, `Unexpected inspector text: ${inspText}`);
+    await maybeShot(page, 'e2e_pbn_hover.png');
+
+    // Cross-hover on Original Artwork image -> also drives inspector & outline
+    await page.mouse.move(refBox.x + refBox.width * 0.3, refBox.y + refBox.height * 0.25);
+    await page.waitForSelector('#pbn-inspector-active:not(.hidden)');
+    const crossInspText = (await page.textContent('#pbn-inspector-active')).trim();
+    assert.match(crossInspText, /#\d+.*Val\s+\d+\.\d+\/9/s);
+
+    // Move mouse away, then click swatch #1 -> isolates + shows stepper -> step next -> Esc clears
+    await page.mouse.move(10, 10);
+    await page.locator('#pbn-palette-list .pbn-swatch-row .pbn-swatch-main').first().click();
+    await page.waitForSelector('#pbn-stepper:not(.hidden)');
+    assert.equal((await page.textContent('#pbn-step-text')).trim(), `#1 of ${initialSwatchCount}`);
+    await page.click('#pbn-step-next');
+    assert.equal((await page.textContent('#pbn-step-text')).trim(), `#2 of ${initialSwatchCount}`);
+    await maybeShot(page, 'e2e_pbn_isolated.png');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#pbn-stepper', { state: 'hidden' });
+
+    // Instant client-side Merge two swatches + Reset
+    await page.click('#pbn-btn-merge');
+    await page.waitForSelector('#pbn-merge-banner:not(.hidden)');
+    await page.locator('#pbn-palette-list .pbn-swatch-row .pbn-swatch-main').nth(0).click();
+    await page.locator('#pbn-palette-list .pbn-swatch-row .pbn-swatch-main').nth(1).click();
+    assert.equal(
+      await page.locator('#pbn-palette-list .pbn-swatch-row').count(),
+      initialSwatchCount - 1,
+      'Merging two swatches should reduce palette count by 1'
+    );
+    await page.waitForSelector('#pbn-btn-reset-merges:not(.hidden)');
+    await page.click('#pbn-btn-reset-merges');
+    assert.equal(
+      await page.locator('#pbn-palette-list .pbn-swatch-row').count(),
+      initialSwatchCount,
+      'Reset should restore original palette count'
+    );
+
+    // Overlay mode (with Blend slider) & Print Sheet mode (with Ink darkness slider)
+    await page.click('#pbn-view-modes .seg[data-mode="overlay"]');
+    assert.equal(await page.locator('#pbn-view-modes .seg[data-mode="overlay"].active').count(), 1);
+    assert.ok(await page.locator('#pbn-overlay-opacity-wrap:not(.hidden)').isVisible());
+    await page.waitForTimeout(160);
+    await maybeShot(page, 'e2e_pbn_overlay.png');
 
     await page.click('#pbn-view-modes .seg[data-mode="sheet"]');
+    assert.equal(await page.locator('#pbn-view-modes .seg[data-mode="sheet"].active').count(), 1);
+    assert.ok(await page.locator('#pbn-ink-opacity-wrap:not(.hidden)').isVisible());
+    await page.waitForTimeout(160);
     await maybeShot(page, 'e2e_pbn_sheet.png');
+
+    // Save Print Sheet to artwork -> verify saved card with PBN badge in Lines view -> clean up
+    await page.click('#pbn-btn-save');
+    await page.waitForSelector('#pbn-status.ok', { timeout: 15000 });
+    assert.match((await page.textContent('#pbn-status')).trim(), /Saved print sheet/i);
     await page.click('#pbn-btn-back-lines');
     await page.waitForSelector('#ld-workspace:not(.hidden)');
+    await page.waitForSelector('#ld-saved-list .ld-saved-card');
+    assert.match((await page.textContent('#ld-saved-list .ld-saved-card')).trim(), /PBN/i);
+    // Clean up saved PBN card so Step 8 tests a fresh saved line drawing count
+    await page.locator('#ld-saved-list .ld-saved-card .act-del').first().click();
+    await page.waitForFunction(
+      () => document.querySelectorAll('#ld-saved-list .ld-saved-card').length === 0
+    );
 
     // 8. Test localized multi-phrase prompt ("people . windows") -> isolated subjects
     console.log('8. Testing localized multi-phrase prompt ("people . windows") ...');

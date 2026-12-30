@@ -1,5 +1,6 @@
 /* Studio-neutral dark-mid grey palette so simultaneous contrast doesn't distort colour judgement */
 :root {
+  color-scheme: dark;
   --bg-well: #1f2023;
   --bg-panel: #27282c;
   --bg-elev: #313338;
@@ -617,6 +618,11 @@ html, body {
   display: flex;
   align-items: center;
   gap: 6px;
+  cursor: pointer;
+}
+
+.check-row input[type="checkbox"] {
+  accent-color: var(--accent);
   cursor: pointer;
 }
 
@@ -3216,26 +3222,137 @@ kbd {
   color: #ffffff;
 }
 
+.pbn-stage-col {
+  gap: 10px;
+}
+
+.pbn-stage-bar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pbn-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--bg-panel);
+  border: 1px solid rgba(142, 178, 216, 0.5);
+  font-size: 11.5px;
+  color: var(--text);
+}
+
+.pbn-step-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px;
+  white-space: nowrap;
+}
+
+.pbn-step-btn,
+.pbn-step-clear {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  font-size: 14px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.pbn-step-btn:hover,
+.pbn-step-clear:hover {
+  background: var(--bg-elev);
+  color: var(--text);
+}
+
+.pbn-stage-col .ld-image-pane {
+  width: 100%;
+}
+
+.pbn-ref-frame,
+.pbn-canvas-frame {
+  position: relative;
+  width: min(100%, calc(64vh * var(--pbn-ar, 1)));
+}
+
+.pbn-ref-frame img,
 .pbn-canvas-frame canvas {
   display: block;
-  max-width: 100%;
-  max-height: 62vh;
-  width: auto;
+  width: 100%;
   height: auto;
+  max-width: 100%;
+  max-height: 64vh;
   cursor: crosshair;
 }
 
-.pbn-hover-badge {
-  display: inline-flex;
+.pbn-canvas-frame.is-sheet {
+  background: #ffffff;
+}
+
+.pbn-loading-scrim {
+  position: absolute;
+  inset: 0;
+  background: rgba(24, 25, 29, 0.72);
+  backdrop-filter: blur(2px);
+  display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 4px 10px;
-  border-radius: 999px;
+  justify-content: center;
+  font-size: 12px;
+  color: #e9eaee;
+  pointer-events: none;
+}
+
+.pbn-inspector-bar {
+  display: flex;
+  align-items: center;
+  min-height: 38px;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
   background: var(--bg-panel);
+  border: 1px solid var(--border-soft);
+}
+
+.pbn-inspector-idle kbd {
+  font-family: inherit;
+  font-size: 10px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--bg-well);
   border: 1px solid var(--border);
-  font-size: 11.5px;
   color: var(--text);
-  white-space: nowrap;
+}
+
+.pbn-inspector-active {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--text);
+}
+
+.pbn-inspector-swatch {
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  flex-shrink: 0;
+}
+
+.pbn-inspector-num {
+  font-size: 12.5px;
+  font-weight: 700;
 }
 
 .pbn-badge-dot {
@@ -3244,6 +3361,11 @@ kbd {
   border-radius: 3px;
   border: 1px solid rgba(255, 255, 255, 0.28);
   flex-shrink: 0;
+}
+
+.pbn-controls-panel {
+  padding: 14px 16px 14px;
+  gap: 11px;
 }
 
 .pbn-panel-title-row {
@@ -3256,8 +3378,8 @@ kbd {
 .pbn-checks {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 8px 10px;
+  gap: 5px;
+  padding: 7px 10px;
   border-radius: var(--radius-sm);
   background: var(--bg-well);
   border: 1px solid var(--border-soft);
@@ -3268,31 +3390,59 @@ kbd {
   flex-direction: column;
   gap: 6px;
   min-height: 0;
+  flex: 1;
+}
+
+.pbn-palette-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.pbn-palette-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pbn-palette-tools .btn.active {
+  background: var(--accent-dim);
+  border-color: var(--accent);
+  color: #f3d7c6;
+}
+
+.pbn-merge-banner {
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: rgba(212, 149, 116, 0.14);
+  border: 1px solid rgba(212, 149, 116, 0.42);
+  color: #f3d7c6;
+  font-size: 11px;
+  line-height: 1.35;
 }
 
 .pbn-palette-list {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  max-height: 260px;
+  flex: 1;
+  min-height: 140px;
   overflow-y: auto;
   padding-right: 2px;
 }
 
 .pbn-swatch-row {
-  appearance: none;
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 5px 7px;
+  gap: 8px;
+  padding: 3.5px 6px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-soft);
   background: var(--bg-well);
   color: var(--text);
-  text-align: left;
-  cursor: pointer;
-  transition: border-color 0.12s, background 0.12s;
+  transition: border-color 0.12s, background 0.12s, opacity 0.12s;
 }
 
 .pbn-swatch-row:hover,
@@ -3306,11 +3456,37 @@ kbd {
   box-shadow: 0 0 0 1px rgba(142, 178, 216, 0.35);
 }
 
+.pbn-swatch-row.merge-pick {
+  border-color: var(--accent);
+  background: rgba(212, 149, 116, 0.18);
+  box-shadow: 0 0 0 1px rgba(212, 149, 116, 0.55);
+}
+
+.pbn-swatch-row.is-hidden {
+  opacity: 0.42;
+}
+
+.pbn-swatch-main {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  padding: 0;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
 .pbn-swatch-chip {
   width: 26px;
   height: 26px;
   border-radius: 4px;
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.22);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -3332,4 +3508,34 @@ kbd {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.pbn-swatch-eye {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.pbn-swatch-eye:hover {
+  background: var(--bg-elev);
+  color: var(--text);
+}
+
+.pbn-export-actions {
+  gap: 6px;
+}
+
+.pbn-key-btn {
+  width: 100%;
+  font-size: 11.5px;
 }

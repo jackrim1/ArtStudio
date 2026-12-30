@@ -207,6 +207,12 @@ async function generateLocalEdgePreviewBlob(photoSrc, { edgeThreshold, featureFo
 
 function formatSettingsBadge(settings) {
   if (!settings || typeof settings !== 'object') return '';
+  if (settings.kind === 'paint_by_numbers') {
+    const parts = ['PBN'];
+    if (settings.num_colors !== undefined) parts.push(`${settings.num_colors} cols`);
+    if (settings.simplicity !== undefined) parts.push(`Simp ${settings.simplicity}`);
+    return parts.join(' · ');
+  }
   const parts = [];
   if (settings.edge_threshold !== undefined) parts.push(`Edge ${settings.edge_threshold}`);
   if (settings.feature_focus !== undefined) parts.push(`Focus ${settings.feature_focus}`);
@@ -300,6 +306,7 @@ export function createLineDrawingController({
     dom.pbnWorkspace.classList.toggle('hidden', !isPbn);
     dom.stepLinesBtn.classList.toggle('active', !isPbn);
     dom.stepPbnBtn.classList.toggle('active', isPbn);
+    pbnCtrl.setActive(isPbn);
     if (dom.titleKicker) {
       dom.titleKicker.textContent = isPbn ? 'Paint-by-Numbers' : 'Line Drawing';
     }
@@ -307,6 +314,18 @@ export function createLineDrawingController({
 
   const pbnCtrl = createPaintByNumbersController({
     onBackToLines: () => setStep('lines'),
+    onSaveSheet: async (blob, pbnSettings) => {
+      if (!currentRef || !onSaveDrawing) return;
+      const saved = await onSaveDrawing(currentRef, blob, pbnSettings);
+      if (saved) {
+        if (saved.artwork_id && !currentRef.artworkId) {
+          currentRef.artworkId = saved.artwork_id;
+        }
+        savedDrawings = [saved, ...savedDrawings.filter((item) => item.id !== saved.id)];
+        renderSavedStrip();
+      }
+      return saved;
+    },
   });
 
   async function openPaintByNumbers() {
