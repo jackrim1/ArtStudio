@@ -40,7 +40,7 @@ from tokenizers import Tokenizer
 # Suppress noisy non-fatal constant-folding warnings from FP16 CPU kernels
 ort.set_default_logger_severity(3)
 
-DEFAULT_SUBJECT_PROMPT = "person . face . body . clothing"
+DEFAULT_SUBJECT_PROMPT = ""
 
 MIN_WORKING_DIM = 768
 MAX_WORKING_DIM = 1024
@@ -267,19 +267,31 @@ class LineDrawingEngine:
 
         seq_len = input_ids.shape[1]
         probs = _sigmoid(logits[0, :, :seq_len])
-        # Ignore [PAD]=0, [CLS]=101, [SEP]=102, '.'=1012
-        valid_tok = np.array(
-            [tid not in (0, 101, 102, 1012) for tid in enc.ids], dtype=bool
-        )
+        # Map each valid token to its dot-separated phrase index so NMS deduplicates
+        # within the same subject phrase without letting 'trees' suppress 'buildings'.
+        phrase_of_tok = np.full(seq_len, -1, dtype=np.int32)
+        phrase_idx = 0
+        for idx_t, tid in enumerate(enc.ids):
+            if tid in (0, 101, 102):
+                continue
+            if tid == 1012:  # '.'
+                phrase_idx += 1
+                continue
+            phrase_of_tok[idx_t] = phrase_idx
+
+        valid_tok = phrase_of_tok >= 0
         if not valid_tok.any():
             return np.empty((0, 4), dtype=np.float32)
 
-        scores = probs[:, valid_tok].max(axis=-1)
+        masked_probs = np.where(valid_tok[None, :], probs, -1.0)
+        best_tok_idx = masked_probs.argmax(axis=-1)
+        scores = masked_probs[np.arange(masked_probs.shape[0]), best_tok_idx]
         keep = scores >= box_threshold
         if not keep.any():
             return np.empty((0, 4), dtype=np.float32)
 
         kept_scores = scores[keep]
+        kept_phrases = phrase_of_tok[best_tok_idx[keep]]
         kept_boxes = pred_boxes[0][keep]
 
         cx = kept_boxes[:, 0] * orig_w
@@ -293,7 +305,20 @@ class LineDrawingEngine:
         y2 = np.clip(cy + bh / 2.0, 0.0, orig_h)
         xyxy = np.stack([x1, y1, x2, y2], axis=-1).astype(np.float32)
 
-        dedup_boxes, _ = _nms_boxes(xyxy, kept_scores, iou_threshold=0.65)
+        # Per-phrase NMS first (IoU 0.65), then only collapse near-identical cross-phrase duplicates (IoU 0.88)
+        per_phrase_boxes: list[np.ndarray] = []
+        per_phrase_scores: list[np.ndarray] = []
+        for p_id in np.unique(kept_phrases):
+            sel = kept_phrases == p_id
+            b_p, s_p = _nms_boxes(xyxy[sel], kept_scores[sel], iou_threshold=0.65)
+            if len(b_p):
+                per_phrase_boxes.append(b_p)
+                per_phrase_scores.append(s_p)
+        if not per_phrase_boxes:
+            return np.empty((0, 4), dtype=np.float32)
+        merged_boxes = np.concatenate(per_phrase_boxes, axis=0)
+        merged_scores = np.concatenate(per_phrase_scores, axis=0)
+        dedup_boxes, _ = _nms_boxes(merged_boxes, merged_scores, iou_threshold=0.88)
         return dedup_boxes[:MAX_DETECTED_BOXES]
 
     # ----- Stage 3: Soft feathered GrabCut foreground mask from detected boxes -----
@@ -306,16 +331,28 @@ class LineDrawingEngine:
 
         h, w = rgb.shape[:2]
 
-        # If a detected subject spans nearly the entire frame (e.g. trees/architecture across
-        # the whole painting), avoid chopping corners with a rectangular mask.
+        # If any single subject spans nearly the entire frame, avoid chopping corners with a mask.
         areas = (boxes[:, 2] - boxes[:, 0]) * (boxes[:, 3] - boxes[:, 1])
-        if float(areas.max()) > 0.80 * w * h:
+        if float(areas.max()) > 0.78 * w * h:
             return None
 
         scale = min(1.0, GRABCUT_MAX_DIM / float(max(h, w)))
         sw = max(32, int(round(w * scale)))
         sh = max(32, int(round(h * scale)))
         small = cv2.resize(rgb, (sw, sh), interpolation=cv2.INTER_AREA)
+
+        # If the combined union of all detected subjects already covers almost the entire painting
+        # (e.g. 'trees . buildings . people . windows' across a full streetscape), return full-scene edges.
+        union_check = np.zeros((sh, sw), dtype=np.uint8)
+        for box in boxes:
+            ux1 = max(0, int(round(box[0] * scale)))
+            uy1 = max(0, int(round(box[1] * scale)))
+            ux2 = min(sw, int(round(box[2] * scale)))
+            uy2 = min(sh, int(round(box[3] * scale)))
+            if ux2 > ux1 and uy2 > uy1:
+                union_check[uy1:uy2, ux1:ux2] = 255
+        if float((union_check > 0).mean()) > 0.76:
+            return None
 
         combined = np.zeros((sh, sw), dtype=np.uint8)
         for box in boxes:
@@ -347,6 +384,15 @@ class LineDrawingEngine:
                 )
                 continue
 
+            # Large or edge-spanning boxes (expansive trees, rows of buildings, streets) lack a clean
+            # surrounding background ring for GrabCut and frequently collapse onto a single colour swatch.
+            # Keep the full feathered box region instead of letting GrabCut carve holes in the subject.
+            box_area_frac = (rw * rh) / float(sw * sh)
+            edges_touched = int(x1 <= 2) + int(y1 <= 2) + int(x2 >= sw - 3) + int(y2 >= sh - 3)
+            if box_area_frac > 0.30 or edges_touched >= 3:
+                cv2.rectangle(combined, (x1, y1), (x2, y2), 255, -1)
+                continue
+
             gc_mask = np.zeros((sh, sw), dtype=np.uint8)
             bgd = np.zeros((1, 65), dtype=np.float64)
             fgd = np.zeros((1, 65), dtype=np.float64)
@@ -355,7 +401,8 @@ class LineDrawingEngine:
                 fg = np.where((gc_mask == cv2.GC_FGD) | (gc_mask == cv2.GC_PR_FGD), 255, 0).astype(
                     np.uint8
                 )
-                if int(fg.sum()) > 0:
+                # Guard against GrabCut collapsing on dappled/painterly textures (<25% of box kept)
+                if int((fg > 0).sum()) >= 0.25 * rw * rh:
                     combined = cv2.bitwise_or(combined, fg)
                 else:
                     cv2.ellipse(

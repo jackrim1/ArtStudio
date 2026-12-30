@@ -233,3 +233,21 @@ def test_localized_multi_phrase_isolates_requested_subjects(engine, winter_bytes
     assert _ink_pct(ink_brick[:, : bw // 3]) >= 1.5, "Left windows missing on brick artwork"
     assert _ink_pct(ink_brick[:, bw // 2 :]) >= 4.0, "Right trees missing on brick artwork"
     assert _ink_pct(ink_brick) <= 20.0
+
+
+def test_segment_boxes_returns_full_scene_on_high_union_and_never_collapses_large_boxes():
+    """Large multi-colour boxes or >76% combined union must not let GrabCut carve holes."""
+    rng = np.random.default_rng(7)
+    rgb = rng.integers(0, 255, size=(300, 400, 3), dtype=np.uint8)
+
+    # Combined union > 76% -> full scene (None mask) even when no single box exceeds 78%
+    two_halves = np.array([[0, 0, 220, 300], [180, 0, 400, 300]], dtype=np.float32)
+    assert LineDrawingEngine.segment_boxes_grabcut(rgb, two_halves) is None
+
+    # A single 55% box covering the right half must retain almost all pixels inside the box
+    right_box = np.array([[180, 0, 400, 300]], dtype=np.float32)
+    mask = LineDrawingEngine.segment_boxes_grabcut(rgb, right_box)
+    assert mask is not None
+    # Left strip stays excluded, interior of right box is preserved (no GrabCut collapse)
+    assert float((mask[:, :120] > 128).mean()) < 0.05
+    assert float((mask[20:280, 210:380] > 128).mean()) > 0.90

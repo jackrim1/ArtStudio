@@ -9,11 +9,14 @@ import { createPaintByNumbersController } from './paintByNumbers.js';
 const SETTINGS_KEY = 'art-studio-line-drawing-settings';
 const LEGACY_SETTINGS_KEY = 'line-drawing-settings';
 
+const LEGACY_PORTRAIT_DEFAULT = 'person . face . body . clothing';
+
 const DEFAULT_SETTINGS = {
   edgeThreshold: 80,
   featureFocus: 40,
   thinLines: false,
-  subjectPrompt: 'person . face . body . clothing',
+  subjectPrompt: '',
+  settingsVersion: 2,
 };
 
 function clamp(v, lo, hi) {
@@ -25,14 +28,21 @@ function loadSavedSettings() {
     const raw =
       localStorage.getItem(SETTINGS_KEY) || localStorage.getItem(LEGACY_SETTINGS_KEY) || '{}';
     const parsed = JSON.parse(raw);
+    const savedPrompt =
+      typeof parsed.subjectPrompt === 'string' ? parsed.subjectPrompt : DEFAULT_SETTINGS.subjectPrompt;
+    // One-time migration: old installs persisted the legacy portrait prompt by default, which
+    // unexpectedly masked out whole streetscapes when a tiny background figure was detected.
+    const isOldDefault =
+      (!parsed.settingsVersion || parsed.settingsVersion < 2) &&
+      savedPrompt.trim().toLowerCase() === LEGACY_PORTRAIT_DEFAULT;
     return {
       edgeThreshold:
         parsed.edgeThreshold !== undefined ? clamp(Number(parsed.edgeThreshold) || 0, 0, 100) : DEFAULT_SETTINGS.edgeThreshold,
       featureFocus:
         parsed.featureFocus !== undefined ? clamp(Number(parsed.featureFocus) || 0, 0, 100) : DEFAULT_SETTINGS.featureFocus,
       thinLines: Boolean(parsed.thinLines),
-      subjectPrompt:
-        typeof parsed.subjectPrompt === 'string' ? parsed.subjectPrompt : DEFAULT_SETTINGS.subjectPrompt,
+      subjectPrompt: isOldDefault ? '' : savedPrompt,
+      settingsVersion: 2,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
