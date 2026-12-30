@@ -1,5 +1,7 @@
-from fastapi import FastAPI
-from fastapi.responses import FileResponse
+import hashlib
+
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -12,6 +14,17 @@ from backend.routes.studies import router as studies_router
 from backend.routes.uploads import router as uploads_router
 
 
+def _compute_frontend_version() -> str:
+    """Short content hash across CSS & JS so mobile browsers never keep stale assets."""
+    h = hashlib.sha256()
+    paths = [ROOT_DIR / "styles.css", *sorted((ROOT_DIR / "src").glob("*.js"))]
+    for p in paths:
+        if p.exists():
+            stat = p.stat()
+            h.update(f"{p.name}:{stat.st_size}:{stat.st_mtime_ns}".encode())
+    return h.hexdigest()[:10]
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     configure_oauth(settings)
@@ -21,6 +34,14 @@ def create_app() -> FastAPI:
         version="0.2.0",
         description="Visual colour & value training studio with Studies CRUD and Google OAuth.",
     )
+
+    @app.middleware("http")
+    async def no_stale_frontend_cache(request: Request, call_next):
+        response = await call_next(request)
+        path = request.url.path
+        if path in ("/", "/styles.css") or path.startswith("/src/"):
+            response.headers["Cache-Control"] = "no-cache, must-revalidate"
+        return response
 
     app.add_middleware(
         SessionMiddleware,
@@ -53,7 +74,14 @@ def create_app() -> FastAPI:
 
     @app.get("/", include_in_schema=False)
     def index_html():
-        return FileResponse(ROOT_DIR / "index.html", media_type="text/html")
+        ver = _compute_frontend_version()
+        html = (ROOT_DIR / "index.html").read_text(encoding="utf-8")
+        html = html.replace('href="./styles.css"', f'href="./styles.css?v={ver}"')
+        html = html.replace('src="./src/app.js"', f'src="./src/app.js?v={ver}"')
+        return HTMLResponse(
+            content=html,
+            headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+        )
 
     return app
 

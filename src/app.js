@@ -2730,8 +2730,11 @@ function renderPhotosGrid() {
   uploadTile.htmlFor = 'index-photo-upload';
   uploadTile.innerHTML = `
     <span class="dropzone-icon" aria-hidden="true">+</span>
-    <strong>Add a reference photo</strong>
-    <span class="tiny muted">Click, drop photos here, or press ⌘V</span>
+    <span class="upload-card-copy">
+      <strong>Add a reference photo</strong>
+      <span class="tiny muted desktop-only">Click, drop photos here, or press ⌘V</span>
+      <span class="tiny muted mobile-only">Tap to upload from Photo Library or Camera</span>
+    </span>
   `;
   el.indexPhotosGrid.appendChild(uploadTile);
 
@@ -2835,8 +2838,11 @@ function renderArtworksGrid() {
   uploadTile.htmlFor = 'index-artwork-upload';
   uploadTile.innerHTML = `
     <span class="dropzone-icon" aria-hidden="true">+</span>
-    <strong>Add an artwork</strong>
-    <span class="tiny muted">Click, drop finished paintings, or press ⌘V</span>
+    <span class="upload-card-copy">
+      <strong>Add an artwork</strong>
+      <span class="tiny muted desktop-only">Click, drop finished paintings, or press ⌘V</span>
+      <span class="tiny muted mobile-only">Tap to upload from Photo Library or Camera</span>
+    </span>
   `;
   el.indexArtworksGrid.appendChild(uploadTile);
 
