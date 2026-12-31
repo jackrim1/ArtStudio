@@ -225,6 +225,9 @@ function formatSettingsBadge(settings) {
     return parts.join(' · ');
   }
   const parts = [];
+  if (settings.stage_index !== undefined && settings.stage_index !== null) {
+    parts.push(`S${settings.stage_index}`);
+  }
   if (settings.edge_threshold !== undefined) parts.push(`Edge ${settings.edge_threshold}`);
   if (settings.feature_focus !== undefined) parts.push(`Focus ${settings.feature_focus}`);
   if (settings.thin_lines) parts.push('Thin');
@@ -271,7 +274,12 @@ export function createLineDrawingController({
 
     stageWell: document.getElementById('ld-stage-well'),
     refPane: document.getElementById('ld-ref-pane'),
+    refCaption: document.getElementById('ld-ref-caption'),
     refImg: document.getElementById('ld-ref-img'),
+    stageSourceBanner: document.getElementById('ld-stage-source-banner'),
+    stageSourceLabel: document.getElementById('ld-stage-source-label'),
+    btnBackToStage: document.getElementById('ld-btn-back-to-stage'),
+    btnResetSource: document.getElementById('ld-btn-reset-source'),
     resultPane: document.getElementById('ld-result-pane'),
     resultImg: document.getElementById('ld-result-img'),
     resultCaption: document.getElementById('ld-result-caption'),
@@ -307,6 +315,8 @@ export function createLineDrawingController({
   };
 
   let currentRef = null; // { artworkId, localId, sampleKey, title, imageSrc }
+  let stageSource = null; // { stageIndex, stageTitle, imageSrc } | null
+  let layerSimLoadedKey = null;
   let savedDrawings = []; // LineDrawingOut[]
   let activeResultUrl = null; // currently shown line drawing URL (generated blob URL or saved image_path)
   let activeResultCaption = 'Line Drawing';
@@ -370,6 +380,9 @@ export function createLineDrawingController({
 
   const layerSimCtrl = createLayerSimulatorController({
     onBackToLines: () => setStep('lines'),
+    onStageToLineDrawing: ({ stageIndex, stageTitle, imageSrc }) => {
+      openStageAsLineDrawing({ stageIndex, stageTitle, imageSrc });
+    },
     onOpenInMixer,
     onPromoteArtwork,
   });
@@ -401,14 +414,45 @@ export function createLineDrawingController({
     });
   }
 
+  function getRefKey(ref) {
+    if (!ref) return null;
+    return `${ref.artworkId ?? ''}|${ref.localId ?? ''}|${ref.sampleKey ?? ''}|${ref.imageSrc ?? ''}`;
+  }
+
+  function getActiveSourceImageSrc() {
+    return stageSource?.imageSrc || currentRef?.imageSrc || '';
+  }
+
   async function openLayerSimulator() {
     if (!currentRef) return;
     setStep('layers');
+    const key = getRefKey(currentRef);
+    if (layerSimLoadedKey === key) {
+      return;
+    }
+    layerSimLoadedKey = key;
     await layerSimCtrl.open({
       ...currentRef,
       lineDrawingUrl: activeResultUrl,
       isSignedIn: currentSignedIn,
     });
+  }
+
+  async function openStageAsLineDrawing({ stageIndex, stageTitle, imageSrc }) {
+    if (!currentRef || !imageSrc) return;
+    stageSource = {
+      stageIndex,
+      stageTitle: stageTitle || `Stage ${stageIndex}`,
+      imageSrc,
+    };
+    settings.edgeThreshold = 99;
+    settings.featureFocus = 1;
+    settings.thinLines = false;
+    settings.subjectPrompt = '';
+    applySettingsToDom();
+    setStep('lines');
+    renderStage();
+    await runGenerate();
   }
 
   function syncPromptPresetPills() {
@@ -447,9 +491,19 @@ export function createLineDrawingController({
   function renderStage() {
     if (!currentRef) return;
     const hasResult = Boolean(activeResultUrl);
+    const activeSrc = getActiveSourceImageSrc();
 
-    dom.refImg.src = currentRef.imageSrc;
-    dom.overlayBaseImg.src = currentRef.imageSrc;
+    dom.refImg.src = activeSrc;
+    dom.overlayBaseImg.src = activeSrc;
+    if (dom.refCaption) {
+      dom.refCaption.textContent = stageSource ? stageSource.stageTitle : 'Artwork';
+    }
+    if (dom.stageSourceBanner) {
+      dom.stageSourceBanner.classList.toggle('hidden', !stageSource);
+      if (stageSource && dom.stageSourceLabel) {
+        dom.stageSourceLabel.textContent = stageSource.stageTitle;
+      }
+    }
 
     // On compact mobile screens replace cramped side-by-side with full-width Lines view
     const rawMode = hasResult ? viewMode : 'original';
@@ -484,7 +538,10 @@ export function createLineDrawingController({
       dom.overlayLinesImg.style.opacity = String(overlayOpacity / 100);
       dom.resultCaption.textContent = activeResultCaption;
       dom.downloadLink.href = activeResultUrl;
-      dom.downloadLink.download = safeDownloadName(currentRef.title);
+      const dlTitle = stageSource
+        ? `${currentRef.title || 'artwork'}-stage-${stageSource.stageIndex}`
+        : currentRef.title;
+      dom.downloadLink.download = safeDownloadName(dlTitle);
     }
 
     // Show result actions whenever a drawing is displayed (Save enabled only for unsaved blobs)
@@ -576,14 +633,17 @@ export function createLineDrawingController({
     setStatus('Fetching artwork…', 'busy');
 
     try {
-      const imgRes = await fetch(currentRef.imageSrc, { credentials: 'same-origin' });
+      const sourceUrl = getActiveSourceImageSrc();
+      const imgRes = await fetch(sourceUrl, { credentials: 'same-origin' });
       if (!imgRes.ok) throw new Error(`Could not fetch artwork image (${imgRes.status}).`);
       const blob = await imgRes.blob();
 
       setStatus(
-        settings.subjectPrompt.trim()
-          ? 'Detecting subject & extracting lines…'
-          : 'Extracting full-image lines…',
+        stageSource
+          ? `Extracting lines from ${stageSource.stageTitle}…`
+          : settings.subjectPrompt.trim()
+            ? 'Detecting subject & extracting lines…'
+            : 'Extracting full-image lines…',
         'busy'
       );
 
@@ -605,10 +665,14 @@ export function createLineDrawingController({
         thin_lines: settings.thinLines,
         subject_prompt: settings.subjectPrompt,
         source: meta.engine || 'onnx-cpu',
+        ...(stageSource
+          ? { stage_index: stageSource.stageIndex, stage_title: stageSource.stageTitle }
+          : {}),
       };
       activeSavedId = null;
       activeResultUrl = pendingBlobUrl;
-      activeResultCaption = `Generated · Edge ${settings.edgeThreshold} · Focus ${settings.featureFocus}${
+      const stagePrefix = stageSource ? `S${stageSource.stageIndex} · ` : '';
+      activeResultCaption = `${stagePrefix}Edge ${settings.edgeThreshold} · Focus ${settings.featureFocus}${
         settings.thinLines ? ' · Thin' : ''
       }`;
       if (viewMode === 'original') viewMode = isMobileViewport() ? 'lines' : 'side-by-side';
@@ -646,7 +710,7 @@ export function createLineDrawingController({
     setStatus('Tracing edges locally in browser…', 'busy');
 
     try {
-      const resultBlob = await generateLocalEdgePreviewBlob(currentRef.imageSrc, settings);
+      const resultBlob = await generateLocalEdgePreviewBlob(getActiveSourceImageSrc(), settings);
       revokePendingUrl();
       pendingBlob = resultBlob;
       pendingBlobUrl = URL.createObjectURL(resultBlob);
@@ -656,6 +720,9 @@ export function createLineDrawingController({
         thin_lines: settings.thinLines,
         subject_prompt: settings.subjectPrompt,
         source: 'local_preview',
+        ...(stageSource
+          ? { stage_index: stageSource.stageIndex, stage_title: stageSource.stageTitle }
+          : {}),
       };
       activeSavedId = null;
       activeResultUrl = pendingBlobUrl;
@@ -762,6 +829,12 @@ export function createLineDrawingController({
   dom.btnGenerate.addEventListener('click', runGenerate);
   dom.btnLocalPreview.addEventListener('click', runLocalPreview);
   dom.btnSave.addEventListener('click', runSave);
+  dom.btnBackToStage?.addEventListener('click', () => openLayerSimulator());
+  dom.btnResetSource?.addEventListener('click', () => {
+    stageSource = null;
+    renderStage();
+    setStatus('Switched back to original artwork.', 'info');
+  });
   dom.btnPbn.addEventListener('click', openPaintByNumbers);
   dom.btnLayers?.addEventListener('click', openLayerSimulator);
   dom.btnPbnLayers?.addEventListener('click', openLayerSimulator);
@@ -836,6 +909,8 @@ export function createLineDrawingController({
     open(ref, drawings = [], { isSignedIn = false } = {}) {
       revokePendingUrl();
       currentRef = { ...ref };
+      stageSource = null;
+      layerSimLoadedKey = null;
       currentSignedIn = Boolean(isSignedIn);
       savedDrawings = Array.isArray(drawings) ? [...drawings] : [];
       pendingBlob = null;

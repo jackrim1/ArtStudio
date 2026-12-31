@@ -423,6 +423,18 @@ async function run() {
     await page.waitForTimeout(150);
     await maybeShot(page, 'e2e_ls_lines.png');
 
+    // Turn Stage 4 directly into a Line Drawing defaulting to Edge 99 & Focus 1
+    assert.ok(await page.locator('#ls-btn-stage-lines:not(.hidden)').isVisible());
+    await page.click('#ls-btn-stage-lines');
+    await page.waitForSelector('#ld-workspace:not(.hidden)');
+    assert.ok(await page.locator('#ld-stage-source-banner:not(.hidden)').isVisible());
+    assert.equal(await page.inputValue('#ld-threshold'), '99');
+    assert.equal(await page.inputValue('#ld-focus'), '1');
+    await page.waitForSelector('#ld-status.ok', { timeout: 20000 });
+    await page.click('#ld-btn-back-to-stage');
+    await page.waitForSelector('#layer-sim-workspace:not(.hidden)');
+    assert.equal((await page.textContent('#ls-stage-indicator')).trim(), 'Stage 4 / 4');
+
     // Click "Mix in Shed →" -> routes into Paint Mixer tab
     await page.locator('#ls-mixes-list .ls-mix-btn').first().click();
     await page.waitForSelector('#index-mixer-pane:not(.hidden)', { timeout: 10000 });

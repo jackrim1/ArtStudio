@@ -106,12 +106,14 @@ function buildFallbackLineCanvas(srcImg, w, h) {
 
 export function createLayerSimulatorController({
   onBackToLines,
+  onStageToLineDrawing,
   onOpenInMixer,
   onPromoteArtwork,
 } = {}) {
   const dom = {
     workspace: document.getElementById('layer-sim-workspace'),
     modeGroup: document.getElementById('ls-view-modes'),
+    btnStageLines: document.getElementById('ls-btn-stage-lines'),
     btnPeekFinal: document.getElementById('ls-btn-peek-final'),
     lineOpacityWrap: document.getElementById('ls-line-opacity-wrap'),
     lineOpacity: document.getElementById('ls-line-opacity'),
@@ -358,6 +360,10 @@ export function createLayerSimulatorController({
     if (dom.btnRepeel) dom.btnRepeel.disabled = busy;
     if (dom.btnSavePlan) dom.btnSavePlan.disabled = busy;
     if (dom.btnReanalyze) dom.btnReanalyze.disabled = busy;
+    if (dom.btnStageLines) {
+      const currStage = getDisplayStages()[activeStageIdx];
+      dom.btnStageLines.disabled = busy || !currStage?.image_path;
+    }
   }
 
   function syncTierButtons() {
@@ -568,6 +574,11 @@ export function createLayerSimulatorController({
   function renderStudioCard() {
     const stages = getDisplayStages();
     const st = stages[activeStageIdx];
+    if (dom.btnStageLines) {
+      const hasStageImg = Boolean(plan && st?.image_path);
+      dom.btnStageLines.classList.toggle('hidden', !hasStageImg);
+      dom.btnStageLines.disabled = isBusy || !hasStageImg;
+    }
     if (!st) return;
 
     const dry = DRYING_LABELS[st.drying_before] || DRYING_LABELS.wet_on_wet;
@@ -1438,6 +1449,16 @@ export function createLayerSimulatorController({
 
   // --- Bind UI events once ---
   dom.btnBackLines?.addEventListener('click', () => onBackToLines?.());
+  dom.btnStageLines?.addEventListener('click', () => {
+    const stages = getDisplayStages();
+    const st = stages[activeStageIdx];
+    if (!st?.image_path || isBusy) return;
+    onStageToLineDrawing?.({
+      stageIndex: activeStageIdx,
+      stageTitle: st.title || `Stage ${activeStageIdx}`,
+      imageSrc: st.image_path,
+    });
+  });
   dom.btnLoadDemo?.addEventListener('click', loadDemoPlan);
   dom.btnAnalyze?.addEventListener('click', runAnalyze);
   dom.btnSavePlan?.addEventListener('click', savePlanEdits);
@@ -1745,6 +1766,7 @@ export function createLayerSimulatorController({
       filmstripSig = '';
       clearErrorBanner();
       setStatus('');
+      dom.btnStageLines?.classList.add('hidden');
       renderAll();
     },
   };

@@ -5220,6 +5220,31 @@ kbd {
   gap: 6px;
 }
 
+.ld-stage-source-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  background: rgba(212, 149, 116, 0.12);
+  border: 1px solid rgba(212, 149, 116, 0.45);
+}
+
+.ld-stage-source-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.ld-stage-source-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .ls-empty-card {
   max-width: 480px;
   padding: 24px 22px;

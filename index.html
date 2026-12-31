@@ -695,7 +695,7 @@
 
           <div class="ld-stage-well" id="ld-stage-well">
             <figure class="ld-image-pane" id="ld-ref-pane">
-              <span class="canvas-tag">Artwork</span>
+              <span class="canvas-tag" id="ld-ref-caption">Artwork</span>
               <div class="ld-img-frame">
                 <img id="ld-ref-img" src="" alt="Artwork" />
               </div>
@@ -744,6 +744,17 @@
           <div class="ld-panel-head">
             <h3>Drawing Controls</h3>
             <p class="tiny muted">Same controls as mdia’s line drawing extractor</p>
+          </div>
+
+          <div class="ld-stage-source-banner hidden" id="ld-stage-source-banner">
+            <div class="ld-stage-source-info">
+              <span class="tiny muted">Source image from Layer Simulator</span>
+              <strong id="ld-stage-source-label">Stage</strong>
+            </div>
+            <div class="ld-stage-source-actions">
+              <button type="button" class="btn btn-xs btn-subtle" id="ld-btn-back-to-stage">← Back to Stage</button>
+              <button type="button" class="btn btn-xs btn-subtle" id="ld-btn-reset-source">Use Original</button>
+            </div>
           </div>
 
           <details class="mobile-fold ld-controls-fold" id="ld-controls-fold" open>
@@ -1032,6 +1043,9 @@
               <button type="button" class="seg" data-mode="lines">Line Overlay</button>
             </div>
             <div class="ls-stage-bar-right">
+              <button type="button" class="btn btn-xs btn-subtle hidden" id="ls-btn-stage-lines" title="Turn this stage image into a line drawing (Edge 99 · Focus 1)">
+                ✎ Line Drawing
+              </button>
               <button type="button" class="btn btn-xs btn-subtle ls-peek-btn" id="ls-btn-peek-final" title="Hold (or press Space) to peek finished painting">
                 👁 Finished
               </button>
