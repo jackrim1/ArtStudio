@@ -194,7 +194,7 @@ def test_peel_prompt_includes_colour_mass_preservation_rules():
 
     peel_painting_stage_vlm(
         painting,
-        "Simplify secondary facets.",
+        "Simplify secondary value planes.",
         ground_hex="#C99A6E",
         api_key="test-key",
         target_stage_index=2,
@@ -202,20 +202,38 @@ def test_peel_prompt_includes_colour_mass_preservation_rules():
         transport=httpx.MockTransport(handler),
     )
     assert "Basic Structural Blocks of Base Colour, Preserving Bare Ground" in captured_prompts[0]
-    assert "NEVER generate flat vector shapes" in captured_prompts[0]
+    assert "NEVER flat vector shapes" in captured_prompts[0]
     assert "bare toned-ground area open and unpainted" in captured_prompts[0]
+    assert "STRICTLY SUBTRACTIVE ONLY" in captured_prompts[0]
+    assert "ZERO HALLUCINATION" in captured_prompts[0]
+    assert "chimney stacks" not in captured_prompts[0]
 
     peel_painting_stage_vlm(
         painting,
-        "Remove foreground trees and railings.",
+        "Soften modeled cheek planes and shirt folds.",
+        ground_hex="#C99A6E",
+        api_key="test-key",
+        target_stage_index=3,
+        total_stages=7,
+        transport=httpx.MockTransport(handler),
+    )
+    assert "Major Value Planes & Secondary Structure" in captured_prompts[1]
+    assert "chimney stacks" not in captured_prompts[1]
+    assert "bush colour blobs" not in captured_prompts[1]
+    assert "facial hair/stubble" in captured_prompts[1]
+
+    peel_painting_stage_vlm(
+        painting,
+        "Strip fine wrinkles and crisp collar edges.",
         ground_hex="#C99A6E",
         api_key="test-key",
         target_stage_index=4,
         total_stages=7,
         transport=httpx.MockTransport(handler),
     )
-    assert "Complete De-Occlusion of Trees, Branches, Railings & Windows/Doors" in captured_prompts[1]
-    assert "Never paint opaque or saturated colour over ANY area" not in captured_prompts[1]
+    assert "Modeled Forms, Stripping Fine Details & Thin Overlays" in captured_prompts[2]
+    assert "NEVER amputate integral anatomy" in captured_prompts[2]
+    assert "Never paint opaque or saturated colour over ANY area" not in captured_prompts[2]
 
     peel_painting_stage_vlm(
         painting,
@@ -226,8 +244,9 @@ def test_peel_prompt_includes_colour_mass_preservation_rules():
         total_stages=7,
         transport=httpx.MockTransport(handler),
     )
-    assert "Peel Flashes of Colour & Topmost Dark/Light Accents" in captured_prompts[2]
-    assert "Keep foreground trees, branches, railings, and window/door structures intact." in captured_prompts[2]
+    assert "Peel Flashes of Colour & Topmost Dark/Light Accents" in captured_prompts[3]
+    assert "road-curb lines" not in captured_prompts[3]
+    assert "subject likeness, pose, and structure completely intact" in captured_prompts[3]
 
 
 def test_analyze_route_upgrades_legacy_target_stages_5_to_7(test_env, monkeypatch):

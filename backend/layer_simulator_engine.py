@@ -644,53 +644,52 @@ def _extract_json_from_text(text: str) -> dict[str, Any]:
 
 
 def _make_bridge_stage(slot: int, total_missing_idx: int) -> dict[str, Any]:
-    """Create a deterministic intermediate bridge stage when VLM returns fewer than target_stages."""
+    """Create a deterministic subject-agnostic bridge stage when VLM returns fewer than target_stages."""
     templates = [
         {
-            "key": f"bridge_second_order_{slot}",
-            "title": f"Stage {slot} · Second-Order Structural Elements",
-            "session": "Session 2: Secondary Structure",
+            "key": f"bridge_major_planes_{slot}",
+            "title": f"Stage {slot} · Major Value Planes & Secondary Structure",
+            "session": "Session 2: Big Planes",
             "drying_before": "tacky_lean",
             "technique": "thin_wash",
-            "brush_suggestion": "#8 flat hog bristle",
+            "brush_suggestion": "#8–#10 flat hog bristle",
             "line_drawing_aid": {
                 "recommended": False,
                 "opacity_pct": 30,
-                "note": "Check roof slopes, distant roof silhouettes, and boundary walls before adding blobs of colour.",
+                "note": "Check major light-vs-shadow plane divisions and big structural proportions before modeling.",
             },
             "artist_notes": (
-                "Establish secondary background structural elements that later details will sit on or over: "
-                "distinct roof slopes and gables, distant roof blocks, lit vs. shaded wall planes, garden walls/curbs, "
-                "and secondary bush masses—still 100% free of overlapping trees, branches, railings, and windows."
+                "Establish the major light-and-shadow plane divisions and secondary structural forms across the "
+                "main subject and background using broad, soft-edged brushwork—still 100% free of fine surface "
+                "details, crisp micro-features, and thin overlapping linear strokes."
             ),
             "reverse_peel_prompt": (
-                "Simplify secondary gable/roof facets, garden sub-walls, and lit/shaded wall plane divisions "
-                "back into basic painterly oil base-colour blocks (sky, each building's quiet base colour, roof "
-                "zone, base hedge mass, road base). Keep roofs separate from walls and leave every bare toned-ground "
-                "area open and unpainted."
+                "Strictly simplify these major value-plane divisions and secondary forms back into Stage 2's "
+                "looser, broader big-brush oil base-colour block-in shapes with softer edges and zero fine "
+                "detail. Preserve exact subject layout, proportions, and every bare toned-ground area."
             ),
         },
         {
-            "key": f"bridge_subforms_blobs_{slot}",
-            "title": f"Stage {slot} · Smaller Structural Elements & Blobs of Colour",
-            "session": "Session 3: Sub-Forms & Colour Blobs",
+            "key": f"bridge_form_modeling_{slot}",
+            "title": f"Stage {slot} · Form Modeling & Local Colour Variations",
+            "session": "Session 3: Form Modeling",
             "drying_before": "tacky_lean",
             "technique": "opaque_block_in",
             "brush_suggestion": "#6 filbert + #4 flat",
             "line_drawing_aid": {
                 "recommended": True,
                 "opacity_pct": 35,
-                "note": "Place chimney stacks, trim bands, and soft bay masses before painting overlapping trees.",
+                "note": "Check smaller sub-form alignment before painting crisp defining details.",
             },
             "artist_notes": (
-                "Add smaller background structural elements (chimney stacks, cornice/trim bands, soft recessed bay "
-                "masses) and developed blobs of colour (sunlit facade patches, warm/cool foliage colour blobs, sunlit "
-                "road notes)—still before overlapping foreground trees, winter branches, railings, and window linework."
+                "Develop sculpted mid-tone transitions, smaller structural sub-forms, and localized warm/cool "
+                "colour variations while keeping brushwork softer and simpler than finished work—still before "
+                "crisp fine detail strokes and final highlights."
             ),
             "reverse_peel_prompt": (
-                "Remove chimney stacks, cornice/trim bands, soft bay masses, any lingering branch/railing remnants, "
-                "and bright surface colour blobs (such as sunlit facade patches or layered bush colour blobs) to "
-                "reveal clean second-order structural planes underneath while preserving bare toned ground."
+                "Strictly strip away these smaller modeled sub-forms, fine half-tone transitions, and localized "
+                "colour variations, simplifying back into Stage 3's broader, flatter major light-and-shadow "
+                "planes with looser brushwork. Do not invent new details or alter the subject's likeness or pose."
             ),
         },
     ]
@@ -713,7 +712,7 @@ def _make_bridge_stage(slot: int, total_missing_idx: int) -> dict[str, Any]:
 
 
 def _stage_blueprint_lines(target_stages: int) -> str:
-    """Return an explicit numbered bullet for every single stage 0..target_stages-1."""
+    """Return an explicit subject-adaptive numbered blueprint for stages 0..target_stages-1."""
     lines = [
         "- Stage 0 (`toned_ground`): Bare toned linen imprimatura (`reverse_peel_prompt`: \"\").",
     ]
@@ -732,74 +731,82 @@ def _stage_blueprint_lines(target_stages: int) -> str:
         return "\n".join(lines)
 
     lines.append(
-        "- Stage 1 (`underdrawing_wash`, Ground & Main Object Outlines): Warm toned ground + faint placement wash "
-        "+ coarse main-object outlines ONLY — zero branches, railings, lampposts, or windows "
+        "- Stage 1 (`underdrawing_wash`, Ground & Big-Shape Outlines): Warm toned ground + faint placement wash "
+        "+ coarse main-mass outlines ONLY — zero fine surface detail, branches, facial creases, or small props "
         "(`line_drawing_aid.recommended`: true, `reverse_peel_prompt`: \"\"). Our engine auto-renders Stage 1 "
         "directly from Stage 2."
     )
     lines.append(
-        "- Stage 2 (`thin_wash`, Basic Structural Blocks of Base Colour — Preserving Bare Ground): Loose, painterly "
-        "oil base-colour blocks for ONLY the primary background objects (sky, each building's quiet base colour, "
-        "main roof mass, base hedge/foliage mass, road/water base) painted continuously straight behind where trees, "
-        "branches, railings, lampposts, and windows will sit later. Carefully leave bare warm toned ground open "
-        "wherever toned ground remains visible throughout the painting; NO flat cartoon/vector cutouts, NO "
-        "trees/branches, NO railings, NO windows (`reverse_peel_prompt`: \"\")."
+        "- Stage 2 (`thin_wash`, Broad Base-Colour Block-In — Preserving Bare Ground): Loose, big-brush painterly "
+        "oil base-colour masses for ONLY the primary shapes in this painting (e.g., for portraits/figures: quiet "
+        "head mass, hair mass, hand mass, clothing block, lamp/background blocks with zero rendered facial details; "
+        "for landscapes/streetscapes: sky, building base walls, roof zone, road/hedge base painted continuously "
+        "behind where thin twigs/railings will sit). Carefully leave bare warm toned ground open wherever toned "
+        "ground remains visible; NO flat cartoon/vector cutouts, NO fine details (`reverse_peel_prompt`: \"\")."
     )
 
     last_idx = target_stages - 1
     if target_stages == 7:
         lines.extend(
             [
-                "- Stage 3 (`thin_wash` or `opaque_block_in`, Second-Order Structural Elements): Secondary background "
-                "structural elements that later details will be painted on or over — distinct roof slopes/gables, "
-                "distant roof/building blocks, shaded vs. lit wall planes, garden boundary walls/curbs, and secondary "
-                "bush masses. Still 100% free of overlapping foreground trees, thin branches, railings, lampposts, "
-                "window/door grids, and bright flashes so walls behind future branches have settled, consistent "
-                "colours. `reverse_peel_prompt` simplifies secondary gable/roof facets, garden sub-walls, and "
-                "lit/shaded subdivisions back into Stage 2's basic painterly base-colour blocks while keeping every "
-                "bare toned-ground area open.",
-                "- Stage 4 (`opaque_block_in`, Smaller Structural Elements & Blobs of Colour): Smaller background "
-                "structural elements (chimney stacks, cornice/trim bands, soft recessed bay masses) and developed "
-                "blobs of colour (sunlit facade colour patches, warm/cool foliage colour blobs, sunlit road/wall "
-                "notes) — STILL completely free of overlapping foreground trees, thin winter branches, railings, "
-                "lampposts, and crisp window/door linework. `reverse_peel_prompt` removes chimney stacks, cornice "
-                "bands, soft bay masses, and bright surface colour blobs to reveal Stage 3's clean second-order "
-                "structural planes.",
-                "- Stage 5 (`linear_overstroke` or `opaque_block_in`, Thin & Overlapping Elements — Trees, Branches, "
-                "Railings, Windows & Doors): Paint foreground trees & bare winter branches cleanly over the finished "
-                "continuous sky and walls, along with wrought-iron railings/fences, lampposts, figures, and defined "
-                "window & door structures (before final vibrant colour flashes and sharpest dark/light details). "
-                "`reverse_peel_prompt` completely removes ALL overlapping foreground trees (both thick trunks/limbs "
-                "and all fine branches/twigs), ALL wrought-iron railings/fences/lampposts/figures, and defined "
-                "window/door structures, inpainting unbroken Stage 4 sky, roofs, walls, colour blobs, bushes, and "
-                "road continuously behind them.",
-                "- Stage 6 (`impasto_accent` or `linear_overstroke`, Flashes of Colour & Topmost Dark/Light Details "
-                "— Finished Painting): Final vibrant flashes of colour (bright red curb streaks, vivid chimney-pot "
-                "reds, warm sunlit bark flashes, bright floral/foliage sparks) and the topmost dark & light impasto "
-                "details. `reverse_peel_prompt` removes ONLY those final vibrant colour flashes and topmost pinpoint "
-                "dark/light impasto accents, leaving Stage 5's trees, branches, railings, and window/door structures "
-                "intact.",
+                "- Stage 3 (`thin_wash` or `opaque_block_in`, Major Value Planes & Secondary Structure): Establish "
+                "the big lit-vs-shadow plane divisions and secondary structural forms of THIS exact painting "
+                "(e.g., for portraits/figures: broad lit vs. shadow face planes, brow/cheek/jaw structure, simple "
+                "hand & clothing folds, broad background blocks; for streetscapes/landscapes: roof slopes/gables, "
+                "lit vs. shaded walls, boundary walls, secondary foliage masses). Keep brushwork broad and edges "
+                "soft—still free of fine surface details, micro-features, or thin overlapping overlays. "
+                "`reverse_peel_prompt` strictly simplifies these value-plane divisions and secondary forms back "
+                "into Stage 2's looser, broader big-brush base-colour blocks while preserving bare toned ground "
+                "and exact subject layout.",
+                "- Stage 4 (`opaque_block_in`, Form Modeling & Local Colour Variations): Develop sculpted mid-tone "
+                "transitions, smaller structural sub-forms, and localized colour variations of THIS painting "
+                "(e.g., for portraits/figures: softer cheek/nose/eye-socket/hand modeling, collar & shirt fold "
+                "structure, warm/cool skin notes, simplified background prop blocks—keeping the EXACT same person, "
+                "pose, and hand intact; for streetscapes: chimney stacks, cornice bands, soft bay masses, sunlit "
+                "wall/foliage colour patches, still before thin overlapping twigs/railings). "
+                "`reverse_peel_prompt` strictly strips away these smaller modeled sub-forms, half-tone transitions, "
+                "and localized colour patches to simplify back into Stage 3's broader, flatter major light-and-shadow "
+                "planes without inventing details or altering subject identity.",
+                "- Stage 5 (`linear_overstroke` or `opaque_block_in`, Crisp Defining Details & Thin Overlays): "
+                "Adapt strictly to THIS painting's actual subject:\n"
+                "  * For portraits, figures, interiors, or still lifes: paint crisp defining details over Stage 4's "
+                "softer modeled forms (crisp eye/eyelid/nostril/mouth definition, fine hair strands, sharp collar/"
+                "cuff seams, distinct prop edges/book spines) WITHOUT ever treating a hand, arm, or integral body "
+                "part as an overlapping object to remove.\n"
+                "  * ONLY for landscapes/streetscapes that genuinely contain thin separate overlapping foreground "
+                "elements (trees, bare winter branches/twigs, wrought-iron railings, lampposts, wires, window "
+                "muntins): paint those thin overlays cleanly over Stage 4's continuous background planes.\n"
+                "  `reverse_peel_prompt` strictly strips away ONLY those crisp defining details (and ONLY if "
+                "genuinely present in this painting, thin separate linear overlays like twigs/railings/lampposts/"
+                "window muntins) to reveal Stage 4's softer, simpler modeled oil forms underneath—NEVER removing "
+                "integral body parts (hands, limbs, head) and NEVER inventing new facial features or texture.",
+                "- Stage 6 (`impasto_accent` or `linear_overstroke`, Final Highlights, Colour Flashes & Topmost "
+                "Accents — Finished Painting): Final vibrant colour glazes/flashes (e.g., warm rosy cheek/lip "
+                "flushes, bright colour sparks, sunlit accents) and topmost pinpoint impasto light/dark details "
+                "(eye catchlights, specular rim highlights, deepest dark crevices). `reverse_peel_prompt` removes "
+                "ONLY these final vibrant colour flashes and topmost pinpoint dark/light impasto accents, leaving "
+                "Stage 5 completely intact.",
             ]
         )
     else:
         mid_templates = [
             (
                 "thin_wash",
-                "Second-Order Structural Elements",
-                "Secondary background structural elements (distinct roof slopes/gables, distant roofs, lit vs. shaded wall planes, garden boundary walls/curbs, secondary bush masses) — still 100% free of overlapping trees, branches, railings, lampposts, and window grids.",
-                "Simplify secondary gable/roof facets, garden sub-walls, and lit/shaded subdivisions back into Stage 2's basic painterly base-colour blocks while keeping every bare toned-ground area open.",
+                "Major Value Planes & Secondary Structure",
+                "Broad lit-vs-shadow plane divisions and secondary structural forms of this painting—still free of fine surface details and crisp micro-features.",
+                "Strictly simplify these value-plane divisions and secondary forms back into Stage 2's looser big-brush base-colour blocks while preserving bare toned ground and exact subject layout.",
             ),
             (
                 "opaque_block_in",
-                "Smaller Structural Elements & Blobs of Colour",
-                "Add chimney stacks, cornice/trim bands, soft bay masses, and developed blobs of colour (sunlit facade patches, warm/cool foliage blobs, sunlit road notes) — still free of overlapping foreground trees, thin branches, railings, lampposts, and crisp window/door linework.",
-                "Remove chimney stacks, cornice bands, soft bay masses, and bright surface colour blobs to reveal clean second-order structural planes underneath.",
+                "Form Modeling & Local Colour Variations",
+                "Sculpted mid-tone transitions, smaller structural sub-forms, and localized warm/cool colour variations—still softer and simpler than finished details.",
+                "Strictly strip away these smaller modeled sub-forms, half-tone transitions, and localized colour variations back into Stage 3's broader, flatter major light-and-shadow planes.",
             ),
             (
                 "linear_overstroke",
-                "Thin & Overlapping Elements — Trees, Branches, Railings, Windows & Doors",
-                "Paint foreground trees & bare winter branches over the finished sky/walls, plus wrought-iron railings/fences, lampposts, figures, and defined window & door structures before final flashes.",
-                "Completely remove ALL overlapping foreground trees (trunks, limbs, and fine twigs), ALL railings/fences/lampposts/figures, and defined window/door structures, reconstructing unbroken sky, roofs, walls, bushes, and road continuously behind them.",
+                "Crisp Defining Details & Thin Overlays",
+                "Crisp defining feature strokes and (only if present in this painting) genuine thin separate linear overlays over the modeled Stage 4 planes.",
+                "Strictly strip away these crisp fine details (and only genuinely thin separate linear overlays if present) to reveal softer, simpler modeled oil forms underneath—never removing integral anatomy or inventing features.",
             ),
         ]
         mid_count = max(0, last_idx - 3)
@@ -810,10 +817,10 @@ def _stage_blueprint_lines(target_stages: int) -> str:
                 f"- Stage {s_idx} (`{tech}`, {heading}): {add_desc} `reverse_peel_prompt`: {peel_desc}"
             )
         lines.append(
-            f"- Stage {last_idx} (`impasto_accent` or `linear_overstroke`, Flashes of Colour & Topmost Dark/Light "
-            "Details — Finished Painting): Final vibrant flashes of colour and topmost dark/light impasto details. "
-            "`reverse_peel_prompt` removes ONLY those final vibrant colour flashes and topmost pinpoint dark/light "
-            f"impasto accents, leaving Stage {last_idx - 1} intact."
+            f"- Stage {last_idx} (`impasto_accent` or `linear_overstroke`, Final Highlights, Colour Flashes & "
+            "Topmost Accents — Finished Painting): Final vibrant colour flashes/glazes and topmost dark/light "
+            "impasto accents. `reverse_peel_prompt` removes ONLY those final vibrant colour flashes and topmost "
+            f"pinpoint dark/light impasto accents, leaving Stage {last_idx - 1} intact."
         )
     return "\n".join(lines)
 
@@ -1462,22 +1469,30 @@ def analyze_painting_layers_vlm(
         f"{json.dumps(palette_list)}\n\n"
         "Required stage-by-stage progression (do NOT omit, merge, or collapse any stage):\n"
         f"{blueprint_lines}\n\n"
-        "PAINTING ORDER & DE-OCCLUSION PRINCIPLES:\n"
-        "- Progress cleanly from background base colours to foreground details: "
-        "ground & main object outlines → basic background base-colour blocks → second-order structural planes → "
-        "smaller structural elements & colour blobs → overlapping thin elements (trees, branches, railings, "
-        "lampposts, windows & doors) → flashes of colour & topmost dark/light details.\n"
+        "PAINTING ORDER & STRICT SUBTRACTIVE SIMPLIFICATION PRINCIPLES:\n"
+        "- Tailor EVERY stage title, note, and `reverse_peel_prompt` strictly to the ACTUAL genre and contents "
+        "of THIS painting (portrait/figure, interior, still life, landscape, or architectural streetscape). "
+        "NEVER mention buildings, roofs, trees, railings, or objects that are not in this painting.\n"
+        "- Progress cleanly from broad big-brush masses to refined finish: "
+        "ground & big-shape outlines → broad base-colour block-in → major value planes & secondary structure → "
+        "form modeling & local colour variations → crisp defining details (and thin linear overlays if present) → "
+        "final highlights, colour flashes & topmost accents.\n"
         "- Leave bare warm toned linen ground (`ground.hex`) open wherever bare ground remains visible throughout "
         "the finished painting.\n"
-        "- Keep background sky, distinct buildings, roofs, road/water planes, and hedges painted continuously in "
-        "settled colours straight BEHIND overlapping foreground trees, branches, railings, lampposts, and windows "
-        "(so walls behind thin branches stay one consistent colour across stages).\n"
-        "- Indicate genuine drying breaks (`wet_on_wet`, `tacky_lean`, or `let_dry`). Overlapping thin linear "
-        "elements and bright final accents almost always follow a `let_dry` break.\n"
-        "- Recommend `line_drawing_aid.recommended = true` on Stage 1 and architectural/structural stages.\n"
-        f"- For `reverse_peel_prompt` on stages 3..{target_stages - 1}: describe decisively which layer added in "
-        "THAT stage should be removed (reconstructing continuous background sky, roofs, walls, bushes, and road "
-        "behind removed trees/branches/railings/windows on Stage 5, and preserving bare toned linen on Stages 2–4).\n"
+        "- PORTRAIT / FIGURE / STILL-LIFE RULE: In portraits, figures, and interiors, integral anatomy and main "
+        "subjects (head, face, hands, arms, torso, furniture) are ALL blocked in together from Stage 2 onward. "
+        "NEVER ask to remove a hand, arm, ear, or main body part to reconstruct unseen face/body behind it! "
+        "Instead, each earlier stage simply strips off finer rendering and softens/broadens the brushwork.\n"
+        "- LANDSCAPE / STREETSCAPE DE-OCCLUSION RULE: ONLY when this painting genuinely has thin separate "
+        "overlapping linear foreground elements (winter twigs, branches, railings, lampposts, wires, window "
+        "muntins, rigging) crossing a continuous background plane (sky, walls, road, water), paint those "
+        "background planes continuously behind them and remove those thin overlays cleanly in Stage 5's peel.\n"
+        "- Indicate genuine drying breaks (`wet_on_wet`, `tacky_lean`, or `let_dry`). Crisp over-strokes and "
+        "bright final accents often follow a `let_dry` break.\n"
+        "- Recommend `line_drawing_aid.recommended = true` on Stage 1 and precision/structural stages.\n"
+        f"- For `reverse_peel_prompt` on stages 3..{target_stages - 1}: describe strictly subtractive paint "
+        "removal and simplification (broadening brushwork, softening edges, stripping a specific layer of "
+        "refinement or detail) while explicitly preserving subject identity, pose, and bare toned ground.\n"
         "- Stages 0, 1, and 2 must have empty `reverse_peel_prompt`.\n\n"
         "Return strict JSON matching this structure:\n"
         "{\n"
@@ -1672,28 +1687,32 @@ def peel_painting_stage_vlm(
     if target_stage_index == 2:
         stage_depth_rule = (
             "STAGE DEPTH RULE (Stage 2 — Basic Structural Blocks of Base Colour, Preserving Bare Ground):\n"
-            "- Simplify secondary roof/gable facets, garden sub-walls, and lit/shaded plane divisions into loose, "
-            "painterly oil base-colour blocks for the main background objects (sky, each building's quiet base colour, "
-            "roof zone, base hedge mass, road base). Keep roofs separate from walls, retain genuine oil brushwork "
-            f"texture on linen (NEVER flat poster polygons), and strictly leave every {ground_hex} bare toned-ground "
-            "area open and unpainted!\n\n"
+            "- Simplify all remaining secondary value planes and subdivisions into loose, broad, big-brush "
+            "(#10–#12 flat hog bristle) painterly oil base-colour masses for ONLY the primary shapes in the "
+            "painting (squinting local-colour and value shapes, very soft edges, zero rendered fine details or "
+            "facial micro-features—eyes, folds, and background objects reduced to simple quiet paint masses). "
+            f"Retain genuine oil brushwork texture on linen (NEVER flat vector polygons), and strictly leave "
+            f"every {ground_hex} bare toned-ground area open and unpainted!\n\n"
         )
     elif target_stage_index == 3:
         stage_depth_rule = (
-            "STAGE DEPTH RULE (Stage 3 — Peel Smaller Structural Elements & Blobs of Colour):\n"
-            "- Remove chimney stacks, cornice/trim bands, soft window/door bays, any lingering branch/railing "
-            "remnants, and bright surface colour blobs (such as sunlit coral/pink facade patches or layered bush "
-            "colour blobs) to reveal continuous second-order structural planes. Keep every bare "
-            f"{ground_hex} toned-ground area open and never expand wall colours over roofs or bare ground.\n\n"
+            "STAGE DEPTH RULE (Stage 3 — Major Value Planes & Secondary Structure):\n"
+            "- Strictly strip away smaller modeled sub-forms, localized colour variations, and fine transitions, "
+            "merging them into broader, flatter 2–3 value light-and-shadow planes painted with looser #8–#10 "
+            "brushwork and softer lost edges. Preserve the exact same subject layout, likeness, pose, and every "
+            f"bare {ground_hex} toned-ground area. NEVER add sharper texture, facial hair/stubble, wrinkles, or "
+            "new details.\n\n"
         )
     elif target_stage_index == 4:
         stage_depth_rule = (
-            "STAGE DEPTH RULE (Stage 4 — Complete De-Occlusion of Trees, Branches, Railings & Windows/Doors):\n"
-            "- Decisively remove 100% of overlapping foreground trees (both thick foreground trunks/limbs AND every "
-            "thin winter branch/twig across sky and walls), ALL wrought-iron railings/fences/lampposts/figures, and "
-            "defined window/door structures. Reconstruct the continuous, unbroken background sky, roofs, "
-            "brick/stucco walls, colour blobs, bushes, road, and bare toned-ground patches seamlessly across every "
-            "pixel formerly occluded by those trees, branches, railings, and windows!\n\n"
+            "STAGE DEPTH RULE (Stage 4 — Modeled Forms, Stripping Fine Details & Thin Overlays):\n"
+            "- Follow SURGICAL LAYER REMOVAL INSTRUCTION to strip away crisp fine surface details (sharp creases, "
+            "fine strands, micro-edges, crisp texture marks) and—ONLY if explicitly named in SURGICAL LAYER "
+            "REMOVAL INSTRUCTION for this painting—genuinely thin separate overlapping linear elements (such as "
+            "branches/twigs, railings, lampposts, wires, or window muntins, reconstructing continuous background "
+            "behind them). Leave softer, simpler modeled oil forms underneath. NEVER invent new details (such as "
+            "stubble, extra wrinkles, or altered facial features) and NEVER amputate integral anatomy (such as "
+            "hands, arms, or head).\n\n"
         )
     elif target_stage_index is not None and target_stage_index >= 5:
         step_label = (
@@ -1703,28 +1722,35 @@ def peel_painting_stage_vlm(
         )
         stage_depth_rule = (
             f"STAGE DEPTH RULE ({step_label} — Peel Flashes of Colour & Topmost Dark/Light Accents):\n"
-            "- Remove ONLY the final high-chroma flashes of colour (bright red road-curb lines, vivid red/orange "
-            "chimney sparks, bright orange bark flashes, vibrant floral dabs) and topmost pinpoint dark/light "
-            "impasto accents. Keep foreground trees, branches, railings, and window/door structures intact.\n\n"
+            "- Remove ONLY the final high-chroma flashes/glazes of colour and topmost pinpoint dark/light "
+            "impasto accents (highlights, specular catchlights, crispest dark touches). Keep all underlying "
+            "forms, subject likeness, pose, and structure completely intact without re-rendering or altering them.\n\n"
         )
     else:
         stage_depth_rule = (
             "STAGE DEPTH RULE (Monotonic Additive Oil Peel):\n"
-            "- Step backwards strictly monotonically by removing only the paint layer named in SURGICAL LAYER REMOVAL "
-            "INSTRUCTION so remaining paint becomes thinner, quieter, and structurally simpler with all underlying "
-            "roof, wall, hedge, road, and bare-ground boundaries preserved.\n\n"
+            "- Step backwards strictly monotonically by removing only the paint layer named in SURGICAL LAYER "
+            "REMOVAL INSTRUCTION so remaining paint becomes thinner, quieter, and structurally simpler while "
+            "preserving all underlying subject layout and bare toned ground.\n\n"
         )
 
     full_prompt = (
-        "You are digitally stepping this real oil painting BACKWARDS by one studio painting stage. "
-        "CRITICAL GEOMETRY RULES:\n"
-        "- Preserve the EXACT framing, camera perspective, canvas proportions, horizon line, and pixel positions "
-        "of all underlying background architecture, roofs, hedges, and road planes that remain after removing "
-        "the target layer.\n"
-        "- Preserve the EXACT artist's oil brushwork style, palette hues, lighting, and canvas texture.\n"
-        "- REALISTIC OIL PAINTING TEXTURE ONLY: NEVER generate flat vector shapes, gouache cutouts, or cartoon "
-        "poster-paint polygons. Every stage must retain authentic painterly oil brushwork, organic stroke edges, "
-        "and visible woven linen canvas texture.\n"
+        "You are digitally stepping this real oil painting BACKWARDS by one studio painting stage.\n"
+        "STRICT SUBTRACTIVE SIMPLIFICATION & ANTI-HALLUCINATION RULES (NON-NEGOTIABLE):\n"
+        "- STRICTLY SUBTRACTIVE ONLY: Your output MUST have STRICTLY LESS detail, FEWER brushstrokes, LARGER "
+        "brushwork, SOFTER edges, and SIMPLER shapes than the input image. You are ONLY stripping off and "
+        "simplifying existing paint layers—NEVER adding or inventing new detail!\n"
+        "- ZERO HALLUCINATION: NEVER invent, sharpen, re-draw, or add ANY feature or texture that does not "
+        "already exist in the input image. Specifically: NEVER add facial hair/stubble, extra wrinkles, altered "
+        "eyes/eyebrows/nose/mouth, a different expression, a different person's likeness, sharper fabric folds, "
+        "or extra background detail.\n"
+        "- PRESERVE IDENTITY & INTEGRAL ANATOMY: Keep the EXACT same subject, likeness, expression, pose, "
+        "proportions, framing, camera perspective, and integral body parts (head, face, hands, limbs, main "
+        "objects) in the EXACT same pixel positions. NEVER delete a hand, limb, or main subject mass to invent "
+        "unseen features behind it—simplify existing forms into broader, quieter oil planes instead.\n"
+        "- REALISTIC OIL PAINTING TEXTURE ONLY: Preserve the artist's palette hues, lighting, organic oil "
+        "brushwork, and visible woven linen canvas texture (NEVER flat vector shapes, gouache cutouts, or "
+        "cartoon poster-paint polygons).\n"
         "- Do NOT crop, zoom, pan, re-frame, add borders, or invent new objects.\n\n"
         f"{stage_depth_rule}"
         "SURGICAL LAYER REMOVAL INSTRUCTION:\n"
