@@ -1059,13 +1059,18 @@
                 <span id="ls-wipe-curr-label">Current</span>
               </div>
               <div class="ls-stage-badge hidden" id="ls-stage-badge"></div>
-              <div class="pbn-loading-scrim ls-loading-scrim hidden" id="ls-loading-scrim">
-                <div class="ls-progress-box">
-                  <strong id="ls-progress-text">Peeling painting stages…</strong>
-                  <div class="ls-progress-track">
-                    <div class="ls-progress-fill" id="ls-progress-bar"></div>
-                  </div>
+            </div>
+
+            <div class="pbn-loading-scrim ls-loading-scrim hidden" id="ls-loading-scrim" role="status" aria-live="polite">
+              <div class="ls-progress-box">
+                <strong id="ls-progress-text">Peeling painting stages…</strong>
+                <span class="tiny muted ls-progress-sub" id="ls-progress-sub">Elapsed 0:00</span>
+                <div class="ls-progress-track">
+                  <div class="ls-progress-fill" id="ls-progress-bar"></div>
                 </div>
+                <button type="button" class="btn btn-xs btn-subtle ls-cancel-btn hidden" id="ls-btn-cancel-op">
+                  Cancel
+                </button>
               </div>
             </div>
 
@@ -1121,6 +1126,18 @@
           </div>
 
           <p class="ld-status hidden" id="ls-status" role="status"></p>
+
+          <div class="ls-error-banner hidden" id="ls-error-banner" role="alert">
+            <div class="ls-error-head">
+              <strong id="ls-error-title">Layer Simulator Error</strong>
+              <button type="button" class="ld-icon-btn" id="ls-btn-error-dismiss" title="Dismiss error">×</button>
+            </div>
+            <p class="tiny ls-error-detail" id="ls-error-detail"></p>
+            <div class="ls-error-actions">
+              <button type="button" class="btn btn-xs btn-accent hidden" id="ls-btn-error-resume">Resume Remaining Stages</button>
+              <button type="button" class="btn btn-xs btn-subtle hidden" id="ls-btn-error-retry">Retry</button>
+            </div>
+          </div>
 
           <details class="mobile-fold ls-strategy-fold hidden" id="ls-strategy-fold" open>
             <summary class="mobile-fold-summary">
@@ -1191,6 +1208,7 @@
             <div class="ls-planner-actions">
               <button type="button" class="btn btn-xs btn-subtle" id="ls-btn-add-stage">+ Add Stage</button>
               <button type="button" class="btn btn-subtle" id="ls-btn-save-plan">Save Plan Edits</button>
+              <button type="button" class="btn btn-accent hidden" id="ls-btn-resume">Resume Remaining Stages</button>
               <button type="button" class="btn btn-accent" id="ls-btn-render">Render Visual Progression</button>
               <div class="ld-result-btn-row">
                 <button type="button" class="btn btn-xs btn-subtle" id="ls-btn-reanalyze">New AI Plan</button>
@@ -1198,6 +1216,17 @@
               </div>
             </div>
           </div>
+
+          <details class="mobile-fold ls-diag-fold hidden" id="ls-diag-fold">
+            <summary class="mobile-fold-summary">
+              <span>Run Diagnostics</span>
+              <span class="mobile-fold-meta" id="ls-diag-meta">0 events</span>
+            </summary>
+            <div class="mobile-fold-body ls-diag-body">
+              <pre class="ls-diag-log" id="ls-diag-log"></pre>
+              <button type="button" class="btn btn-xs btn-subtle" id="ls-btn-copy-diag">Copy Diagnostics</button>
+            </div>
+          </details>
         </aside>
       </div>
     </div>

@@ -2,19 +2,63 @@
  * Lightweight Fetch client for Colour Eye's FastAPI CRUD & Google Auth backend.
  */
 
+function _formatHttpError(status, detail, requestId) {
+  let msg = detail;
+  if (!msg) {
+    if (status === 504) msg = 'Server timed out waiting on an upstream response (504).';
+    else if (status === 502) msg = 'Server gateway error (502) — the machine may be restarting or upstream failed.';
+    else if (status === 503) msg = 'Service temporarily unavailable (503).';
+    else if (status === 401) msg = 'Session expired — please sign in with Google again.';
+    else msg = `Request failed (${status})`;
+  }
+  const err = new Error(msg);
+  err.status = status;
+  if (requestId) err.requestId = requestId;
+  return err;
+}
+
 async function request(url, options = {}) {
-  const res = await fetch(url, {
-    credentials: 'same-origin',
-    ...options,
-  });
+  const { timeoutMs, signal: externalSignal, ...fetchOpts } = options;
+  let controller = null;
+  let timer = null;
+  let signal = externalSignal;
+  if (timeoutMs > 0) {
+    controller = new AbortController();
+    signal = controller.signal;
+    if (externalSignal) {
+      if (externalSignal.aborted) controller.abort(externalSignal.reason);
+      else externalSignal.addEventListener('abort', () => controller.abort(externalSignal.reason), { once: true });
+    }
+    timer = setTimeout(() => {
+      const timeoutErr = new Error(`Request timed out after ${Math.round(timeoutMs / 1000)}s.`);
+      timeoutErr.code = 'client_timeout';
+      controller.abort(timeoutErr);
+    }, timeoutMs);
+  }
+
+  let res;
+  try {
+    res = await fetch(url, {
+      credentials: 'same-origin',
+      ...fetchOpts,
+      signal,
+    });
+  } catch (err) {
+    if (controller?.signal?.aborted && controller.signal.reason instanceof Error) {
+      throw controller.signal.reason;
+    }
+    throw err;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+
+  const requestId = res.headers.get('x-request-id') || null;
   if (res.status === 204) return null;
   const contentType = res.headers.get('content-type') || '';
-  const data = contentType.includes('application/json') ? await res.json() : null;
+  const data = contentType.includes('application/json') ? await res.json().catch(() => null) : null;
   if (!res.ok) {
-    const msg = data?.detail || `Request failed (${res.status})`;
-    const err = new Error(msg);
-    err.status = res.status;
-    throw err;
+    const detail = typeof data?.detail === 'string' ? data.detail : null;
+    throw _formatHttpError(res.status, detail, data?.request_id || requestId);
   }
   return data;
 }
@@ -391,7 +435,7 @@ export function listArtworkLayerPlans(artworkId) {
   return request(`/api/artworks/${artworkId}/layer-plans`);
 }
 
-export function analyzeArtworkLayers(artworkId, { qualityTier = 'standard', targetStages = 7 } = {}) {
+export function analyzeArtworkLayers(artworkId, { qualityTier = 'standard', targetStages = 7, signal } = {}) {
   return request(`/api/artworks/${artworkId}/layer-plans/analyze`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -399,7 +443,184 @@ export function analyzeArtworkLayers(artworkId, { qualityTier = 'standard', targ
       quality_tier: qualityTier,
       target_stages: Number(targetStages),
     }),
+    signal,
+    timeoutMs: 110000,
   });
+}
+
+async function readSseStream(
+  url,
+  { method = 'POST', headers = {}, body = undefined, signal = undefined, idleTimeoutMs = 45000, onEvent } = {}
+) {
+  const controller = new AbortController();
+  let timedOut = false;
+  let idleTimer = null;
+
+  const armIdleTimer = () => {
+    if (idleTimer) clearTimeout(idleTimer);
+    if (idleTimeoutMs > 0) {
+      idleTimer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, idleTimeoutMs);
+    }
+  };
+
+  const onExternalAbort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) controller.abort();
+    else signal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+
+  armIdleTimer();
+  let res;
+  try {
+    res = await fetch(url, {
+      method,
+      credentials: 'same-origin',
+      headers,
+      body,
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (idleTimer) clearTimeout(idleTimer);
+    signal?.removeEventListener('abort', onExternalAbort);
+    if (timedOut) {
+      const e = new Error('Connection stalled (no server update for 45s).');
+      e.code = 'stream_idle_timeout';
+      e.retryable = true;
+      throw e;
+    }
+    if (signal?.aborted) {
+      const e = new Error('Operation cancelled.');
+      e.code = 'cancelled';
+      throw e;
+    }
+    throw err;
+  }
+
+  const requestId = res.headers.get('x-request-id') || null;
+  if (!res.ok) {
+    if (idleTimer) clearTimeout(idleTimer);
+    signal?.removeEventListener('abort', onExternalAbort);
+    let detail = null;
+    const ct = res.headers.get('content-type') || '';
+    if (ct.includes('application/json')) {
+      const data = await res.json().catch(() => null);
+      if (typeof data?.detail === 'string') detail = data.detail;
+    }
+    throw _formatHttpError(res.status, detail, requestId);
+  }
+
+  const reader = res.body?.getReader();
+  if (!reader) {
+    if (idleTimer) clearTimeout(idleTimer);
+    signal?.removeEventListener('abort', onExternalAbort);
+    throw new Error('Streaming response is not available in this browser.');
+  }
+
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let completedPayload = null;
+
+  const processBlock = (rawBlock) => {
+    for (const line of rawBlock.split('\n')) {
+      if (!line.startsWith('data: ')) continue;
+      const rawJson = line.slice(6).trim();
+      if (!rawJson) continue;
+      let payload;
+      try {
+        payload = JSON.parse(rawJson);
+      } catch {
+        continue;
+      }
+      onEvent?.(payload);
+      if (payload.event === 'error') {
+        const err = new Error(payload.detail || 'Layer simulator operation failed.');
+        err.code = payload.code || 'layer_sim_error';
+        err.retryable = Boolean(payload.retryable);
+        err.stageIndex = payload.stage_index ?? null;
+        err.plan = payload.plan || null;
+        err.requestId = payload.request_id || requestId;
+        throw err;
+      }
+      if (payload.event === 'cancelled') {
+        const err = new Error(payload.detail || 'Operation cancelled.');
+        err.code = 'cancelled';
+        err.plan = payload.plan || null;
+        err.requestId = payload.request_id || requestId;
+        throw err;
+      }
+      if (payload.event === 'complete') {
+        completedPayload = payload;
+      }
+    }
+  };
+
+  try {
+    while (true) {
+      armIdleTimer();
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let idx;
+      while ((idx = buffer.indexOf('\n\n')) >= 0) {
+        const rawBlock = buffer.slice(0, idx);
+        buffer = buffer.slice(idx + 2);
+        processBlock(rawBlock);
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      processBlock(buffer);
+    }
+  } catch (err) {
+    if (timedOut) {
+      const e = new Error('Stream stalled — no progress or heartbeat received for 45s.');
+      e.code = 'stream_idle_timeout';
+      e.retryable = true;
+      e.requestId = requestId;
+      throw e;
+    }
+    if (signal?.aborted && err?.code !== 'cancelled') {
+      const e = new Error('Operation cancelled.');
+      e.code = 'cancelled';
+      e.requestId = requestId;
+      throw e;
+    }
+    throw err;
+  } finally {
+    if (idleTimer) clearTimeout(idleTimer);
+    signal?.removeEventListener('abort', onExternalAbort);
+    reader.releaseLock?.();
+  }
+
+  if (!completedPayload || !completedPayload.plan) {
+    const err = new Error('Stream closed before completion — checking saved server progress.');
+    err.code = 'stream_closed_early';
+    err.retryable = true;
+    err.requestId = requestId;
+    throw err;
+  }
+  return completedPayload;
+}
+
+export async function analyzeArtworkLayersStream(
+  artworkId,
+  { qualityTier = 'standard', targetStages = 7, signal, onEvent } = {}
+) {
+  const done = await readSseStream(`/api/artworks/${artworkId}/layer-plans/analyze-stream`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      quality_tier: qualityTier,
+      target_stages: Number(targetStages),
+    }),
+    signal,
+    idleTimeoutMs: 45000,
+    onEvent,
+  });
+  return done;
 }
 
 export function updateLayerPlan(planId, payload) {
@@ -407,60 +628,36 @@ export function updateLayerPlan(planId, payload) {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
+    timeoutMs: 30000,
   });
 }
 
-export async function renderLayerPlanStream(planId, { onEvent } = {}) {
-  const res = await fetch(`/api/layer-plans/${planId}/render-stream`, {
+export async function renderLayerPlanStream(planId, { resume = false, signal, onEvent } = {}) {
+  const qs = resume ? '?resume=true' : '';
+  const done = await readSseStream(`/api/layer-plans/${planId}/render-stream${qs}`, {
     method: 'POST',
-    credentials: 'same-origin',
+    signal,
+    idleTimeoutMs: 45000,
+    onEvent,
   });
-  if (!res.ok) {
-    let msg = `Render failed (${res.status})`;
-    const ct = res.headers.get('content-type') || '';
-    if (ct.includes('application/json')) {
-      const data = await res.json().catch(() => null);
-      if (data?.detail) msg = data.detail;
-    }
-    const err = new Error(msg);
-    err.status = res.status;
-    throw err;
-  }
-  const reader = res.body?.getReader();
-  if (!reader) throw new Error('Streaming response is not available in this browser.');
-  const decoder = new TextDecoder();
-  let buffer = '';
-  let finalPlan = null;
-
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let idx;
-    while ((idx = buffer.indexOf('\n\n')) >= 0) {
-      const rawBlock = buffer.slice(0, idx);
-      buffer = buffer.slice(idx + 2);
-      for (const line of rawBlock.split('\n')) {
-        if (!line.startsWith('data: ')) continue;
-        const payload = JSON.parse(line.slice(6).trim());
-        onEvent?.(payload);
-        if (payload.event === 'error') {
-          throw new Error(payload.detail || 'Layer rendering failed.');
-        }
-        if (payload.event === 'complete' && payload.plan) {
-          finalPlan = payload.plan;
-        }
-      }
-    }
-  }
-  return finalPlan;
+  return done.plan;
 }
 
-export function repeelLayerStage(planId, stageIndex, payload = {}) {
+export function fetchLayerPlanJob(planId) {
+  return request(`/api/layer-plans/${planId}/job`, { timeoutMs: 15000 });
+}
+
+export function cancelLayerPlanRender(planId) {
+  return request(`/api/layer-plans/${planId}/cancel`, { method: 'POST', timeoutMs: 15000 });
+}
+
+export function repeelLayerStage(planId, stageIndex, payload = {}, { signal } = {}) {
   return request(`/api/layer-plans/${planId}/stages/${stageIndex}/repeel`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
+    signal,
+    timeoutMs: 120000,
   });
 }
 

@@ -3,12 +3,13 @@
  *
  * Supports:
  *  - Bundled $0 pre-rendered London · Sunset Terrace demo (works signed out!)
- *  - Phase 1 Gemini VLM Master Painter Strategist + human-in-the-loop editable stage plan
- *  - Phase 2 Geometry-Locked Reverse Peel SSE streaming + single-stage re-peel
+ *  - Phase 1 Gemini VLM Master Painter Strategist (SSE with heartbeats) + editable stage plan
+ *  - Phase 2 Geometry-Locked Reverse Peel background job SSE + Cancel + Resume + single-stage re-peel
+ *  - Clear recoverable error banners, live elapsed timer, bounded auto-reattach, and Run Diagnostics drawer
  *  - 4 HTML5 Canvas 2D viewing modes:
  *      1. Stage View (plus Space / button hold-to-peek finished painting)
  *      2. Split Wipe (Prev | Current draggable curtain, touch + mouse)
- *      3. New Paint Highlight (live perceptual OKLab ΔE diff over dimmed prev stage)
+ *      3. New Paint Highlight (cached perceptual OKLab ΔE field -> sub-3ms threshold scrubbing)
  *      4. Line Drawing Registration Overlay (0–80%, using Step 1 lines / demo lines / Sobel fallback)
  *  - 1-click "Mix in Shed →" routing into Art Studio's Paint Mixer tab with targetHex
  */
@@ -33,12 +34,22 @@ const TECHNIQUE_LABELS = {
   impasto_accent: 'Impasto Accent',
 };
 
+const DIFF_MAX_DIM = 960;
+const MAX_STREAM_RECONNECTS = 2;
+
 function esc(str) {
   return String(str ?? '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+}
+
+function formatElapsed(seconds) {
+  const s = Math.max(0, Math.floor(seconds));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}:${String(rem).padStart(2, '0')}`;
 }
 
 function loadImg(src) {
@@ -119,7 +130,9 @@ export function createLayerSimulatorController({
     stageBadge: document.getElementById('ls-stage-badge'),
     loadingScrim: document.getElementById('ls-loading-scrim'),
     progressText: document.getElementById('ls-progress-text'),
+    progressSub: document.getElementById('ls-progress-sub'),
     progressBar: document.getElementById('ls-progress-bar'),
+    btnCancelOp: document.getElementById('ls-btn-cancel-op'),
 
     emptyCard: document.getElementById('ls-empty-card'),
     emptyTier: document.getElementById('ls-empty-tier'),
@@ -138,6 +151,13 @@ export function createLayerSimulatorController({
     demoPill: document.getElementById('ls-demo-pill'),
     panelTabs: document.getElementById('ls-panel-tabs'),
     status: document.getElementById('ls-status'),
+
+    errorBanner: document.getElementById('ls-error-banner'),
+    errorTitle: document.getElementById('ls-error-title'),
+    errorDetail: document.getElementById('ls-error-detail'),
+    btnErrorResume: document.getElementById('ls-btn-error-resume'),
+    btnErrorRetry: document.getElementById('ls-btn-error-retry'),
+    btnErrorDismiss: document.getElementById('ls-btn-error-dismiss'),
 
     strategyFold: document.getElementById('ls-strategy-fold'),
     groundMeta: document.getElementById('ls-ground-meta'),
@@ -167,14 +187,20 @@ export function createLayerSimulatorController({
     planStagesList: document.getElementById('ls-plan-stages-list'),
     btnAddStage: document.getElementById('ls-btn-add-stage'),
     btnSavePlan: document.getElementById('ls-btn-save-plan'),
+    btnResume: document.getElementById('ls-btn-resume'),
     btnRender: document.getElementById('ls-btn-render'),
     btnReanalyze: document.getElementById('ls-btn-reanalyze'),
     btnDeletePlan: document.getElementById('ls-btn-delete-plan'),
+
+    diagFold: document.getElementById('ls-diag-fold'),
+    diagMeta: document.getElementById('ls-diag-meta'),
+    diagLog: document.getElementById('ls-diag-log'),
+    btnCopyDiag: document.getElementById('ls-btn-copy-diag'),
   };
 
   let ctxRef = null; // { artworkId, localId, sampleKey, title, imageSrc, lineDrawingUrl, isSignedIn }
   let isActiveView = false;
-  let simStatus = { gemini_configured: false, daily_limit: 15 };
+  let simStatus = { gemini_configured: false, daily_limit: 30, unavailable: false };
   let plan = null;
   let activeStageIdx = 0;
   let viewMode = 'stage'; // 'stage' | 'wipe' | 'diff' | 'lines'
@@ -186,14 +212,54 @@ export function createLayerSimulatorController({
   let peekingFinal = false;
   let isBusy = false;
 
+  // Active operation abort + timer tracking
+  let activeAbortCtrl = null;
+  let activeOpKind = null; // 'analyze' | 'render' | 'repeel' | null
+  let busyStartedAt = 0;
+  let busySubNote = '';
+  let busyTimer = null;
+  let retryAction = null;
+
+  // Diagnostics ring buffer
+  let diagEntries = [];
+  let lastRequestId = null;
+
+  // Caches & render scheduling
   const imgCache = new Map();
-  let lineOverlaySource = null; // HTMLImageElement | HTMLCanvasElement | null
+  let lineOverlaySource = null;
   let fallbackLineKey = null;
-  let pixelBufA = document.createElement('canvas');
-  let pixelBufB = document.createElement('canvas');
-  let lastDiffCache = { key: null, data: null };
+  let filmstripSig = '';
+  let renderSeq = 0;
+  let scheduledRenderRaf = null;
+  const pixelBufA = document.createElement('canvas');
+  const pixelBufB = document.createElement('canvas');
+  const diffOutCanvas = document.createElement('canvas');
+  let diffFieldCache = null; // { key, dw, dh, dE, prevLum, currRgb }
 
   const isMobileViewport = () => window.matchMedia('(max-width: 768px)').matches;
+
+  function renderDiagLog() {
+    if (!dom.diagFold || !dom.diagLog) return;
+    if (!diagEntries.length) {
+      dom.diagFold.classList.add('hidden');
+      return;
+    }
+    dom.diagFold.classList.remove('hidden');
+    if (dom.diagMeta) {
+      const refPart = lastRequestId ? ` · ref ${lastRequestId}` : '';
+      dom.diagMeta.textContent = `${diagEntries.length} events${refPart}`;
+    }
+    dom.diagLog.textContent = diagEntries.join('\n');
+  }
+
+  function recordDiag(msg, { requestId = null } = {}) {
+    if (requestId) lastRequestId = requestId;
+    const now = new Date();
+    const ts = now.toTimeString().slice(0, 8);
+    diagEntries.push(`[${ts}] ${msg}`);
+    if (diagEntries.length > 60) diagEntries = diagEntries.slice(-60);
+    renderDiagLog();
+  }
 
   function setStatus(msg, kind = 'info') {
     if (!dom.status) return;
@@ -208,15 +274,80 @@ export function createLayerSimulatorController({
     dom.status.classList.remove('hidden');
   }
 
-  function setBusy(busy, label = '', pct = 0) {
+  function clearErrorBanner() {
+    retryAction = null;
+    dom.errorBanner?.classList.add('hidden');
+  }
+
+  function hasMissingIntermediateStages(p = plan) {
+    if (!p || p.is_demo || !Array.isArray(p.stages_json) || p.stages_json.length < 3) return false;
+    for (let i = 1; i < p.stages_json.length - 1; i++) {
+      if (!p.stages_json[i]?.image_path) return true;
+    }
+    return false;
+  }
+
+  function hasSomeRenderedIntermediateStages(p = plan) {
+    if (!p || p.is_demo || !Array.isArray(p.stages_json) || p.stages_json.length < 3) return false;
+    for (let i = 1; i < p.stages_json.length - 1; i++) {
+      if (p.stages_json[i]?.image_path) return true;
+    }
+    return false;
+  }
+
+  function showErrorBanner({ title = 'Layer Simulator Error', detail = '', requestId = null, canResume = false, onRetry = null } = {}) {
+    if (!dom.errorBanner) return;
+    if (requestId) lastRequestId = requestId;
+    dom.errorTitle.textContent = title;
+    const suffix = requestId ? ` (ref ${requestId})` : '';
+    dom.errorDetail.textContent = `${detail || 'Something went wrong.'}${suffix}`;
+    const showResume = Boolean(canResume && plan && !plan.is_demo && hasMissingIntermediateStages(plan));
+    dom.btnErrorResume?.classList.toggle('hidden', !showResume);
+    retryAction = onRetry;
+    dom.btnErrorRetry?.classList.toggle('hidden', !onRetry || showResume);
+    dom.errorBanner.classList.remove('hidden');
+  }
+
+  function updateBusySubText() {
+    if (!dom.progressSub || !isBusy) return;
+    const elapsed = (Date.now() - busyStartedAt) / 1000;
+    dom.progressSub.textContent = busySubNote
+      ? `Elapsed ${formatElapsed(elapsed)} · ${busySubNote}`
+      : `Elapsed ${formatElapsed(elapsed)}`;
+  }
+
+  function setBusy(busy, label = '', pct = 0, { sub = null, canCancel = true, opKind = undefined } = {}) {
+    const wasBusy = isBusy;
     isBusy = busy;
+    if (opKind !== undefined) activeOpKind = opKind;
+    if (busy) {
+      if (!wasBusy) {
+        busyStartedAt = Date.now();
+        busySubNote = '';
+        if (busyTimer) clearInterval(busyTimer);
+        busyTimer = setInterval(updateBusySubText, 1000);
+      }
+      if (sub !== null) busySubNote = sub;
+      updateBusySubText();
+    } else {
+      activeOpKind = null;
+      busySubNote = '';
+      if (busyTimer) {
+        clearInterval(busyTimer);
+        busyTimer = null;
+      }
+    }
+
     dom.loadingScrim?.classList.toggle('hidden', !busy);
+    dom.btnCancelOp?.classList.toggle('hidden', !busy || !canCancel);
     if (dom.progressText && label) dom.progressText.textContent = label;
-    if (dom.progressBar) dom.progressBar.style.width = `${Math.max(4, Math.min(100, pct))}%`;
-    dom.btnAnalyze.disabled = busy;
-    dom.btnRender.disabled = busy;
-    dom.btnRepeel.disabled = busy;
-    dom.btnSavePlan.disabled = busy;
+    if (dom.progressBar && busy) dom.progressBar.style.width = `${Math.max(4, Math.min(100, pct))}%`;
+    if (dom.btnAnalyze) dom.btnAnalyze.disabled = busy;
+    if (dom.btnRender) dom.btnRender.disabled = busy;
+    if (dom.btnResume) dom.btnResume.disabled = busy;
+    if (dom.btnRepeel) dom.btnRepeel.disabled = busy;
+    if (dom.btnSavePlan) dom.btnSavePlan.disabled = busy;
+    if (dom.btnReanalyze) dom.btnReanalyze.disabled = busy;
   }
 
   function syncTierButtons() {
@@ -263,8 +394,8 @@ export function createLayerSimulatorController({
         lineOverlaySource = await ensureImage(ldUrl);
         fallbackLineKey = null;
         return lineOverlaySource;
-      } catch {
-        // fall through to Sobel fallback
+      } catch (err) {
+        recordDiag(`Line overlay image failed (${ldUrl}): ${err.message}; using Sobel fallback`);
       }
     }
     const finalStage = plan?.stages_json?.[plan.stages_json.length - 1];
@@ -307,10 +438,30 @@ export function createLayerSimulatorController({
     dom.groundEvidence.textContent = g.visible_evidence || '';
   }
 
+  function updateThumbImage(card, st) {
+    const imgWrap = card.querySelector('.ls-thumb-img');
+    if (!imgWrap) return;
+    const desiredSrc = st.image_path || '';
+    if (imgWrap.dataset.src === desiredSrc) return;
+    imgWrap.dataset.src = desiredSrc;
+    if (desiredSrc) {
+      const img = document.createElement('img');
+      img.crossOrigin = 'anonymous';
+      img.loading = 'lazy';
+      img.alt = st.title || `Stage ${st.stage_index}`;
+      img.src = desiredSrc;
+      imgWrap.innerHTML = '';
+      imgWrap.appendChild(img);
+    } else {
+      imgWrap.innerHTML = '<span class="ls-thumb-pending">Not rendered</span>';
+    }
+  }
+
   function renderFilmstrip() {
     const stages = getDisplayStages();
     if (!stages.length) {
       dom.filmstripBar?.classList.add('hidden');
+      filmstripSig = '';
       return;
     }
     dom.filmstripBar?.classList.remove('hidden');
@@ -319,36 +470,49 @@ export function createLayerSimulatorController({
     dom.btnPrev.disabled = activeStageIdx <= 0;
     dom.btnNext.disabled = activeStageIdx >= stages.length - 1;
 
-    const prevScroll = dom.filmstrip.scrollLeft;
-    dom.filmstrip.innerHTML = '';
-    stages.forEach((st, idx) => {
-      if (idx > 0) {
-        const dry = DRYING_LABELS[st.drying_before] || DRYING_LABELS.wet_on_wet;
-        const divider = document.createElement('div');
-        divider.className = `ls-dry-divider ${dry.cls}`;
-        divider.title = `${dry.label} before ${st.title}`;
-        divider.innerHTML = `<span>${esc(dry.label)}</span>`;
-        dom.filmstrip.appendChild(divider);
-      }
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `ls-thumb-card${idx === activeStageIdx ? ' active' : ''}`;
-      btn.dataset.idx = String(idx);
-      const shortTitle = String(st.title || `Stage ${idx}`).replace(/^Stage\s+\d+\s*[·:-]?\s*/i, '');
-      const imgHtml = st.image_path
-        ? `<img src="${esc(st.image_path)}" alt="${esc(st.title)}" loading="lazy" />`
-        : `<span class="ls-thumb-pending">Not rendered</span>`;
-      btn.innerHTML = `
-        <div class="ls-thumb-img">${imgHtml}</div>
-        <div class="ls-thumb-meta">
-          <span class="ls-thumb-num">S${idx}</span>
-          <span class="ls-thumb-title">${esc(shortTitle || `Stage ${idx}`)}</span>
-        </div>
-      `;
-      btn.addEventListener('click', () => selectStage(idx));
-      dom.filmstrip.appendChild(btn);
-    });
-    dom.filmstrip.scrollLeft = prevScroll;
+    const sig = `${plan?.id ?? 'demo'}:${stages
+      .map((s, i) => `${i}:${s.drying_before || ''}:${s.title || ''}`)
+      .join('|')}`;
+
+    if (sig !== filmstripSig) {
+      filmstripSig = sig;
+      const prevScroll = dom.filmstrip.scrollLeft;
+      dom.filmstrip.innerHTML = '';
+      stages.forEach((st, idx) => {
+        if (idx > 0) {
+          const dry = DRYING_LABELS[st.drying_before] || DRYING_LABELS.wet_on_wet;
+          const divider = document.createElement('div');
+          divider.className = `ls-dry-divider ${dry.cls}`;
+          divider.title = `${dry.label} before ${st.title}`;
+          divider.innerHTML = `<span>${esc(dry.label)}</span>`;
+          dom.filmstrip.appendChild(divider);
+        }
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `ls-thumb-card${idx === activeStageIdx ? ' active' : ''}`;
+        btn.dataset.idx = String(idx);
+        const shortTitle = String(st.title || `Stage ${idx}`).replace(/^Stage\s+\d+\s*[·:-]?\s*/i, '');
+        btn.innerHTML = `
+          <div class="ls-thumb-img"></div>
+          <div class="ls-thumb-meta">
+            <span class="ls-thumb-num">S${idx}</span>
+            <span class="ls-thumb-title">${esc(shortTitle || `Stage ${idx}`)}</span>
+          </div>
+        `;
+        updateThumbImage(btn, st);
+        btn.addEventListener('click', () => selectStage(idx));
+        dom.filmstrip.appendChild(btn);
+      });
+      dom.filmstrip.scrollLeft = prevScroll;
+    } else {
+      dom.filmstrip.querySelectorAll('.ls-thumb-card').forEach((card) => {
+        const idx = Number(card.dataset.idx);
+        card.classList.toggle('active', idx === activeStageIdx);
+        const st = stages[idx];
+        if (st) updateThumbImage(card, st);
+      });
+    }
+
     const activeBtn = dom.filmstrip.querySelector('.ls-thumb-card.active');
     if (activeBtn) {
       const stripWidth = dom.filmstrip.clientWidth;
@@ -411,7 +575,6 @@ export function createLayerSimulatorController({
       }
     }
 
-    // Single-stage re-peel panel (owned plans only, intermediate stages 1..N-1)
     const canRepeel = Boolean(plan && !plan.is_demo && activeStageIdx >= 1 && activeStageIdx < stages.length - 1);
     dom.repeelFold.classList.toggle('hidden', !canRepeel);
     if (canRepeel) {
@@ -440,6 +603,9 @@ export function createLayerSimulatorController({
     if (!plan) return;
     dom.btnDeletePlan.classList.toggle('hidden', Boolean(plan.is_demo));
     dom.btnRender.classList.toggle('hidden', Boolean(plan.is_demo));
+    const canResume = !plan.is_demo && hasMissingIntermediateStages(plan) && hasSomeRenderedIntermediateStages(plan);
+    dom.btnResume?.classList.toggle('hidden', !canResume);
+    dom.btnRender.textContent = canResume ? 'Re-Render All Stages From Scratch' : 'Render Visual Progression';
     dom.btnSavePlan.textContent = plan.is_demo ? 'Apply Edits (Session)' : 'Save Plan Edits';
     dom.btnReanalyze.textContent = plan.is_demo ? 'Plan My Artwork' : 'New AI Plan';
     syncTierButtons();
@@ -532,7 +698,58 @@ export function createLayerSimulatorController({
     });
   }
 
+  function ensureDiffField(prevImg, currImg, prevKey, currKey, w, h) {
+    const scale = Math.min(1, DIFF_MAX_DIM / Math.max(1, Math.max(w, h)));
+    const dw = Math.max(32, Math.round(w * scale));
+    const dh = Math.max(32, Math.round(h * scale));
+    const key = `${prevKey}|${currKey}|${dw}x${dh}`;
+    if (diffFieldCache && diffFieldCache.key === key) {
+      return diffFieldCache;
+    }
+
+    pixelBufA.width = dw;
+    pixelBufA.height = dh;
+    pixelBufB.width = dw;
+    pixelBufB.height = dh;
+    const aCtx = pixelBufA.getContext('2d', { willReadFrequently: true });
+    const bCtx = pixelBufB.getContext('2d', { willReadFrequently: true });
+    aCtx.drawImage(prevImg, 0, 0, dw, dh);
+    bCtx.drawImage(currImg, 0, 0, dw, dh);
+    const aData = aCtx.getImageData(0, 0, dw, dh).data;
+    const bData = bCtx.getImageData(0, 0, dw, dh).data;
+
+    const nPix = dw * dh;
+    const dE = new Float32Array(nPix);
+    const prevLum = new Uint8Array(nPix);
+    for (let px = 0; px < nPix; px++) {
+      const i = px * 4;
+      const la = rgbToOklab(aData[i], aData[i + 1], aData[i + 2]);
+      const lb = rgbToOklab(bData[i], bData[i + 1], bData[i + 2]);
+      dE[px] = Math.hypot(lb.L - la.L, lb.a - la.a, lb.b - la.b);
+      prevLum[px] = Math.round((0.299 * aData[i] + 0.587 * aData[i + 1] + 0.114 * aData[i + 2]) * 0.38);
+    }
+
+    diffFieldCache = {
+      key,
+      dw,
+      dh,
+      dE,
+      prevLum,
+      currRgb: bData,
+    };
+    return diffFieldCache;
+  }
+
+  function scheduleCanvasRender() {
+    if (scheduledRenderRaf !== null) return;
+    scheduledRenderRaf = requestAnimationFrame(() => {
+      scheduledRenderRaf = null;
+      renderCanvas();
+    });
+  }
+
   async function renderCanvas() {
+    const seq = ++renderSeq;
     const stages = getDisplayStages();
     if (!plan || !stages.length) {
       dom.canvasFrame?.classList.add('hidden');
@@ -555,9 +772,15 @@ export function createLayerSimulatorController({
     let currImg;
     try {
       currImg = await ensureImage(imgSrc);
-    } catch {
+    } catch (err) {
+      if (seq !== renderSeq) return;
+      recordDiag(`Failed to load stage ${currIdx} image: ${err.message}`);
+      dom.stageBadge.textContent = `Could not load Stage ${currIdx} image — try refreshing`;
+      dom.stageBadge.classList.remove('hidden');
       return;
     }
+    if (seq !== renderSeq) return;
+
     const w = currImg.naturalWidth || 734;
     const h = currImg.naturalHeight || 528;
     const canvas = dom.canvas;
@@ -569,7 +792,6 @@ export function createLayerSimulatorController({
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     ctx.clearRect(0, 0, w, h);
 
-    // Badge when peeking or viewing an unrendered stage
     if (peekingFinal) {
       dom.stageBadge.textContent = `Finished Painting (Stage ${stages.length - 1})`;
       dom.stageBadge.classList.remove('hidden');
@@ -593,7 +815,17 @@ export function createLayerSimulatorController({
 
     if (viewMode === 'wipe') {
       const prevSrc = prevStage?.image_path || imgSrc;
-      const prevImg = await ensureImage(prevSrc);
+      let prevImg;
+      try {
+        prevImg = await ensureImage(prevSrc);
+      } catch (err) {
+        if (seq !== renderSeq) return;
+        recordDiag(`Could not load previous stage for wipe: ${err.message}`);
+        ctx.drawImage(currImg, 0, 0, w, h);
+        return;
+      }
+      if (seq !== renderSeq) return;
+
       const splitX = Math.round((wipePct / 100) * w);
       ctx.drawImage(currImg, 0, 0, w, h);
       ctx.save();
@@ -611,7 +843,7 @@ export function createLayerSimulatorController({
 
       dom.wipeHandle.style.left = `${wipePct}%`;
       dom.wipeHandle.setAttribute('aria-valuenow', String(Math.round(wipePct)));
-      dom.wipePrevLabel.textContent = currIdx === 0 ? `S0` : `Prev · S${prevIdx}`;
+      dom.wipePrevLabel.textContent = currIdx === 0 ? 'S0' : `Prev · S${prevIdx}`;
       dom.wipeCurrLabel.textContent = `Current · S${currIdx}`;
       return;
     }
@@ -623,51 +855,56 @@ export function createLayerSimulatorController({
         dom.stageBadge.classList.remove('hidden');
         return;
       }
-      const prevImg = await ensureImage(prevStage.image_path);
-      const cacheKey = `${prevStage.image_path}|${currStage.image_path}|${w}x${h}|${diffThreshold}`;
-      let imgData = lastDiffCache.key === cacheKey ? lastDiffCache.data : null;
-
-      if (!imgData) {
-        pixelBufA.width = w;
-        pixelBufA.height = h;
-        pixelBufB.width = w;
-        pixelBufB.height = h;
-        const aCtx = pixelBufA.getContext('2d', { willReadFrequently: true });
-        const bCtx = pixelBufB.getContext('2d', { willReadFrequently: true });
-        aCtx.drawImage(prevImg, 0, 0, w, h);
-        bCtx.drawImage(currImg, 0, 0, w, h);
-        const aData = aCtx.getImageData(0, 0, w, h).data;
-        const bImg = bCtx.getImageData(0, 0, w, h);
-        const bData = bImg.data;
-        const thr = diffThreshold / 100;
-
-        for (let i = 0; i < bData.length; i += 4) {
-          const la = rgbToOklab(aData[i], aData[i + 1], aData[i + 2]);
-          const lb = rgbToOklab(bData[i], bData[i + 1], bData[i + 2]);
-          const dE = Math.hypot(lb.L - la.L, lb.a - la.a, lb.b - la.b);
-          if (dE < thr) {
-            // Dim unchanged previous layer into calm warm monochrome
-            const lum = Math.round((0.299 * aData[i] + 0.587 * aData[i + 1] + 0.114 * aData[i + 2]) * 0.38);
-            bData[i] = lum;
-            bData[i + 1] = lum;
-            bData[i + 2] = Math.round(lum * 1.04);
-          } else {
-            // Gently accentuate newly painted strokes
-            const boost = Math.min(1, (dE - thr) / Math.max(0.06, thr * 1.6));
-            if (boost < 0.35) {
-              const lum = 0.299 * aData[i] + 0.587 * aData[i + 1] + 0.114 * aData[i + 2];
-              const m = boost / 0.35;
-              bData[i] = Math.round(lum * 0.38 * (1 - m) + bData[i] * m);
-              bData[i + 1] = Math.round(lum * 0.38 * (1 - m) + bData[i + 1] * m);
-              bData[i + 2] = Math.round(lum * 0.4 * (1 - m) + bData[i + 2] * m);
-            }
-          }
-          bData[i + 3] = 255;
-        }
-        imgData = bImg;
-        lastDiffCache = { key: cacheKey, data: imgData };
+      let prevImg;
+      try {
+        prevImg = await ensureImage(prevStage.image_path);
+      } catch (err) {
+        if (seq !== renderSeq) return;
+        recordDiag(`Could not load previous stage for diff: ${err.message}`);
+        ctx.drawImage(currImg, 0, 0, w, h);
+        return;
       }
-      ctx.putImageData(imgData, 0, 0);
+      if (seq !== renderSeq) return;
+
+      const field = ensureDiffField(prevImg, currImg, prevStage.image_path, currStage.image_path, w, h);
+      const { dw, dh, dE, prevLum, currRgb } = field;
+      if (diffOutCanvas.width !== dw || diffOutCanvas.height !== dh) {
+        diffOutCanvas.width = dw;
+        diffOutCanvas.height = dh;
+      }
+      const dCtx = diffOutCanvas.getContext('2d');
+      const outImg = dCtx.createImageData(dw, dh);
+      const out = outImg.data;
+      const thr = diffThreshold / 100;
+      const invSpan = 1 / Math.max(0.06, thr * 1.6);
+      const nPix = dw * dh;
+
+      for (let px = 0; px < nPix; px++) {
+        const i = px * 4;
+        const delta = dE[px];
+        const lum = prevLum[px];
+        if (delta < thr) {
+          out[i] = lum;
+          out[i + 1] = lum;
+          out[i + 2] = Math.min(255, Math.round(lum * 1.04));
+        } else {
+          const boost = Math.min(1, (delta - thr) * invSpan);
+          if (boost < 0.35) {
+            const m = boost / 0.35;
+            const invM = 1 - m;
+            out[i] = Math.round(lum * invM + currRgb[i] * m);
+            out[i + 1] = Math.round(lum * invM + currRgb[i + 1] * m);
+            out[i + 2] = Math.round(lum * 1.05 * invM + currRgb[i + 2] * m);
+          } else {
+            out[i] = currRgb[i];
+            out[i + 1] = currRgb[i + 1];
+            out[i + 2] = currRgb[i + 2];
+          }
+        }
+        out[i + 3] = 255;
+      }
+      dCtx.putImageData(outImg, 0, 0);
+      ctx.drawImage(diffOutCanvas, 0, 0, w, h);
       dom.stageBadge.textContent = `New paint added in S${currIdx} vs S${prevIdx} (OKLab ΔE)`;
       dom.stageBadge.classList.remove('hidden');
       return;
@@ -676,6 +913,7 @@ export function createLayerSimulatorController({
     if (viewMode === 'lines') {
       ctx.drawImage(currImg, 0, 0, w, h);
       const overlay = await ensureLineOverlay(w, h);
+      if (seq !== renderSeq) return;
       if (overlay && lineOpacityPct > 0) {
         ctx.save();
         ctx.globalCompositeOperation = 'multiply';
@@ -706,6 +944,7 @@ export function createLayerSimulatorController({
   }
 
   async function loadDemoPlan() {
+    clearErrorBanner();
     setStatus('Loading pre-rendered London demo…', 'busy');
     try {
       plan = await api.fetchDemoLayerPlan();
@@ -713,13 +952,21 @@ export function createLayerSimulatorController({
       activeStageIdx = 1;
       viewMode = 'stage';
       panelTab = 'studio';
-      lastDiffCache = { key: null, data: null };
+      diffFieldCache = null;
       lineOverlaySource = null;
       fallbackLineKey = null;
+      filmstripSig = '';
       setStatus('Loaded London · Sunset Terrace demo ($0 API cost).', 'ok');
       renderAll();
     } catch (err) {
+      recordDiag(`Demo load failed: ${err.message}`, { requestId: err.requestId });
       setStatus(`Could not load demo: ${err.message}`, 'error');
+      showErrorBanner({
+        title: 'Could not load demo',
+        detail: err.message,
+        requestId: err.requestId,
+        onRetry: () => loadDemoPlan(),
+      });
     }
   }
 
@@ -729,10 +976,23 @@ export function createLayerSimulatorController({
       setStatus('Sign in with Google to generate custom AI layer plans, or try the $0 London demo.', 'error');
       return;
     }
-    setBusy(true, 'Analysing brushwork & planning painting stages…', 20);
+    clearErrorBanner();
+    activeAbortCtrl = new AbortController();
+    setBusy(true, 'Analysing brushwork & planning 7 painting stages…', 14, {
+      sub: 'Connecting to Gemini Vision…',
+      canCancel: true,
+      opKind: 'analyze',
+    });
     setStatus('Running Phase 1 VLM strategist…', 'busy');
+    recordDiag(`Analyze started (tier=${qualityTier})`);
+
     try {
       if (!ctxRef.artworkId && onPromoteArtwork) {
+        setBusy(true, 'Uploading artwork to your studio library…', 10, {
+          sub: 'Saving source image…',
+          canCancel: true,
+          opKind: 'analyze',
+        });
         const promoted = await onPromoteArtwork(ctxRef);
         if (promoted?.artworkId) {
           ctxRef.artworkId = promoted.artworkId;
@@ -742,30 +1002,76 @@ export function createLayerSimulatorController({
       if (!ctxRef.artworkId) {
         throw new Error('Save or upload this artwork while signed in before analysing.');
       }
-      plan = await api.analyzeArtworkLayers(ctxRef.artworkId, {
+
+      const done = await api.analyzeArtworkLayersStream(ctxRef.artworkId, {
         qualityTier,
         targetStages: 7,
+        signal: activeAbortCtrl.signal,
+        onEvent: (ev) => {
+          if (ev.request_id) lastRequestId = ev.request_id;
+          if (ev.event === 'analyzing') {
+            setBusy(true, ev.label || 'Analysing painting stages…', ev.progress_pct || 35, {
+              sub: 'Waiting on Gemini Vision…',
+              canCancel: true,
+            });
+          } else if (ev.event === 'retrying') {
+            setBusy(true, ev.label || 'Retrying Gemini analysis…', 30, {
+              sub: `Retry attempt ${ev.attempt}/${ev.max_attempts}`,
+              canCancel: true,
+            });
+            recordDiag(`Analyze retry: ${ev.label}`, { requestId: ev.request_id });
+          } else if (ev.event === 'heartbeat') {
+            setBusy(true, dom.progressText?.textContent || 'Analysing painting stages…', Math.min(82, 22 + Math.floor((ev.elapsed_s || 0) * 1.1)), {
+              sub: 'Server still working (connection alive)',
+              canCancel: true,
+            });
+          }
+        },
       });
+
+      plan = done.plan;
       activeStageIdx = 0;
       panelTab = 'planner';
-      lastDiffCache = { key: null, data: null };
+      diffFieldCache = null;
       lineOverlaySource = null;
       fallbackLineKey = null;
-      setStatus('Plan ready! Review or tweak stages below, then click Render Visual Progression.', 'ok');
+      filmstripSig = '';
+      const meta = done.meta || {};
+      const timingSummary = meta.elapsed_ms ? ` (${(meta.elapsed_ms / 1000).toFixed(1)}s via ${meta.model || 'Gemini'})` : '';
+      recordDiag(`Analyze complete: plan #${plan.id}, ${plan.stages_json?.length || 0} stages${timingSummary}`, {
+        requestId: done.requestId,
+      });
+      setStatus(`Plan ready${timingSummary}! Review stages below, then click Render Visual Progression.`, 'ok');
       renderAll();
     } catch (err) {
-      setStatus(err.message || 'Analysis failed.', 'error');
+      if (err?.code === 'cancelled') {
+        recordDiag('Analyze cancelled by user', { requestId: err.requestId });
+        setStatus('Analysis cancelled.', 'info');
+      } else {
+        recordDiag(`Analyze failed [${err.code || err.status || 'err'}]: ${err.message}`, {
+          requestId: err.requestId,
+        });
+        setStatus(err.message || 'Analysis failed.', 'error');
+        showErrorBanner({
+          title: 'Phase 1 Analysis Failed',
+          detail: err.message || 'Gemini could not analyse this painting.',
+          requestId: err.requestId,
+          canResume: false,
+          onRetry: () => runAnalyze(),
+        });
+      }
     } finally {
+      activeAbortCtrl = null;
       setBusy(false);
     }
   }
 
   async function savePlanEdits() {
-    if (!plan || isBusy) return;
+    if (!plan || isBusy) return false;
     if (plan.is_demo) {
       renderAll();
       setStatus('Updated demo plan for this session.', 'ok');
-      return;
+      return true;
     }
     setStatus('Saving plan edits…', 'busy');
     try {
@@ -776,24 +1082,68 @@ export function createLayerSimulatorController({
         ground_json: plan.ground_json,
         stages_json: plan.stages_json,
       });
-      lastDiffCache = { key: null, data: null };
+      diffFieldCache = null;
       setStatus('Saved stage plan.', 'ok');
       renderAll();
+      return true;
     } catch (err) {
+      recordDiag(`Save plan failed: ${err.message}`, { requestId: err.requestId });
       setStatus(err.message || 'Could not save plan.', 'error');
+      showErrorBanner({
+        title: 'Could Not Save Plan Edits',
+        detail: err.message || 'Failed to save changes before rendering.',
+        requestId: err.requestId,
+        onRetry: () => savePlanEdits(),
+      });
+      return false;
     }
   }
 
-  async function runRenderProgression() {
+  async function runRenderProgression({ resume = false, skipSave = false, reconnectAttempt = 0 } = {}) {
     if (!plan || plan.is_demo || isBusy) return;
-    await savePlanEdits();
-    setBusy(true, 'Starting reverse-peel chain…', 6);
-    setStatus('Rendering geometry-locked stages…', 'busy');
+    clearErrorBanner();
+
+    if (!skipSave) {
+      const saved = await savePlanEdits();
+      if (!saved) return;
+    }
+
+    activeAbortCtrl = new AbortController();
+    setBusy(
+      true,
+      resume ? 'Resuming remaining painting stages…' : 'Starting reverse-peel chain…',
+      6,
+      {
+        sub: reconnectAttempt > 0 ? `Reconnected to live job (${reconnectAttempt}/${MAX_STREAM_RECONNECTS})` : 'Connecting to render stream…',
+        canCancel: true,
+        opKind: 'render',
+      }
+    );
+    setStatus(resume ? 'Resuming remaining geometry-locked stages…' : 'Rendering geometry-locked stages…', 'busy');
+    recordDiag(`Render ${resume ? 'resumed' : 'started'} for plan #${plan.id} (tier=${qualityTier})`);
+
     try {
       const updated = await api.renderLayerPlanStream(plan.id, {
+        resume,
+        signal: activeAbortCtrl.signal,
         onEvent: (ev) => {
+          if (ev.request_id) lastRequestId = ev.request_id;
           if (ev.event === 'peeling') {
-            setBusy(true, ev.label || 'Peeling stage…', ev.progress_pct || 10);
+            setBusy(true, ev.label || 'Peeling stage…', ev.progress_pct || 10, {
+              sub: `Stage ${ev.stage_index} in progress`,
+              canCancel: true,
+            });
+          } else if (ev.event === 'retrying') {
+            setBusy(true, ev.label || 'Retrying Gemini stage…', dom.progressBar ? parseInt(dom.progressBar.style.width, 10) || 20 : 20, {
+              sub: `Retry ${ev.attempt}/${ev.max_attempts} (${ev.reason || 'transient'})`,
+              canCancel: true,
+            });
+            recordDiag(`Stage ${ev.stage_index ?? '?'} retry: ${ev.label}`, { requestId: ev.request_id });
+          } else if (ev.event === 'heartbeat') {
+            setBusy(true, ev.label || dom.progressText?.textContent || 'Rendering stages…', ev.progress_pct || 15, {
+              sub: 'Server working (heartbeat OK)',
+              canCancel: true,
+            });
           } else if (ev.event === 'stage_ready') {
             const target = plan.stages_json?.[ev.stage_index];
             if (target) {
@@ -807,26 +1157,125 @@ export function createLayerSimulatorController({
               }
             }
             activeStageIdx = ev.stage_index;
-            lastDiffCache = { key: null, data: null };
-            setBusy(true, `Stage ${ev.stage_index} aligned & saved`, ev.progress_pct || 50);
+            diffFieldCache = null;
+            const meta = ev.meta || {};
+            const ms = meta.timings_ms?.total;
+            const align = meta.alignment;
+            const alignTxt = align?.applied ? ` dx=${align.dx} dy=${align.dy} cc=${align.cc}` : '';
+            const skippedTxt = meta.skipped_resume ? ' (reused)' : '';
+            const durTxt = ms ? ` ${(ms / 1000).toFixed(1)}s` : '';
+            const modelTxt = meta.model ? ` ${meta.model}` : '';
+            recordDiag(`Stage ${ev.stage_index} ready${skippedTxt}${durTxt}${modelTxt}${alignTxt}`, {
+              requestId: ev.request_id,
+            });
+            setBusy(
+              true,
+              meta.skipped_resume
+                ? `Reused saved Stage ${ev.stage_index}`
+                : `Stage ${ev.stage_index} aligned & saved`,
+              ev.progress_pct || 50,
+              { sub: ms ? `Last stage: ${(ms / 1000).toFixed(1)}s` : 'Saved to studio', canCancel: true }
+            );
             renderFilmstrip();
             renderCanvas();
           }
         },
       });
-      if (updated) {
-        plan = updated;
-        lineOverlaySource = null;
-        fallbackLineKey = null;
-      }
+
+      plan = updated;
+      lineOverlaySource = null;
+      fallbackLineKey = null;
+      diffFieldCache = null;
       panelTab = 'studio';
       activeStageIdx = 1;
+      recordDiag(`Render complete for plan #${plan.id}`);
       setStatus('All painting stages rendered & locked!', 'ok');
       renderAll();
     } catch (err) {
-      setStatus(err.message || 'Rendering failed.', 'error');
+      if (err?.plan) {
+        plan = err.plan;
+        diffFieldCache = null;
+        renderAll();
+      }
+
+      // On premature stream close / idle timeout, reconcile with server job before giving up
+      if (
+        (err?.code === 'stream_closed_early' || err?.code === 'stream_idle_timeout') &&
+        plan?.id &&
+        reconnectAttempt < MAX_STREAM_RECONNECTS
+      ) {
+        recordDiag(`Stream interrupted (${err.code}); checking server job status…`, {
+          requestId: err.requestId,
+        });
+        try {
+          const snap = await api.fetchLayerPlanJob(plan.id);
+          if (snap?.plan) {
+            plan = snap.plan;
+            diffFieldCache = null;
+          }
+          if (snap?.plan?.status === 'ready') {
+            panelTab = 'studio';
+            activeStageIdx = 1;
+            setStatus('All painting stages rendered & locked!', 'ok');
+            renderAll();
+            return;
+          }
+          if (snap?.job?.active) {
+            activeAbortCtrl = null;
+            setBusy(false);
+            await runRenderProgression({
+              resume: true,
+              skipSave: true,
+              reconnectAttempt: reconnectAttempt + 1,
+            });
+            return;
+          }
+        } catch (pollErr) {
+          recordDiag(`Job status check failed: ${pollErr.message}`);
+        }
+      }
+
+      if (err?.code === 'cancelled') {
+        recordDiag('Render cancelled — partial stages kept', { requestId: err.requestId });
+        setStatus('Render cancelled. Any completed stages were saved.', 'info');
+        showErrorBanner({
+          title: 'Render Cancelled',
+          detail: 'Already-rendered stages are saved. You can resume whenever you like.',
+          requestId: err.requestId,
+          canResume: true,
+        });
+        renderAll();
+      } else {
+        const msg = err?.message || 'Rendering failed.';
+        recordDiag(`Render failed [${err?.code || err?.status || 'err'}]: ${msg}`, {
+          requestId: err?.requestId,
+        });
+        setStatus(msg, 'error');
+        showErrorBanner({
+          title: err?.stageIndex != null ? `Render Stopped at Stage ${err.stageIndex}` : 'Layer Rendering Failed',
+          detail: msg,
+          requestId: err?.requestId,
+          canResume: true,
+          onRetry: () => runRenderProgression({ resume: hasSomeRenderedIntermediateStages(plan), skipSave: true }),
+        });
+        renderAll();
+      }
     } finally {
+      activeAbortCtrl = null;
       setBusy(false);
+    }
+  }
+
+  async function cancelActiveOperation() {
+    if (!isBusy) return;
+    recordDiag(`User requested cancel (${activeOpKind || 'op'})`);
+    setBusy(true, 'Cancelling…', 100, { sub: 'Stopping active request…', canCancel: false });
+    try {
+      if (activeOpKind === 'render' && plan && !plan.is_demo) {
+        await api.cancelLayerPlanRender(plan.id).catch(() => null);
+      }
+    } finally {
+      activeAbortCtrl?.abort();
     }
   }
 
@@ -834,12 +1283,15 @@ export function createLayerSimulatorController({
     if (!plan || plan.is_demo || isBusy) return;
     const stages = getDisplayStages();
     if (activeStageIdx < 1 || activeStageIdx >= stages.length - 1) return;
+    clearErrorBanner();
     const isStage1Underdrawing = activeStageIdx === 1 && stages[1]?.technique === 'underdrawing_wash';
     const busyLabel = isStage1Underdrawing
       ? 'Rebuilding Stage 1 lines & wash from Stage 2…'
       : `Re-peeling Stage ${activeStageIdx}…`;
-    setBusy(true, busyLabel, 45);
+    activeAbortCtrl = new AbortController();
+    setBusy(true, busyLabel, 45, { sub: 'Processing single stage…', canCancel: true, opKind: 'repeel' });
     setStatus(busyLabel, 'busy');
+    recordDiag(`Re-peel started on Stage ${activeStageIdx} (cascade=${Boolean(dom.repeelCascade?.checked)})`);
     try {
       const payload = isStage1Underdrawing
         ? { quality_tier: qualityTier, cascade: false }
@@ -848,16 +1300,31 @@ export function createLayerSimulatorController({
             quality_tier: qualityTier,
             cascade: Boolean(dom.repeelCascade.checked),
           };
-      plan = await api.repeelLayerStage(plan.id, activeStageIdx, payload);
-      lastDiffCache = { key: null, data: null };
+      plan = await api.repeelLayerStage(plan.id, activeStageIdx, payload, {
+        signal: activeAbortCtrl.signal,
+      });
+      diffFieldCache = null;
       lineOverlaySource = null;
       fallbackLineKey = null;
       imgCache.clear();
+      recordDiag(`Stage ${activeStageIdx} re-peeled successfully`);
       setStatus(`Stage ${activeStageIdx} updated.`, 'ok');
       renderAll();
     } catch (err) {
-      setStatus(err.message || 'Re-peel failed.', 'error');
+      if (err?.name === 'AbortError' || err?.code === 'cancelled') {
+        setStatus('Re-peel cancelled.', 'info');
+      } else {
+        recordDiag(`Re-peel failed on Stage ${activeStageIdx}: ${err.message}`, { requestId: err.requestId });
+        setStatus(err.message || 'Re-peel failed.', 'error');
+        showErrorBanner({
+          title: `Re-Peel Failed (Stage ${activeStageIdx})`,
+          detail: err.message || 'Could not re-peel this stage.',
+          requestId: err.requestId,
+          onRetry: () => runRepeelActiveStage(),
+        });
+      }
     } finally {
+      activeAbortCtrl = null;
       setBusy(false);
     }
   }
@@ -865,23 +1332,33 @@ export function createLayerSimulatorController({
   async function runDeletePlan() {
     if (!plan || plan.is_demo || isBusy) return;
     if (!confirm('Delete this layer plan and its rendered stages?')) return;
+    clearErrorBanner();
     try {
       await api.deleteLayerPlan(plan.id);
       plan = null;
       activeStageIdx = 0;
-      lastDiffCache = { key: null, data: null };
+      diffFieldCache = null;
       lineOverlaySource = null;
       fallbackLineKey = null;
+      filmstripSig = '';
       setStatus('Deleted layer plan.', 'info');
       renderAll();
     } catch (err) {
+      recordDiag(`Delete plan failed: ${err.message}`, { requestId: err.requestId });
       setStatus(err.message || 'Delete failed.', 'error');
+      showErrorBanner({
+        title: 'Delete Failed',
+        detail: err.message,
+        requestId: err.requestId,
+      });
     }
   }
 
   function updateEmptyNote() {
     if (!dom.emptyNote) return;
-    if (!ctxRef?.isSignedIn) {
+    if (simStatus.unavailable) {
+      dom.emptyNote.textContent = 'Could not reach the server to check Layer Simulator status — try refreshing or use the offline London demo.';
+    } else if (!ctxRef?.isSignedIn) {
       dom.emptyNote.textContent = 'Signed out: try the pre-rendered London demo ($0) right away, or sign in with Google to analyse your own paintings.';
     } else if (!simStatus.gemini_configured) {
       dom.emptyNote.textContent = 'Server note: GEMINI_API_KEY is not configured yet — use the pre-rendered London demo ($0) to test the simulator.';
@@ -895,10 +1372,30 @@ export function createLayerSimulatorController({
   dom.btnLoadDemo?.addEventListener('click', loadDemoPlan);
   dom.btnAnalyze?.addEventListener('click', runAnalyze);
   dom.btnSavePlan?.addEventListener('click', savePlanEdits);
-  dom.btnRender?.addEventListener('click', runRenderProgression);
+  dom.btnRender?.addEventListener('click', () => runRenderProgression({ resume: false }));
+  dom.btnResume?.addEventListener('click', () => runRenderProgression({ resume: true }));
   dom.btnReanalyze?.addEventListener('click', runAnalyze);
   dom.btnDeletePlan?.addEventListener('click', runDeletePlan);
   dom.btnRepeel?.addEventListener('click', runRepeelActiveStage);
+  dom.btnCancelOp?.addEventListener('click', cancelActiveOperation);
+
+  dom.btnErrorDismiss?.addEventListener('click', clearErrorBanner);
+  dom.btnErrorResume?.addEventListener('click', () => runRenderProgression({ resume: true, skipSave: true }));
+  dom.btnErrorRetry?.addEventListener('click', () => {
+    const fn = retryAction;
+    clearErrorBanner();
+    fn?.();
+  });
+
+  dom.btnCopyDiag?.addEventListener('click', async () => {
+    const txt = diagEntries.join('\n') || 'No diagnostics recorded yet.';
+    try {
+      await navigator.clipboard.writeText(txt);
+      setStatus('Copied diagnostics log to clipboard.', 'ok');
+    } catch {
+      setStatus('Select and copy the log text manually.', 'info');
+    }
+  });
 
   dom.btnMixGround?.addEventListener('click', () => {
     const hex = plan?.ground_json?.hex || '#C99A6E';
@@ -978,13 +1475,13 @@ export function createLayerSimulatorController({
   dom.lineOpacity?.addEventListener('input', () => {
     lineOpacityPct = Number(dom.lineOpacity.value);
     dom.lineOpacityVal.textContent = `${lineOpacityPct}%`;
-    renderCanvas();
+    scheduleCanvasRender();
   });
 
   dom.diffThresh?.addEventListener('input', () => {
     diffThreshold = Number(dom.diffThresh.value);
     dom.diffThreshVal.textContent = String(diffThreshold);
-    renderCanvas();
+    scheduleCanvasRender();
   });
 
   dom.btnPrev?.addEventListener('click', () => selectStage(activeStageIdx - 1));
@@ -1014,7 +1511,7 @@ export function createLayerSimulatorController({
     const rect = dom.canvas.getBoundingClientRect();
     if (rect.width <= 0) return;
     wipePct = Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100));
-    renderCanvas();
+    scheduleCanvasRender();
   }
   dom.wipeHandle?.addEventListener('pointerdown', (e) => {
     draggingWipe = true;
@@ -1067,15 +1564,19 @@ export function createLayerSimulatorController({
       viewMode = 'stage';
       panelTab = 'studio';
       peekingFinal = false;
-      lastDiffCache = { key: null, data: null };
+      diffFieldCache = null;
       lineOverlaySource = null;
       fallbackLineKey = null;
+      filmstripSig = '';
+      clearErrorBanner();
       setStatus('');
 
       try {
-        simStatus = await api.fetchLayerSimStatus();
-      } catch {
-        simStatus = { gemini_configured: false, daily_limit: 15 };
+        const fetched = await api.fetchLayerSimStatus();
+        simStatus = { ...fetched, unavailable: false };
+      } catch (err) {
+        simStatus = { gemini_configured: false, daily_limit: 30, unavailable: true };
+        recordDiag(`Status check failed: ${err.message}`, { requestId: err.requestId });
       }
       updateEmptyNote();
 
@@ -1095,9 +1596,43 @@ export function createLayerSimulatorController({
             qualityTier = plan.quality_tier || 'standard';
             activeStageIdx = plan.status === 'ready' ? 1 : 0;
             panelTab = plan.status === 'ready' ? 'studio' : 'planner';
+
+            if (plan.status === 'failed' || plan.status === 'cancelled') {
+              showErrorBanner({
+                title: plan.status === 'cancelled' ? 'Previous Render Cancelled' : 'Previous Render Stopped',
+                detail: plan.error_message || 'Some stages were not finished. Click Resume to finish remaining stages.',
+                canResume: true,
+                onRetry: () => runRenderProgression({ resume: true, skipSave: true }),
+              });
+            } else if (plan.status === 'rendering') {
+              renderAll();
+              try {
+                const snap = await api.fetchLayerPlanJob(plan.id);
+                if (snap?.plan) plan = snap.plan;
+                if (snap?.job?.active) {
+                  recordDiag(`Re-attaching to active render job for plan #${plan.id}`);
+                  runRenderProgression({ resume: true, skipSave: true });
+                  return;
+                }
+                showErrorBanner({
+                  title: 'Previous Render Interrupted',
+                  detail: 'A previous render appears stuck. Click Resume to continue from saved stages.',
+                  canResume: true,
+                  onRetry: () => runRenderProgression({ resume: true, skipSave: true }),
+                });
+              } catch (jobErr) {
+                recordDiag(`Could not inspect rendering plan #${plan.id}: ${jobErr.message}`);
+              }
+            }
           }
-        } catch {
-          // show empty card
+        } catch (err) {
+          recordDiag(`Could not load saved layer plans: ${err.message}`, { requestId: err.requestId });
+          showErrorBanner({
+            title: 'Could Not Load Saved Plans',
+            detail: err.message || 'Failed to fetch saved layer plans for this artwork.',
+            requestId: err.requestId,
+            onRetry: () => this.open(ref),
+          });
         }
       }
       renderAll();
@@ -1109,13 +1644,18 @@ export function createLayerSimulatorController({
     },
 
     reset() {
+      activeAbortCtrl?.abort();
+      activeAbortCtrl = null;
+      setBusy(false);
       plan = null;
       ctxRef = null;
       activeStageIdx = 0;
       peekingFinal = false;
-      lastDiffCache = { key: null, data: null };
+      diffFieldCache = null;
       lineOverlaySource = null;
       fallbackLineKey = null;
+      filmstripSig = '';
+      clearErrorBanner();
       setStatus('');
       renderAll();
     },

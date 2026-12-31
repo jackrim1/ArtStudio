@@ -26,6 +26,10 @@ class Settings(BaseSettings):
     gemini_image_fast_model: str = "gemini-3.1-flash-image"
     gemini_image_pro_model: str = "gemini-3-pro-image-preview"
     layer_sim_daily_limit: int = 30
+    layer_sim_max_dim: int = 1408
+    log_level: str = "INFO"
+    log_format: str = "auto"
+    metrics_port: int = 0
 
     @property
     def resolved_database_url(self) -> str:

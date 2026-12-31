@@ -634,3 +634,232 @@ def test_layer_plans_full_api_lifecycle_isolation_quota_and_cleanup(test_env, mo
     assert del_res.status_code == 204
     for url in (stage0_final, stage1_new, stage1_ld_new, stage2_new):
         assert not (settings.layer_plans_dir / str(alice.id) / Path(url).name).exists()
+
+
+def test_gemini_error_taxonomy_bounded_retries_and_timeout():
+    import pytest
+    from backend.layer_simulator_engine import LayerSimError, cap_working_resolution
+
+    painting = _make_synthetic_painting(200, 150)
+
+    # 1. Working resolution cap protects against 12 MP uploads
+    big = np.zeros((2000, 3000, 3), dtype=np.uint8)
+    capped = cap_working_resolution(big, max_dim=1408)
+    assert max(capped.shape[:2]) == 1408
+    assert capped.shape == (939, 1408, 3)
+
+    # 2. HTTP 402 (credits depleted) fails fast on 1 attempt with zero retries
+    calls_402 = 0
+
+    def handler_402(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls_402
+        calls_402 += 1
+        return httpx.Response(402, json={"error": {"message": "Your prepayment credits are depleted."}})
+
+    with pytest.raises(LayerSimError) as exc402:
+        peel_painting_stage_vlm(
+            painting,
+            "Remove poles.",
+            api_key="test-key",
+            transport=httpx.MockTransport(handler_402),
+        )
+    assert calls_402 == 1
+    assert exc402.value.code == "gemini_credits_depleted"
+    assert exc402.value.retryable is False
+
+    # 3. Transient 503 retries and recovers on attempt 3 while emitting retry progress events
+    attempts_503 = 0
+    retry_events: list[dict[str, Any]] = []
+
+    def handler_503(_request: httpx.Request) -> httpx.Response:
+        nonlocal attempts_503
+        attempts_503 += 1
+        if attempts_503 < 3:
+            return httpx.Response(503, json={"error": {"message": "Model overloaded"}})
+        padded, _ = pad_to_native_aspect(painting)
+        b64 = base64.b64encode(_rgb_to_jpeg_bytes(padded)).decode("ascii")
+        return httpx.Response(
+            200,
+            json={"candidates": [{"content": {"parts": [{"inlineData": {"mimeType": "image/jpeg", "data": b64}}]}}]},
+        )
+
+    out_rgb, meta = peel_painting_stage_vlm(
+        painting,
+        "Remove poles.",
+        api_key="test-key",
+        target_stage_index=4,
+        transport=httpx.MockTransport(handler_503),
+        on_progress=retry_events.append,
+    )
+    assert out_rgb.shape == painting.shape
+    assert attempts_503 == 3
+    assert meta["attempts"] == 3
+    assert len(retry_events) == 2
+    assert all(ev["event"] == "retrying" for ev in retry_events)
+
+    # 4. ReadTimeout wraps cleanly as structured LayerSimError (never raw httpx exception)
+    def handler_timeout(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("timed out", request=request)
+
+    with pytest.raises(LayerSimError) as exc_to:
+        peel_painting_stage_vlm(
+            painting,
+            "Remove poles.",
+            api_key="test-key",
+            transport=httpx.MockTransport(handler_timeout),
+        )
+    assert exc_to.value.code == "gemini_timeout"
+    assert exc_to.value.retryable is True
+
+    # 5. Safety block fails fast with actionable error
+    def handler_safety(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"candidates": [{"finishReason": "SAFETY", "content": {"parts": []}}]})
+
+    with pytest.raises(LayerSimError) as exc_safe:
+        peel_painting_stage_vlm(
+            painting,
+            "Remove poles.",
+            api_key="test-key",
+            transport=httpx.MockTransport(handler_safety),
+        )
+    assert exc_safe.value.code == "gemini_safety_blocked"
+    assert exc_safe.value.retryable is False
+
+
+def test_analyze_stream_resume_cancel_reaper_and_observability(test_env, monkeypatch):
+    from sqlalchemy import text
+    from backend.layer_jobs import reap_stale_rendering_plans
+    from backend.models import PaintingLayerPlan
+    from backend.observability import redact_text, register_secret_values, render_metrics_text
+
+    app = test_env["app"]
+    client = test_env["client"]
+    settings = test_env["settings"]
+
+    # Secret redaction (Core Invariant #5)
+    register_secret_values("my-super-secret-value-999")
+    assert "[REDACTED]" in redact_text("key=my-super-secret-value-999")
+    assert "AQ." not in redact_text("x-goog-api-key: AQ.Ab8RN6L_test_secret_token_xyz")
+    assert "AIza" not in redact_text("key AIzaSyAbCdEfGhIjKlMnOpQrStUvWxYz12345")
+
+    alice = make_user(test_env["Session"], "sub-ls-obs", "obs-ls@example.com", "Observer")
+    app.dependency_overrides[get_current_user] = lambda: alice
+
+    # SQLite WAL mode verified on test engine
+    db_check = test_env["Session"]()
+    try:
+        journal_mode = db_check.execute(text("PRAGMA journal_mode")).scalar()
+        assert str(journal_mode).lower() == "wal"
+    finally:
+        db_check.close()
+
+    painting = _make_synthetic_painting(240, 180)
+    up = client.post(
+        "/api/uploads/photo",
+        files={"file": ("obs.jpg", _rgb_to_jpeg_bytes(painting), "image/jpeg")},
+    )
+    assert up.status_code == 201
+    assert "x-request-id" in up.headers
+    assert "server-timing" in up.headers
+
+    # Immutable private caching on uploaded media
+    media_res = client.get(up.json()["path"])
+    assert media_res.status_code == 200
+    assert "private" in media_res.headers.get("cache-control", "")
+    assert "immutable" in media_res.headers.get("cache-control", "")
+
+    art = client.post("/api/artworks", json={"title": "Obs Painting", "image_path": up.json()["path"]})
+    artwork_id = art.json()["id"]
+    settings.gemini_api_key = "fake-key"
+
+    import backend.routes.layer_plans as lp_routes
+
+    def fake_analyze(rgb, **kwargs):
+        raw = {
+            "artist_summary": "Streamed plan.",
+            "ground": {"name": "Raw Sienna", "hex": "#C99A6E", "visible_evidence": "Edges"},
+            "stages": [{"stage_index": i, "title": f"Stage {i} · Step"} for i in range(4)],
+        }
+        norm = normalize_plan_payload(raw, target_stages=4)
+        norm["meta"] = {"model": "gemini-3.1-pro-preview", "attempts": 1, "elapsed_ms": 120}
+        return norm
+
+    peel_calls: list[int] = []
+
+    def fake_peel(source_rgb, prompt, **kwargs):
+        idx = kwargs.get("target_stage_index")
+        peel_calls.append(idx)
+        return source_rgb.copy(), {
+            "aspect_ratio": "4:3",
+            "model": "gemini-3.1-flash-image",
+            "attempts": 1,
+            "alignment": {"applied": True, "dx": 0.1, "dy": -0.2, "cc": 0.9},
+            "timings_ms": {"total": 50},
+        }
+
+    monkeypatch.setattr(lp_routes, "analyze_painting_layers_vlm", fake_analyze)
+    monkeypatch.setattr(lp_routes, "peel_painting_stage_vlm", fake_peel)
+
+    # Phase 1 SSE analyze-stream
+    a_res = client.post(
+        f"/api/artworks/{artwork_id}/layer-plans/analyze-stream",
+        json={"quality_tier": "standard", "target_stages": 4},
+    )
+    assert a_res.status_code == 200
+    a_events = [json.loads(line[6:]) for line in a_res.text.splitlines() if line.startswith("data: ")]
+    assert a_events[-1]["event"] == "complete"
+    plan_id = a_events[-1]["plan"]["id"]
+
+    # First render peels Stage 2 (1 Gemini peel call) + Stage 1 (local wash)
+    r1 = client.post(f"/api/layer-plans/{plan_id}/render-stream")
+    assert r1.status_code == 200
+    assert peel_calls == [2]
+
+    # Resume render skips already-rendered stages on disk -> 0 new Gemini peel calls!
+    r2 = client.post(f"/api/layer-plans/{plan_id}/render-stream?resume=true")
+    assert r2.status_code == 200
+    r2_events = [json.loads(line[6:]) for line in r2.text.splitlines() if line.startswith("data: ")]
+    assert r2_events[-1]["event"] == "complete"
+    assert peel_calls == [2]
+    assert any(ev.get("meta", {}).get("skipped_resume") is True for ev in r2_events if ev.get("event") == "stage_ready")
+
+    # Job snapshot endpoint works
+    job_res = client.get(f"/api/layer-plans/{plan_id}/job")
+    assert job_res.status_code == 200
+    assert job_res.json()["plan"]["status"] == "ready"
+
+    # Simulate orphaned `rendering` plan -> startup reaper marks it failed with resume guidance
+    db_s = test_env["Session"]()
+    try:
+        p = db_s.get(PaintingLayerPlan, plan_id)
+        p.status = "rendering"
+        db_s.commit()
+        bind = db_s.get_bind()
+    finally:
+        db_s.close()
+
+    reaped_count = reap_stale_rendering_plans(bind)
+    assert reaped_count == 1
+    after_reap = client.get(f"/api/layer-plans/{plan_id}").json()
+    assert after_reap["status"] == "failed"
+    assert "Resume" in (after_reap["error_message"] or "")
+
+    # Cancel endpoint also resets a stuck rendering row cleanly
+    db_s2 = test_env["Session"]()
+    try:
+        p = db_s2.get(PaintingLayerPlan, plan_id)
+        p.status = "rendering"
+        db_s2.commit()
+    finally:
+        db_s2.close()
+
+    cancel_res = client.post(f"/api/layer-plans/{plan_id}/cancel")
+    assert cancel_res.status_code == 200
+    assert cancel_res.json()["status"] == "cancelled"
+
+    # Prometheus metrics exposition contains our custom app metrics
+    metrics_body = render_metrics_text()
+    assert "artstudio_http_requests_total" in metrics_body
+    assert "artstudio_gemini_calls_total" in metrics_body
+    assert "artstudio_layer_sim_active_jobs" in metrics_body
+

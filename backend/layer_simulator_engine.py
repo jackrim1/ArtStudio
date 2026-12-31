@@ -12,7 +12,11 @@ import base64
 import io
 import json
 import math
+import random
 import re
+import threading
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -23,6 +27,15 @@ import numpy as np
 from PIL import Image
 
 from backend.config import ROOT_DIR
+from backend.observability import (
+    CV_STEP_DURATION,
+    GEMINI_CALL_DURATION,
+    GEMINI_CALLS_TOTAL,
+    add_server_timing,
+    get_logger,
+    get_rss_mb,
+    timed_step,
+)
 from backend.pbn_common import (
     chroma_label,
     oklab_to_oklch_scalar,
@@ -33,7 +46,12 @@ from backend.pbn_common import (
 )
 from backend.pbn_engine import _select_gamut_wheel_palette
 
+_log = get_logger("layer_sim")
+
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
+MAX_LAYER_SIM_DIM = 1408
+_RETRYABLE_HTTP_CODES = frozenset({429, 500, 502, 503, 504})
+_SAFETY_FINISH_REASONS = frozenset({"SAFETY", "PROHIBITED_CONTENT", "RECITATION", "BLOCKLIST", "IMAGE_SAFETY"})
 
 NATIVE_ASPECT_RATIOS: tuple[tuple[str, float], ...] = (
     ("1:1", 1.0),
@@ -61,7 +79,36 @@ _HEX_RE = re.compile(r"^#([0-9a-fA-F]{6})$")
 
 
 class LayerSimError(RuntimeError):
-    """Domain error for Gemini API or image-processing failures."""
+    """Structured domain error for Gemini API, timeout, cancellation, or CV failures."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "layer_sim_error",
+        http_status: int | None = None,
+        retryable: bool = False,
+        model: str | None = None,
+        stage_index: int | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.http_status = http_status
+        self.retryable = retryable
+        self.model = model
+        self.stage_index = stage_index
+
+
+def cap_working_resolution(rgb: np.ndarray, max_dim: int = MAX_LAYER_SIM_DIM) -> np.ndarray:
+    """Downscale oversized uploads so CV/OKLab/TEED never burn 12 MP RAM/CPU unnecessarily."""
+    h, w = rgb.shape[:2]
+    longest = max(h, w)
+    if max_dim <= 0 or longest <= max_dim:
+        return rgb
+    scale = max_dim / float(longest)
+    new_w = max(32, int(round(w * scale)))
+    new_h = max(32, int(round(h * scale)))
+    return cv2.resize(rgb, (new_w, new_h), interpolation=cv2.INTER_AREA)
 
 
 @dataclass(frozen=True)
@@ -450,7 +497,8 @@ def extract_blockin_line_drawing(
                 ink = cv2.resize(ink, (w, h), interpolation=interp)
             ink = np.clip((ink.astype(np.float32) - 35.0) * (255.0 / 130.0), 0.0, 255.0).astype(np.uint8)
             lines_bw = 255 - ink
-        except Exception:
+        except Exception as exc:
+            _log.warning("stage1_teed_fallback_to_sobel", extra={"err": str(exc), "dims": f"{w}x{h}"})
             lines_bw = None
 
     if lines_bw is None:
@@ -514,12 +562,20 @@ def build_stage1_underdrawing_and_lines(
     wash_opacity: float = 0.26,
 ) -> tuple[np.ndarray, bytes]:
     """Extract clean Stage 2 block-in lines and render the Stage 1 underdrawing & wash JPEG frame."""
-    lines_bw, png_bytes = extract_blockin_line_drawing(blockin_rgb, models_dir=models_dir)
-    stage1_rgb = render_stage1_underdrawing_wash(
-        blockin_rgb,
-        ground_rgb,
-        lines_bw,
-        wash_opacity=wash_opacity,
+    h, w = blockin_rgb.shape[:2]
+    timings: dict[str, int] = {}
+    with timed_step("stage1_teed_lines", cv_metric=True, server_timing_key="cv", timings_out=timings):
+        lines_bw, png_bytes = extract_blockin_line_drawing(blockin_rgb, models_dir=models_dir)
+    with timed_step("stage1_wash", cv_metric=True, server_timing_key="cv", timings_out=timings):
+        stage1_rgb = render_stage1_underdrawing_wash(
+            blockin_rgb,
+            ground_rgb,
+            lines_bw,
+            wash_opacity=wash_opacity,
+        )
+    _log.info(
+        "stage1_underdrawing_complete",
+        extra={"dims": f"{w}x{h}", "timings_ms": timings, "rss_mb": get_rss_mb()},
     )
     return stage1_rgb, png_bytes
 
@@ -910,6 +966,465 @@ def _dedupe_models(primary: str, fallbacks: tuple[str, ...]) -> list[str]:
     return ordered
 
 
+def _check_cancelled(cancel_event: threading.Event | None, stage_index: int | None = None) -> None:
+    if cancel_event is not None and cancel_event.is_set():
+        raise LayerSimError(
+            "Rendering was cancelled.",
+            code="cancelled",
+            retryable=False,
+            stage_index=stage_index,
+        )
+
+
+def _extract_gemini_error_snippet(res: httpx.Response) -> str:
+    try:
+        parsed = res.json()
+        if isinstance(parsed, dict):
+            err = parsed.get("error")
+            if isinstance(err, dict) and err.get("message"):
+                return str(err["message"])[:260]
+    except Exception:
+        pass
+    return (res.text or "").strip()[:260]
+
+
+def _extract_usage_and_finish(data: dict[str, Any]) -> tuple[str | None, str | None, dict[str, int]]:
+    prompt_fb = data.get("promptFeedback") if isinstance(data.get("promptFeedback"), dict) else {}
+    block_reason = prompt_fb.get("blockReason")
+    finish_reason = None
+    cands = data.get("candidates")
+    if isinstance(cands, list) and cands and isinstance(cands[0], dict):
+        finish_reason = cands[0].get("finishReason")
+    usage_raw = data.get("usageMetadata") if isinstance(data.get("usageMetadata"), dict) else {}
+    usage: dict[str, int] = {}
+    for k in ("promptTokenCount", "candidatesTokenCount", "totalTokenCount"):
+        if isinstance(usage_raw.get(k), int):
+            usage[k] = usage_raw[k]
+    return (
+        str(block_reason) if block_reason else None,
+        str(finish_reason) if finish_reason else None,
+        usage,
+    )
+
+
+def _retry_sleep(delay_s: float, cancel_event: threading.Event | None, stage_index: int | None) -> None:
+    if delay_s <= 0:
+        _check_cancelled(cancel_event, stage_index)
+        return
+    if cancel_event is not None:
+        if cancel_event.wait(delay_s):
+            _check_cancelled(cancel_event, stage_index)
+    else:
+        time.sleep(delay_s)
+
+
+def _post_gemini_with_fallback(
+    *,
+    phase: str,
+    candidates: list[str],
+    headers: dict[str, str],
+    build_body: Callable[[bool], dict[str, Any]],
+    stage_index: int | None = None,
+    transport: httpx.BaseTransport | None = None,
+    cancel_event: threading.Event | None = None,
+    on_progress: Callable[[dict[str, Any]], None] | None = None,
+    deadline_s: float = 95.0,
+    max_retries: int = 2,
+    require_image: bool = False,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """
+    Call Gemini REST with 404 model fallback, 400 imageConfig fallback, bounded transient
+    retries (429/5xx/timeouts), strict wall-clock budget, and structured logging/metrics.
+    """
+    t_start = time.monotonic()
+    total_attempts = 0
+    backoff_base = (2.0, 5.0)
+    last_error: LayerSimError | None = None
+
+    for model_idx, model_name in enumerate(candidates):
+        _check_cancelled(cancel_event, stage_index)
+        include_img_cfg = True
+        retried_without_img_cfg = False
+        attempt = 0
+
+        while attempt <= max_retries:
+            _check_cancelled(cancel_event, stage_index)
+            remaining = deadline_s - (time.monotonic() - t_start)
+            if remaining <= 2.0:
+                raise LayerSimError(
+                    f"Gemini {phase} exceeded the {int(deadline_s)}s time budget.",
+                    code="gemini_timeout",
+                    http_status=504,
+                    retryable=True,
+                    model=model_name,
+                    stage_index=stage_index,
+                )
+
+            attempt += 1
+            total_attempts += 1
+            read_timeout = min(65.0, max(10.0, remaining))
+            timeout = httpx.Timeout(connect=10.0, read=read_timeout, write=30.0, pool=10.0)
+            url = f"{GEMINI_API_BASE}/{model_name}:generateContent"
+            body = build_body(include_img_cfg)
+            payload_kb = round(len(json.dumps(body)) / 1024.0, 1)
+
+            t_call = time.perf_counter()
+            try:
+                with httpx.Client(timeout=timeout, transport=transport) as client:
+                    res = client.post(url, headers=headers, json=body)
+            except httpx.TimeoutException as exc:
+                elapsed_s = time.perf_counter() - t_call
+                GEMINI_CALLS_TOTAL.labels(phase=phase, model=model_name, status_class="timeout").inc()
+                GEMINI_CALL_DURATION.labels(phase=phase, model=model_name, outcome="timeout").observe(elapsed_s)
+                _log.warning(
+                    "gemini_timeout",
+                    extra={
+                        "phase": phase,
+                        "stage": stage_index,
+                        "model": model_name,
+                        "attempt": attempt,
+                        "elapsed_ms": int(round(elapsed_s * 1000)),
+                        "read_timeout_s": round(read_timeout, 1),
+                        "payload_kb": payload_kb,
+                    },
+                )
+                last_error = LayerSimError(
+                    f"Gemini timed out after {int(round(elapsed_s))}s on {model_name}.",
+                    code="gemini_timeout",
+                    http_status=504,
+                    retryable=True,
+                    model=model_name,
+                    stage_index=stage_index,
+                )
+                if attempt <= max_retries and (deadline_s - (time.monotonic() - t_start)) > 8.0:
+                    delay = 0.0 if transport is not None else backoff_base[min(attempt - 1, len(backoff_base) - 1)] + random.uniform(0.0, 0.8)
+                    if on_progress:
+                        on_progress(
+                            {
+                                "event": "retrying",
+                                "stage_index": stage_index,
+                                "attempt": attempt + 1,
+                                "max_attempts": max_retries + 1,
+                                "reason": "timeout",
+                                "label": f"Gemini timed out — retrying in {int(round(delay))}s (attempt {attempt + 1}/{max_retries + 1})…",
+                            }
+                        )
+                    _retry_sleep(delay, cancel_event, stage_index)
+                    continue
+                raise last_error from exc
+            except httpx.RequestError as exc:
+                elapsed_s = time.perf_counter() - t_call
+                GEMINI_CALLS_TOTAL.labels(phase=phase, model=model_name, status_class="network_error").inc()
+                GEMINI_CALL_DURATION.labels(phase=phase, model=model_name, outcome="network_error").observe(elapsed_s)
+                _log.warning(
+                    "gemini_network_error",
+                    extra={
+                        "phase": phase,
+                        "stage": stage_index,
+                        "model": model_name,
+                        "attempt": attempt,
+                        "elapsed_ms": int(round(elapsed_s * 1000)),
+                        "err": str(exc)[:240],
+                    },
+                )
+                last_error = LayerSimError(
+                    f"Network error contacting Gemini ({type(exc).__name__}).",
+                    code="gemini_network_error",
+                    http_status=502,
+                    retryable=True,
+                    model=model_name,
+                    stage_index=stage_index,
+                )
+                if attempt <= max_retries and (deadline_s - (time.monotonic() - t_start)) > 8.0:
+                    delay = 0.0 if transport is not None else backoff_base[min(attempt - 1, len(backoff_base) - 1)] + random.uniform(0.0, 0.8)
+                    if on_progress:
+                        on_progress(
+                            {
+                                "event": "retrying",
+                                "stage_index": stage_index,
+                                "attempt": attempt + 1,
+                                "max_attempts": max_retries + 1,
+                                "reason": "network_error",
+                                "label": f"Network hiccup — retrying in {int(round(delay))}s (attempt {attempt + 1}/{max_retries + 1})…",
+                            }
+                        )
+                    _retry_sleep(delay, cancel_event, stage_index)
+                    continue
+                raise last_error from exc
+
+            elapsed_s = time.perf_counter() - t_call
+            elapsed_ms = int(round(elapsed_s * 1000))
+            add_server_timing("gemini", elapsed_s * 1000.0)
+            status_code = res.status_code
+            status_class = f"{status_code // 100}xx"
+            GEMINI_CALLS_TOTAL.labels(phase=phase, model=model_name, status_class=status_class).inc()
+
+            if status_code == 404:
+                GEMINI_CALL_DURATION.labels(phase=phase, model=model_name, outcome="404_fallback").observe(elapsed_s)
+                snippet = _extract_gemini_error_snippet(res)
+                _log.warning(
+                    "gemini_model_404_fallback",
+                    extra={
+                        "phase": phase,
+                        "stage": stage_index,
+                        "model": model_name,
+                        "next_model": candidates[model_idx + 1] if model_idx + 1 < len(candidates) else None,
+                        "elapsed_ms": elapsed_ms,
+                        "detail": snippet,
+                    },
+                )
+                last_error = LayerSimError(
+                    f"Gemini model '{model_name}' is unavailable (404): {snippet}",
+                    code="gemini_model_not_found",
+                    http_status=404,
+                    retryable=False,
+                    model=model_name,
+                    stage_index=stage_index,
+                )
+                break  # move to next fallback model immediately
+
+            if status_code == 400 and include_img_cfg and not retried_without_img_cfg and "imageConfig" in (res.text or ""):
+                GEMINI_CALL_DURATION.labels(phase=phase, model=model_name, outcome="400_imgcfg_retry").observe(elapsed_s)
+                _log.info(
+                    "gemini_retry_without_image_config",
+                    extra={"phase": phase, "stage": stage_index, "model": model_name, "elapsed_ms": elapsed_ms},
+                )
+                include_img_cfg = False
+                retried_without_img_cfg = True
+                attempt -= 1  # config negotiation doesn't burn a transient retry slot
+                continue
+
+            if status_code == 402:
+                GEMINI_CALL_DURATION.labels(phase=phase, model=model_name, outcome="402_credits").observe(elapsed_s)
+                snippet = _extract_gemini_error_snippet(res)
+                _log.error(
+                    "gemini_credits_depleted",
+                    extra={"phase": phase, "stage": stage_index, "model": model_name, "detail": snippet},
+                )
+                raise LayerSimError(
+                    "Google AI Studio prepayment credits are depleted (HTTP 402). Top up credits to continue.",
+                    code="gemini_credits_depleted",
+                    http_status=402,
+                    retryable=False,
+                    model=model_name,
+                    stage_index=stage_index,
+                )
+
+            if status_code in (401, 403):
+                GEMINI_CALL_DURATION.labels(phase=phase, model=model_name, outcome="auth_error").observe(elapsed_s)
+                snippet = _extract_gemini_error_snippet(res)
+                _log.error(
+                    "gemini_auth_error",
+                    extra={"phase": phase, "stage": stage_index, "model": model_name, "status": status_code, "detail": snippet},
+                )
+                raise LayerSimError(
+                    f"Gemini rejected the API key or project permissions (HTTP {status_code}): {snippet}",
+                    code="gemini_auth_error",
+                    http_status=status_code,
+                    retryable=False,
+                    model=model_name,
+                    stage_index=stage_index,
+                )
+
+            if status_code in _RETRYABLE_HTTP_CODES:
+                GEMINI_CALL_DURATION.labels(phase=phase, model=model_name, outcome=f"http_{status_code}").observe(elapsed_s)
+                snippet = _extract_gemini_error_snippet(res)
+                code_name = "gemini_rate_limit" if status_code == 429 else "gemini_overloaded"
+                _log.warning(
+                    "gemini_transient_http_error",
+                    extra={
+                        "phase": phase,
+                        "stage": stage_index,
+                        "model": model_name,
+                        "status": status_code,
+                        "attempt": attempt,
+                        "elapsed_ms": elapsed_ms,
+                        "detail": snippet,
+                    },
+                )
+                last_error = LayerSimError(
+                    f"Gemini temporarily unavailable (HTTP {status_code} on {model_name}): {snippet}",
+                    code=code_name,
+                    http_status=status_code,
+                    retryable=True,
+                    model=model_name,
+                    stage_index=stage_index,
+                )
+                if attempt <= max_retries and (deadline_s - (time.monotonic() - t_start)) > 8.0:
+                    delay = 0.0 if transport is not None else backoff_base[min(attempt - 1, len(backoff_base) - 1)] + random.uniform(0.0, 0.8)
+                    if on_progress:
+                        on_progress(
+                            {
+                                "event": "retrying",
+                                "stage_index": stage_index,
+                                "attempt": attempt + 1,
+                                "max_attempts": max_retries + 1,
+                                "http_status": status_code,
+                                "reason": code_name,
+                                "label": f"Gemini busy (HTTP {status_code}) — retrying in {int(round(delay))}s (attempt {attempt + 1}/{max_retries + 1})…",
+                            }
+                        )
+                    _retry_sleep(delay, cancel_event, stage_index)
+                    continue
+                raise last_error
+
+            if status_code >= 400:
+                GEMINI_CALL_DURATION.labels(phase=phase, model=model_name, outcome=f"http_{status_code}").observe(elapsed_s)
+                snippet = _extract_gemini_error_snippet(res)
+                _log.error(
+                    "gemini_client_error",
+                    extra={
+                        "phase": phase,
+                        "stage": stage_index,
+                        "model": model_name,
+                        "status": status_code,
+                        "elapsed_ms": elapsed_ms,
+                        "detail": snippet,
+                    },
+                )
+                raise LayerSimError(
+                    f"Gemini {phase} failed (HTTP {status_code}): {snippet}",
+                    code="gemini_bad_request",
+                    http_status=status_code,
+                    retryable=False,
+                    model=model_name,
+                    stage_index=stage_index,
+                )
+
+            try:
+                data = res.json()
+            except ValueError as exc:
+                GEMINI_CALL_DURATION.labels(phase=phase, model=model_name, outcome="invalid_json").observe(elapsed_s)
+                raise LayerSimError(
+                    "Gemini returned malformed JSON.",
+                    code="gemini_bad_response",
+                    http_status=502,
+                    retryable=True,
+                    model=model_name,
+                    stage_index=stage_index,
+                ) from exc
+
+            block_reason, finish_reason, usage = _extract_usage_and_finish(data)
+            if block_reason or (finish_reason in _SAFETY_FINISH_REASONS):
+                GEMINI_CALL_DURATION.labels(phase=phase, model=model_name, outcome="safety_blocked").observe(elapsed_s)
+                reason_lbl = block_reason or finish_reason or "SAFETY"
+                _log.warning(
+                    "gemini_safety_blocked",
+                    extra={
+                        "phase": phase,
+                        "stage": stage_index,
+                        "model": model_name,
+                        "reason": reason_lbl,
+                        "elapsed_ms": elapsed_ms,
+                    },
+                )
+                raise LayerSimError(
+                    f"Gemini blocked this stage under content policy ({reason_lbl}). Try adjusting the stage peel prompt.",
+                    code="gemini_safety_blocked",
+                    http_status=422,
+                    retryable=False,
+                    model=model_name,
+                    stage_index=stage_index,
+                )
+
+            if require_image and not _has_inline_image(data):
+                GEMINI_CALL_DURATION.labels(phase=phase, model=model_name, outcome="no_image").observe(elapsed_s)
+                text_hint = _extract_text_preview(data)
+                _log.warning(
+                    "gemini_no_image_returned",
+                    extra={
+                        "phase": phase,
+                        "stage": stage_index,
+                        "model": model_name,
+                        "attempt": attempt,
+                        "finish_reason": finish_reason,
+                        "elapsed_ms": elapsed_ms,
+                        "text_hint": text_hint,
+                    },
+                )
+                last_error = LayerSimError(
+                    f"Gemini returned text instead of an edited image ({finish_reason or 'no_image'})."
+                    + (f" Note: {text_hint}" if text_hint else ""),
+                    code="gemini_no_image",
+                    http_status=502,
+                    retryable=True,
+                    model=model_name,
+                    stage_index=stage_index,
+                )
+                if attempt <= 1 and attempt <= max_retries and (deadline_s - (time.monotonic() - t_start)) > 12.0:
+                    delay = 0.0 if transport is not None else 2.0
+                    if on_progress:
+                        on_progress(
+                            {
+                                "event": "retrying",
+                                "stage_index": stage_index,
+                                "attempt": attempt + 1,
+                                "max_attempts": 2,
+                                "reason": "no_image",
+                                "label": "Gemini returned no image — retrying stage once…",
+                            }
+                        )
+                    _retry_sleep(delay, cancel_event, stage_index)
+                    continue
+                raise last_error
+
+            GEMINI_CALL_DURATION.labels(phase=phase, model=model_name, outcome="ok").observe(elapsed_s)
+            _log.info(
+                "gemini_call_ok",
+                extra={
+                    "phase": phase,
+                    "stage": stage_index,
+                    "model": model_name,
+                    "attempt": attempt,
+                    "total_attempts": total_attempts,
+                    "elapsed_ms": elapsed_ms,
+                    "payload_kb": payload_kb,
+                    "finish_reason": finish_reason,
+                    "tokens": usage,
+                    "rss_mb": get_rss_mb(),
+                },
+            )
+            return data, {
+                "model": model_name,
+                "attempts": total_attempts,
+                "elapsed_ms": elapsed_ms,
+                "finish_reason": finish_reason,
+                "tokens": usage,
+            }
+
+    if last_error is not None:
+        raise last_error
+    raise LayerSimError(
+        f"Gemini {phase} failed: no available models.",
+        code="gemini_model_not_found",
+        http_status=404,
+        stage_index=stage_index,
+    )
+
+
+def _has_inline_image(data: dict[str, Any]) -> bool:
+    try:
+        parts = data["candidates"][0]["content"]["parts"]
+    except (KeyError, IndexError, TypeError):
+        return False
+    for part in parts:
+        if not isinstance(part, dict):
+            continue
+        inline = part.get("inlineData") or part.get("inline_data")
+        if isinstance(inline, dict) and inline.get("data"):
+            return True
+    return False
+
+
+def _extract_text_preview(data: dict[str, Any]) -> str:
+    try:
+        parts = data["candidates"][0]["content"]["parts"]
+        text = " ".join(str(p.get("text", "")).strip() for p in parts if isinstance(p, dict) and p.get("text"))
+        return text.strip()[:180]
+    except Exception:
+        return ""
+
+
 def analyze_painting_layers_vlm(
     artwork_rgb: np.ndarray,
     *,
@@ -918,12 +1433,22 @@ def analyze_painting_layers_vlm(
     target_stages: int = 7,
     swatches: list[dict[str, Any]] | None = None,
     transport: httpx.BaseTransport | None = None,
+    cancel_event: threading.Event | None = None,
+    on_progress: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """Phase 1: Ask frontier Gemini Vision model for an authentic oil-painting layer plan."""
     if not api_key.strip():
-        raise LayerSimError("GEMINI_API_KEY is not configured on the server.")
+        raise LayerSimError(
+            "GEMINI_API_KEY is not configured on the server.",
+            code="gemini_not_configured",
+            http_status=503,
+        )
 
-    palette_list = swatches if swatches is not None else extract_artwork_palette_swatches(artwork_rgb, 10)
+    t0 = time.monotonic()
+    h, w = artwork_rgb.shape[:2]
+    timings: dict[str, int] = {}
+    with timed_step("analyze_swatches", cv_metric=True, server_timing_key="cv", timings_out=timings):
+        palette_list = swatches if swatches is not None else extract_artwork_palette_swatches(artwork_rgb, 10)
     jpeg_bytes = _encode_rgb_to_jpeg_bytes(artwork_rgb, quality=88, max_dim=1280)
     b64_img = base64.b64encode(jpeg_bytes).decode("ascii")
 
@@ -981,67 +1506,119 @@ def analyze_painting_layers_vlm(
         planner_model,
         ("gemini-3.1-pro-preview", "gemini-3.8-flash", "gemini-pro-latest", "gemini-flash-latest"),
     )
+    deadline_budget = 85.0
 
-    def _request_plan(prompt_text: str) -> dict[str, Any]:
-        body = {
-            "contents": [
-                {
-                    "role": "user",
-                    "parts": [
-                        {"text": prompt_text},
-                        {"inlineData": {"mimeType": "image/jpeg", "data": b64_img}},
-                    ],
-                }
-            ],
-            "generationConfig": {
-                "responseMimeType": "application/json",
-                "temperature": 0.25,
-            },
-        }
-        res: httpx.Response | None = None
-        with httpx.Client(timeout=120.0, transport=transport) as client:
-            for model_name in candidates:
-                url = f"{GEMINI_API_BASE}/{model_name}:generateContent"
-                res = client.post(url, headers=headers, json=body)
-                if res.status_code != 404:
-                    break
-        if res is None or res.status_code >= 400:
-            status_code = res.status_code if res is not None else 0
-            detail = res.text[:300] if res is not None else "No response"
-            raise LayerSimError(f"Gemini planner failed ({status_code}): {detail}")
-        data = res.json()
+    def _request_plan(prompt_text: str, remaining_s: float) -> tuple[dict[str, Any], dict[str, Any]]:
+        def _build_body(_include_img_cfg: bool) -> dict[str, Any]:
+            return {
+                "contents": [
+                    {
+                        "role": "user",
+                        "parts": [
+                            {"text": prompt_text},
+                            {"inlineData": {"mimeType": "image/jpeg", "data": b64_img}},
+                        ],
+                    }
+                ],
+                "generationConfig": {
+                    "responseMimeType": "application/json",
+                    "temperature": 0.25,
+                },
+            }
+
+        data, call_meta = _post_gemini_with_fallback(
+            phase="analyze",
+            candidates=candidates,
+            headers=headers,
+            build_body=_build_body,
+            transport=transport,
+            cancel_event=cancel_event,
+            on_progress=on_progress,
+            deadline_s=remaining_s,
+            max_retries=2,
+            require_image=False,
+        )
         try:
             parts = data["candidates"][0]["content"]["parts"]
             text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
         except (KeyError, IndexError, TypeError) as exc:
-            raise LayerSimError("Gemini planner returned an unexpected response structure.") from exc
-        return _extract_json_from_text(text)
+            raise LayerSimError(
+                "Gemini planner returned an unexpected response structure.",
+                code="gemini_bad_response",
+                http_status=502,
+                model=call_meta.get("model"),
+            ) from exc
+        return _extract_json_from_text(text), call_meta
 
-    parsed = _request_plan(prompt)
+    parsed, call_meta = _request_plan(prompt, deadline_budget)
     got_stages = parsed.get("stages") if isinstance(parsed.get("stages"), list) else []
+    remaining_after_first = deadline_budget - (time.monotonic() - t0)
     if target_stages >= 6 and transport is None and len(got_stages) < target_stages:
-        retry_prompt = (
-            f"{prompt}\n\n"
-            f"IMPORTANT CORRECTION: Your previous response returned only {len(got_stages)} stages. "
-            f"You MUST return EXACTLY {target_stages} stage objects numbered stage_index 0 through "
-            f"{target_stages - 1}."
-        )
-        try:
-            retry_parsed = _request_plan(retry_prompt)
-            retry_stages = retry_parsed.get("stages") if isinstance(retry_parsed.get("stages"), list) else []
-            if len(retry_stages) >= len(got_stages):
-                parsed = retry_parsed
-        except LayerSimError:
-            pass
+        if remaining_after_first > 35.0:
+            _log.info(
+                "analyze_stage_count_retry",
+                extra={
+                    "got_stages": len(got_stages),
+                    "target_stages": target_stages,
+                    "remaining_s": round(remaining_after_first, 1),
+                },
+            )
+            retry_prompt = (
+                f"{prompt}\n\n"
+                f"IMPORTANT CORRECTION: Your previous response returned only {len(got_stages)} stages. "
+                f"You MUST return EXACTLY {target_stages} stage objects numbered stage_index 0 through "
+                f"{target_stages - 1}."
+            )
+            try:
+                retry_parsed, retry_meta = _request_plan(retry_prompt, remaining_after_first)
+                retry_stages = retry_parsed.get("stages") if isinstance(retry_parsed.get("stages"), list) else []
+                if len(retry_stages) >= len(got_stages):
+                    parsed = retry_parsed
+                    call_meta = retry_meta
+            except LayerSimError as exc:
+                _log.warning("analyze_stage_count_retry_failed", extra={"err": str(exc), "code": exc.code})
+        else:
+            _log.info(
+                "analyze_stage_count_bridge_used",
+                extra={
+                    "got_stages": len(got_stages),
+                    "target_stages": target_stages,
+                    "remaining_s": round(remaining_after_first, 1),
+                },
+            )
 
-    return normalize_plan_payload(parsed, target_stages=target_stages)
+    normalized = normalize_plan_payload(parsed, target_stages=target_stages)
+    total_ms = int(round((time.monotonic() - t0) * 1000))
+    _log.info(
+        "layer_analyze_complete",
+        extra={
+            "dims": f"{w}x{h}",
+            "stages": len(normalized["stages"]),
+            "model": call_meta.get("model"),
+            "attempts": call_meta.get("attempts"),
+            "total_ms": total_ms,
+            "timings_ms": timings,
+            "rss_mb": get_rss_mb(),
+        },
+    )
+    normalized["meta"] = {
+        "model": call_meta.get("model"),
+        "attempts": call_meta.get("attempts"),
+        "elapsed_ms": total_ms,
+    }
+    return normalized
 
 
 def _extract_inline_image_bytes(data: dict[str, Any]) -> bytes:
     try:
         parts = data["candidates"][0]["content"]["parts"]
     except (KeyError, IndexError, TypeError) as exc:
-        raise LayerSimError("Gemini image editor returned no candidates.") from exc
+        raise LayerSimError(
+            "Gemini image editor returned no candidates.",
+            code="gemini_no_image",
+            http_status=502,
+            retryable=True,
+        ) from exc
 
     for part in parts:
         if not isinstance(part, dict):
@@ -1050,7 +1627,12 @@ def _extract_inline_image_bytes(data: dict[str, Any]) -> bytes:
         if isinstance(inline, dict) and inline.get("data"):
             return base64.b64decode(inline["data"])
 
-    raise LayerSimError("Gemini image editor response did not contain an image.")
+    raise LayerSimError(
+        "Gemini image editor response did not contain an image.",
+        code="gemini_no_image",
+        http_status=502,
+        retryable=True,
+    )
 
 
 def peel_painting_stage_vlm(
@@ -1064,6 +1646,8 @@ def peel_painting_stage_vlm(
     total_stages: int | None = None,
     finished_rgb: np.ndarray | None = None,
     transport: httpx.BaseTransport | None = None,
+    cancel_event: threading.Event | None = None,
+    on_progress: Callable[[dict[str, Any]], None] | None = None,
 ) -> tuple[np.ndarray, dict[str, Any]]:
     """
     Phase 2: Peel one painting stage backwards with native aspect-ratio padding,
@@ -1071,11 +1655,19 @@ def peel_painting_stage_vlm(
     and OpenCV ECC sub-pixel alignment.
     """
     if not api_key.strip():
-        raise LayerSimError("GEMINI_API_KEY is not configured on the server.")
+        raise LayerSimError(
+            "GEMINI_API_KEY is not configured on the server.",
+            code="gemini_not_configured",
+            http_status=503,
+            stage_index=target_stage_index,
+        )
 
-    padded_rgb, pad_meta = pad_to_native_aspect(source_stage_rgb)
-    jpeg_bytes = _encode_rgb_to_jpeg_bytes(padded_rgb, quality=92, max_dim=1408)
-    b64_img = base64.b64encode(jpeg_bytes).decode("ascii")
+    t0 = time.perf_counter()
+    timings: dict[str, int] = {}
+    with timed_step("peel_pad", cv_metric=True, timings_out=timings):
+        padded_rgb, pad_meta = pad_to_native_aspect(source_stage_rgb)
+        jpeg_bytes = _encode_rgb_to_jpeg_bytes(padded_rgb, quality=92, max_dim=MAX_LAYER_SIM_DIM)
+        b64_img = base64.b64encode(jpeg_bytes).decode("ascii")
 
     if target_stage_index == 2:
         stage_depth_rule = (
@@ -1162,35 +1754,58 @@ def peel_painting_stage_vlm(
         ("gemini-3-pro-image", "gemini-3.1-flash-image", "gemini-2.5-flash-image"),
     )
 
-    res: httpx.Response | None = None
-    with httpx.Client(timeout=120.0, transport=transport) as client:
-        for model_name in candidates:
-            url = f"{GEMINI_API_BASE}/{model_name}:generateContent"
-            res = client.post(url, headers=headers, json=_build_body(include_image_config=True))
-            if res.status_code == 400 and "imageConfig" in res.text:
-                res = client.post(url, headers=headers, json=_build_body(include_image_config=False))
-            if res.status_code != 404:
-                break
+    data, call_meta = _post_gemini_with_fallback(
+        phase="peel",
+        candidates=candidates,
+        headers=headers,
+        build_body=_build_body,
+        stage_index=target_stage_index,
+        transport=transport,
+        cancel_event=cancel_event,
+        on_progress=on_progress,
+        deadline_s=95.0,
+        max_retries=2,
+        require_image=True,
+    )
+    timings["gemini"] = int(call_meta.get("elapsed_ms", 0))
 
-    if res is None or res.status_code >= 400:
-        status_code = res.status_code if res is not None else 0
-        detail = res.text[:300] if res is not None else "No response"
-        raise LayerSimError(f"Gemini image edit failed ({status_code}): {detail}")
+    with timed_step("peel_decode_unpad", cv_metric=True, server_timing_key="cv", timings_out=timings):
+        out_bytes = _extract_inline_image_bytes(data)
+        edited_rgb = np.array(Image.open(io.BytesIO(out_bytes)).convert("RGB"), dtype=np.uint8)
+        unpadded = unpad_to_original(edited_rgb, pad_meta)
 
-    out_bytes = _extract_inline_image_bytes(res.json())
-    edited_rgb = np.array(Image.open(io.BytesIO(out_bytes)).convert("RGB"), dtype=np.uint8)
-    unpadded = unpad_to_original(edited_rgb, pad_meta)
-    aligned, align_meta = align_stage_to_reference(unpadded, source_stage_rgb, allow_affine=False)
+    with timed_step("ecc_align", cv_metric=True, server_timing_key="cv", timings_out=timings):
+        aligned, align_meta = align_stage_to_reference(unpadded, source_stage_rgb, allow_affine=False)
+
     if target_stage_index is not None and target_stage_index <= 3:
-        aligned = preserve_persistent_ground_oklab(
-            aligned,
-            source_stage_rgb,
-            ground_hex,
-            finished_rgb=finished_rgb,
-        )
+        with timed_step("ground_lock", cv_metric=True, server_timing_key="cv", timings_out=timings):
+            aligned = preserve_persistent_ground_oklab(
+                aligned,
+                source_stage_rgb,
+                ground_hex,
+                finished_rgb=finished_rgb,
+            )
+
+    timings["total"] = int(round((time.perf_counter() - t0) * 1000))
+    _log.info(
+        "layer_peel_stage_complete",
+        extra={
+            "stage": target_stage_index,
+            "model": call_meta.get("model"),
+            "attempts": call_meta.get("attempts"),
+            "dims": f"{pad_meta.orig_w}x{pad_meta.orig_h}",
+            "aspect_ratio": pad_meta.aspect_ratio,
+            "alignment": align_meta,
+            "timings_ms": timings,
+            "rss_mb": get_rss_mb(),
+        },
+    )
     return aligned, {
         "aspect_ratio": pad_meta.aspect_ratio,
+        "model": call_meta.get("model"),
+        "attempts": call_meta.get("attempts"),
         "alignment": align_meta,
+        "timings_ms": timings,
     }
 
 

@@ -148,4 +148,9 @@ def serve_user_media(
     file_path = base / str(user.id) / filename
     if not file_path.is_file():
         raise HTTPException(status_code=404, detail="File not found.")
-    return FileResponse(file_path)
+    # Media filenames are immutable random UUIDs; cache privately in the user's browser
+    # to prevent redundant refetches on stage switches while keeping shared caches off.
+    return FileResponse(
+        file_path,
+        headers={"Cache-Control": "private, max-age=86400, immutable"},
+    )

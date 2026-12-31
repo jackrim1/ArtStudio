@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from backend.config import Settings, get_settings
 from backend.db import get_db
 from backend.models import User
+from backend.observability import ctx_user_id
 from backend.schemas import AuthStatusOut, UserOut
 
 router = APIRouter(tags=["auth"])
@@ -38,7 +39,10 @@ def get_optional_user(
     user_id = request.session.get("user_id")
     if not user_id:
         return None
-    return db.get(User, int(user_id))
+    user = db.get(User, int(user_id))
+    if user is not None:
+        ctx_user_id.set(user.id)
+    return user
 
 
 def get_current_user(

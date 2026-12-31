@@ -7,9 +7,11 @@ from fastapi.concurrency import run_in_threadpool
 
 from backend.config import Settings, get_settings
 from backend.line_drawing_engine import DEFAULT_SUBJECT_PROMPT, get_line_drawing_engine
+from backend.observability import CV_STEP_DURATION, add_server_timing, get_logger, get_rss_mb
 from backend.routes.uploads import ALLOWED_MIME_TO_EXT, MAX_IMAGE_BYTES, _detect_image_ext
 
 router = APIRouter(tags=["line drawings"])
+_log = get_logger("line_drawing")
 
 
 async def _call_line_drawing_service(
@@ -77,12 +79,28 @@ async def generate_line_drawing(
                 thin_lines=thin_lines,
             )
         except Exception as exc:
+            _log.exception("line_drawing_failed", extra={"input_kb": round(len(raw) / 1024, 1)})
             raise HTTPException(
                 status_code=500,
                 detail=f"Line drawing extraction failed: {exc}",
             ) from exc
 
-        elapsed_ms = int(round((time.perf_counter() - t0) * 1000))
+        elapsed_s = time.perf_counter() - t0
+        elapsed_ms = int(round(elapsed_s * 1000))
+        CV_STEP_DURATION.labels(step="line_drawing_generate").observe(elapsed_s)
+        add_server_timing("cv", elapsed_s * 1000.0)
+        _log.info(
+            "line_drawing_complete",
+            extra={
+                "elapsed_ms": elapsed_ms,
+                "input_kb": round(len(raw) / 1024, 1),
+                "cache_hit": bool(meta.get("cache_hit")),
+                "used_mask": bool(meta.get("used_mask")),
+                "boxes": int(meta.get("box_count", 0)),
+                "has_prompt": bool(subject_prompt.strip()),
+                "rss_mb": get_rss_mb(),
+            },
+        )
         return Response(
             content=png_bytes,
             media_type="image/png",
