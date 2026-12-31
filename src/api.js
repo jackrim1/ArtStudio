@@ -391,7 +391,7 @@ export function listArtworkLayerPlans(artworkId) {
   return request(`/api/artworks/${artworkId}/layer-plans`);
 }
 
-export function analyzeArtworkLayers(artworkId, { qualityTier = 'standard', targetStages = 5 } = {}) {
+export function analyzeArtworkLayers(artworkId, { qualityTier = 'standard', targetStages = 7 } = {}) {
   return request(`/api/artworks/${artworkId}/layer-plans/analyze`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

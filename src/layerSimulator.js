@@ -24,6 +24,7 @@ const DRYING_LABELS = {
 
 const TECHNIQUE_LABELS = {
   toned_ground: 'Toned Ground',
+  underdrawing_wash: 'Line Drawing & Wash',
   thin_wash: 'Thin Wash',
   wet_on_wet: 'Wet-on-Wet',
   dry_brush_scumble: 'Dry-Brush Scumble',
@@ -318,6 +319,7 @@ export function createLayerSimulatorController({
     dom.btnPrev.disabled = activeStageIdx <= 0;
     dom.btnNext.disabled = activeStageIdx >= stages.length - 1;
 
+    const prevScroll = dom.filmstrip.scrollLeft;
     dom.filmstrip.innerHTML = '';
     stages.forEach((st, idx) => {
       if (idx > 0) {
@@ -346,6 +348,18 @@ export function createLayerSimulatorController({
       btn.addEventListener('click', () => selectStage(idx));
       dom.filmstrip.appendChild(btn);
     });
+    dom.filmstrip.scrollLeft = prevScroll;
+    const activeBtn = dom.filmstrip.querySelector('.ls-thumb-card.active');
+    if (activeBtn) {
+      const stripWidth = dom.filmstrip.clientWidth;
+      const btnLeft = activeBtn.offsetLeft;
+      const btnRight = btnLeft + activeBtn.offsetWidth;
+      if (btnLeft < dom.filmstrip.scrollLeft) {
+        dom.filmstrip.scrollTo({ left: Math.max(0, btnLeft - 12), behavior: 'smooth' });
+      } else if (btnRight > dom.filmstrip.scrollLeft + stripWidth) {
+        dom.filmstrip.scrollTo({ left: btnRight - stripWidth + 12, behavior: 'smooth' });
+      }
+    }
   }
 
   function renderStudioCard() {
@@ -401,9 +415,23 @@ export function createLayerSimulatorController({
     const canRepeel = Boolean(plan && !plan.is_demo && activeStageIdx >= 1 && activeStageIdx < stages.length - 1);
     dom.repeelFold.classList.toggle('hidden', !canRepeel);
     if (canRepeel) {
+      const isStage1Underdrawing = activeStageIdx === 1 && st.technique === 'underdrawing_wash';
+      const summaryEl = dom.repeelFold.querySelector('summary');
+      if (summaryEl) {
+        summaryEl.textContent = isStage1Underdrawing
+          ? 'Rebuild lines & wash from Stage 2'
+          : 'Re-peel this stage from above';
+      }
+      dom.repeelPrompt.classList.toggle('hidden', isStage1Underdrawing);
+      dom.repeelCascade?.parentElement?.classList.toggle('hidden', isStage1Underdrawing);
+      dom.btnRepeel.textContent = isStage1Underdrawing ? 'Rebuild Lines & Wash from S2' : 'Re-Peel Stage';
       const upper = stages[activeStageIdx + 1];
-      dom.repeelPrompt.value = upper?.reverse_peel_prompt || '';
-      dom.btnRepeel.disabled = !upper?.image_path || isBusy;
+      if (isStage1Underdrawing) {
+        dom.btnRepeel.disabled = !stages[2]?.image_path || isBusy;
+      } else {
+        dom.repeelPrompt.value = upper?.reverse_peel_prompt || '';
+        dom.btnRepeel.disabled = !upper?.image_path || isBusy;
+      }
     }
   }
 
@@ -416,6 +444,8 @@ export function createLayerSimulatorController({
     dom.btnReanalyze.textContent = plan.is_demo ? 'Plan My Artwork' : 'New AI Plan';
     syncTierButtons();
 
+    const hasUnderdrawing = stages[1]?.technique === 'underdrawing_wash';
+    const peelMinIdx = hasUnderdrawing ? 3 : 2;
     dom.planStagesList.innerHTML = '';
     stages.forEach((st, idx) => {
       const card = document.createElement('div');
@@ -446,7 +476,12 @@ export function createLayerSimulatorController({
         <input type="text" class="ls-plan-input ls-edit-brush" value="${esc(st.brush_suggestion || '')}" placeholder="Brush suggestion" />
         <textarea class="ls-textarea ls-edit-notes" rows="2" placeholder="Artist notes…">${esc(st.artist_notes || '')}</textarea>
         ${
-          idx >= 2
+          idx === 1 && hasUnderdrawing
+            ? '<p class="tiny muted ls-auto-stage-note">Auto-generated from S2: extracts clean block-in line drawing + thin placement wash onto S0 ground.</p>'
+            : ''
+        }
+        ${
+          idx >= peelMinIdx
             ? `<textarea class="ls-textarea ls-edit-peel" rows="2" placeholder="Reverse-peel instruction (what to remove from S${idx} to reveal S${idx - 1})…">${esc(st.reverse_peel_prompt || '')}</textarea>`
             : ''
         }
@@ -679,6 +714,8 @@ export function createLayerSimulatorController({
       viewMode = 'stage';
       panelTab = 'studio';
       lastDiffCache = { key: null, data: null };
+      lineOverlaySource = null;
+      fallbackLineKey = null;
       setStatus('Loaded London · Sunset Terrace demo ($0 API cost).', 'ok');
       renderAll();
     } catch (err) {
@@ -707,11 +744,13 @@ export function createLayerSimulatorController({
       }
       plan = await api.analyzeArtworkLayers(ctxRef.artworkId, {
         qualityTier,
-        targetStages: 5,
+        targetStages: 7,
       });
       activeStageIdx = 0;
       panelTab = 'planner';
       lastDiffCache = { key: null, data: null };
+      lineOverlaySource = null;
+      fallbackLineKey = null;
       setStatus('Plan ready! Review or tweak stages below, then click Render Visual Progression.', 'ok');
       renderAll();
     } catch (err) {
@@ -760,6 +799,12 @@ export function createLayerSimulatorController({
             if (target) {
               target.image_path = ev.image_path;
               imgCache.delete(ev.image_path);
+              if (ev.line_drawing_path) {
+                target.line_drawing_path = ev.line_drawing_path;
+                plan.line_drawing_path = ev.line_drawing_path;
+                lineOverlaySource = null;
+                fallbackLineKey = null;
+              }
             }
             activeStageIdx = ev.stage_index;
             lastDiffCache = { key: null, data: null };
@@ -769,7 +814,11 @@ export function createLayerSimulatorController({
           }
         },
       });
-      if (updated) plan = updated;
+      if (updated) {
+        plan = updated;
+        lineOverlaySource = null;
+        fallbackLineKey = null;
+      }
       panelTab = 'studio';
       activeStageIdx = 1;
       setStatus('All painting stages rendered & locked!', 'ok');
@@ -785,15 +834,24 @@ export function createLayerSimulatorController({
     if (!plan || plan.is_demo || isBusy) return;
     const stages = getDisplayStages();
     if (activeStageIdx < 1 || activeStageIdx >= stages.length - 1) return;
-    setBusy(true, `Re-peeling Stage ${activeStageIdx}…`, 45);
-    setStatus(`Re-peeling Stage ${activeStageIdx}…`, 'busy');
+    const isStage1Underdrawing = activeStageIdx === 1 && stages[1]?.technique === 'underdrawing_wash';
+    const busyLabel = isStage1Underdrawing
+      ? 'Rebuilding Stage 1 lines & wash from Stage 2…'
+      : `Re-peeling Stage ${activeStageIdx}…`;
+    setBusy(true, busyLabel, 45);
+    setStatus(busyLabel, 'busy');
     try {
-      plan = await api.repeelLayerStage(plan.id, activeStageIdx, {
-        reverse_peel_prompt: dom.repeelPrompt.value.trim(),
-        quality_tier: qualityTier,
-        cascade: Boolean(dom.repeelCascade.checked),
-      });
+      const payload = isStage1Underdrawing
+        ? { quality_tier: qualityTier, cascade: false }
+        : {
+            reverse_peel_prompt: dom.repeelPrompt.value.trim(),
+            quality_tier: qualityTier,
+            cascade: Boolean(dom.repeelCascade.checked),
+          };
+      plan = await api.repeelLayerStage(plan.id, activeStageIdx, payload);
       lastDiffCache = { key: null, data: null };
+      lineOverlaySource = null;
+      fallbackLineKey = null;
       imgCache.clear();
       setStatus(`Stage ${activeStageIdx} updated.`, 'ok');
       renderAll();
@@ -812,6 +870,8 @@ export function createLayerSimulatorController({
       plan = null;
       activeStageIdx = 0;
       lastDiffCache = { key: null, data: null };
+      lineOverlaySource = null;
+      fallbackLineKey = null;
       setStatus('Deleted layer plan.', 'info');
       renderAll();
     } catch (err) {
@@ -1008,6 +1068,8 @@ export function createLayerSimulatorController({
       panelTab = 'studio';
       peekingFinal = false;
       lastDiffCache = { key: null, data: null };
+      lineOverlaySource = null;
+      fallbackLineKey = null;
       setStatus('');
 
       try {
@@ -1052,6 +1114,8 @@ export function createLayerSimulatorController({
       activeStageIdx = 0;
       peekingFinal = false;
       lastDiffCache = { key: null, data: null };
+      lineOverlaySource = null;
+      fallbackLineKey = null;
       setStatus('');
       renderAll();
     },

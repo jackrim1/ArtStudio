@@ -400,14 +400,14 @@ async function run() {
     await page.click('#ld-step-layers');
     await page.waitForSelector('#layer-sim-workspace:not(.hidden)');
     await page.waitForFunction(
-      () => document.querySelectorAll('#ls-filmstrip .ls-thumb-card').length === 4,
+      () => document.querySelectorAll('#ls-filmstrip .ls-thumb-card').length === 5,
       { timeout: 15000 }
     );
     await checkNoHorizontalOverflow(page, 'Layer Simulator 1440');
 
     // Verify Split Wipe, New Paint OKLab diff, Line Overlay + opacity slider
-    await page.locator('#ls-filmstrip .ls-thumb-card').nth(3).click();
-    assert.equal((await page.textContent('#ls-stage-indicator')).trim(), 'Stage 3 / 3');
+    await page.locator('#ls-filmstrip .ls-thumb-card').nth(4).click();
+    assert.equal((await page.textContent('#ls-stage-indicator')).trim(), 'Stage 4 / 4');
     await page.click('#ls-view-modes .seg[data-mode="wipe"]');
     assert.ok(await page.locator('#ls-wipe-handle:not(.hidden)').isVisible());
     await page.waitForTimeout(150);

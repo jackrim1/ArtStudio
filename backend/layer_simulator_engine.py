@@ -14,6 +14,7 @@ import json
 import math
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import cv2
@@ -21,6 +22,7 @@ import httpx
 import numpy as np
 from PIL import Image
 
+from backend.config import ROOT_DIR
 from backend.pbn_common import (
     chroma_label,
     oklab_to_oklch_scalar,
@@ -46,6 +48,7 @@ NATIVE_ASPECT_RATIOS: tuple[tuple[str, float], ...] = (
 VALID_DRYING_STATES = {"wet_on_wet", "tacky_lean", "let_dry"}
 VALID_TECHNIQUES = {
     "toned_ground",
+    "underdrawing_wash",
     "thin_wash",
     "wet_on_wet",
     "dry_brush_scumble",
@@ -284,6 +287,243 @@ def render_toned_linen_ground(width: int, height: int, ground_hex: str = "#C99A6
     return np.clip(np.round(out), 0, 255).astype(np.uint8)
 
 
+def _prepare_coarse_mass_rgb(rgb: np.ndarray) -> np.ndarray:
+    """Erase thin dark branches, twigs, railings, poles, and window lines while keeping major mass edges."""
+    h, w = rgb.shape[:2]
+    k = max(7, int(round(min(h, w) * 0.018)) | 1)
+    kern = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
+    closed = cv2.morphologyEx(rgb, cv2.MORPH_CLOSE, kern)
+    return cv2.bilateralFilter(closed, d=9, sigmaColor=50, sigmaSpace=50)
+
+
+def preserve_persistent_ground_oklab(
+    peeled_rgb: np.ndarray,
+    source_stage_rgb: np.ndarray,
+    ground_hex: str = "#C99A6E",
+    *,
+    finished_rgb: np.ndarray | None = None,
+) -> np.ndarray:
+    """
+    Lock coherent bare toned-ground patches in perceptual OKLab so early reverse peels
+    never accidentally overpaint persistent bare linen with bold opaque blocks.
+    Peeling bright paint *off* toward ground_hex is never blocked.
+    """
+    h, w = source_stage_rgb.shape[:2]
+    if peeled_rgb.shape[:2] != (h, w):
+        peeled_rgb = cv2.resize(peeled_rgb, (w, h), interpolation=cv2.INTER_CUBIC)
+    hex_clean = _sanitize_hex(ground_hex, "#C99A6E").lstrip("#")
+    g_rgb = np.array(
+        [[[int(hex_clean[0:2], 16), int(hex_clean[2:4], 16), int(hex_clean[4:6], 16)]]],
+        dtype=np.uint8,
+    )
+    ground_lab = srgb_to_oklab(g_rgb)
+    src_lab = srgb_to_oklab(source_stage_rgb)
+    peel_lab = srgb_to_oklab(peeled_rgb)
+
+    de_src = np.linalg.norm(src_lab - ground_lab, axis=-1)
+    de_peel = np.linalg.norm(peel_lab - ground_lab, axis=-1)
+    candidate = de_src < 0.062
+
+    if finished_rgb is not None:
+        fin_arr = (
+            cv2.resize(finished_rgb, (w, h), interpolation=cv2.INTER_AREA)
+            if finished_rgb.shape[:2] != (h, w)
+            else finished_rgb
+        )
+        fin_lab = srgb_to_oklab(fin_arr)
+        de_fin = np.linalg.norm(fin_lab - ground_lab, axis=-1)
+        candidate = candidate & (de_fin < 0.068)
+
+    open_kern = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11))
+    opened = cv2.morphologyEx(candidate.astype(np.uint8), cv2.MORPH_OPEN, open_kern)
+    min_area = max(120, int(round(0.0025 * h * w)))
+    n_cc, labels, stats, _ = cv2.connectedComponentsWithStats(opened, connectivity=8)
+    persistent_ground = np.zeros((h, w), dtype=bool)
+    for i in range(1, n_cc):
+        if stats[i, cv2.CC_STAT_AREA] >= min_area:
+            persistent_ground[labels == i] = True
+
+    overpainted = persistent_ground & (de_peel > de_src + 0.032)
+    if not overpainted.any():
+        return peeled_rgb
+
+    alpha = np.clip(
+        cv2.GaussianBlur(overpainted.astype(np.float32), (0, 0), sigmaX=5.0),
+        0.0,
+        1.0,
+    )[..., None]
+    out_lab = peel_lab * (1.0 - alpha) + src_lab * alpha
+    return oklab_to_srgb(out_lab)
+
+
+def _fallback_structural_lines_bw(blockin_rgb: np.ndarray) -> np.ndarray:
+    """Offline deterministic bilateral + Sobel + cleanup fallback when ONNX weights are absent."""
+    h, w = blockin_rgb.shape[:2]
+    smoothed = cv2.bilateralFilter(blockin_rgb, d=9, sigmaColor=55, sigmaSpace=55)
+    gray = cv2.cvtColor(smoothed, cv2.COLOR_RGB2GRAY)
+    gray = cv2.GaussianBlur(gray, (5, 5), 1.1)
+    gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
+    gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
+    mag = cv2.magnitude(gx, gy)
+    nonzero = mag[mag > 1e-3]
+    thresh = float(np.percentile(nonzero, 86.0)) if nonzero.size else 20.0
+    thresh = max(12.0, thresh)
+    binary = (mag >= thresh).astype(np.uint8) * 255
+
+    # Remove tiny isolated specks
+    area_scale = (h * w) / float(768 * 576)
+    min_area = max(10, int(round(48 * area_scale)))
+    n_cc, labels, stats, _ = cv2.connectedComponentsWithStats(binary, connectivity=8)
+    cleaned = np.zeros_like(binary)
+    for i in range(1, n_cc):
+        if stats[i, cv2.CC_STAT_AREA] >= min_area:
+            cleaned[labels == i] = 255
+
+    # Mild thinning for pen-like structural strokes without breaking lines
+    if int(cleaned.any()):
+        try:
+            from skimage.morphology import skeletonize
+
+            eroded = cv2.erode(
+                cleaned, cv2.getStructuringElement(cv2.MORPH_CROSS, (3, 3)), iterations=1
+            )
+            skel = (skeletonize(cleaned > 0) * 255).astype(np.uint8)
+            cleaned = cv2.bitwise_or(eroded, skel)
+        except Exception:
+            pass
+
+    return cv2.bitwise_not(cleaned)
+
+
+def _encode_gray_png_bytes(gray_u8: np.ndarray) -> bytes:
+    buf = io.BytesIO()
+    Image.fromarray(gray_u8, mode="L").save(buf, format="PNG", optimize=True)
+    return buf.getvalue()
+
+
+def extract_blockin_line_drawing(
+    blockin_rgb: np.ndarray,
+    models_dir: Path | None = None,
+    *,
+    edge_threshold: int = 75,
+    feature_focus: int = 48,
+) -> tuple[np.ndarray, bytes]:
+    """
+    Extract coarse main-object outlines ONLY (black ink on white paper) from the
+    simplified Stage 2 block-in frame ($0, local ONNX TEED with OpenCV fallback).
+    Pre-filters out thin dark branches, twigs, railings, poles, and window lines.
+    """
+    h, w = blockin_rgb.shape[:2]
+    coarse_rgb = _prepare_coarse_mass_rgb(blockin_rgb)
+    effective_models_dir: Path | None = None
+    if models_dir is not None and (models_dir / "teed" / "teed.onnx").is_file():
+        effective_models_dir = models_dir
+    else:
+        default_dir = ROOT_DIR / "data" / "models"
+        if (default_dir / "teed" / "teed.onnx").is_file():
+            effective_models_dir = default_dir
+
+    lines_bw: np.ndarray | None = None
+    if effective_models_dir is not None:
+        try:
+            from backend.line_drawing_engine import get_line_drawing_engine
+
+            buf = io.BytesIO()
+            Image.fromarray(coarse_rgb).save(buf, format="PNG")
+            raw_bytes = buf.getvalue()
+            engine = get_line_drawing_engine(effective_models_dir)
+            png_out, _ = engine.generate(
+                raw_bytes,
+                edge_threshold=edge_threshold,
+                feature_focus=feature_focus,
+                subject_prompt="",
+                thin_lines=False,
+            )
+            decoded = np.array(Image.open(io.BytesIO(png_out)).convert("L"), dtype=np.uint8)
+            ink = 255 - decoded
+            if decoded.shape[:2] != (h, w):
+                ratio = max(decoded.shape[1] / float(w), decoded.shape[0] / float(h))
+                if ratio > 1.15:
+                    dk = max(2, int(round(ratio)))
+                    ink = cv2.dilate(ink, np.ones((dk, dk), dtype=np.uint8))
+                interp = cv2.INTER_AREA if ratio > 1.0 else cv2.INTER_CUBIC
+                ink = cv2.resize(ink, (w, h), interpolation=interp)
+            ink = np.clip((ink.astype(np.float32) - 35.0) * (255.0 / 130.0), 0.0, 255.0).astype(np.uint8)
+            lines_bw = 255 - ink
+        except Exception:
+            lines_bw = None
+
+    if lines_bw is None:
+        lines_bw = _fallback_structural_lines_bw(coarse_rgb)
+
+    return lines_bw, _encode_gray_png_bytes(lines_bw)
+
+
+def render_stage1_underdrawing_wash(
+    blockin_rgb: np.ndarray,
+    ground_rgb: np.ndarray,
+    lines_bw: np.ndarray,
+    *,
+    wash_opacity: float = 0.26,
+) -> np.ndarray:
+    """
+    Render Stage 1 (Underdrawing & Thin Placement Wash) in perceptual OKLab:
+      - Soft bilateral-smoothed turpentine wash of Stage 2 blended onto Stage 0 toned linen
+      - Crisp anti-aliased raw/burnt-umber construction lines modulated by canvas tooth
+    """
+    h, w = blockin_rgb.shape[:2]
+    if ground_rgb.shape[:2] != (h, w):
+        ground_rgb = cv2.resize(ground_rgb, (w, h), interpolation=cv2.INTER_CUBIC)
+    if lines_bw.shape[:2] != (h, w):
+        lines_bw = cv2.resize(lines_bw, (w, h), interpolation=cv2.INTER_AREA)
+
+    smoothed = cv2.bilateralFilter(blockin_rgb, d=9, sigmaColor=55, sigmaSpace=55)
+    smoothed = cv2.GaussianBlur(smoothed, (0, 0), sigmaX=max(1.8, w * 0.0035))
+
+    ground_lab = srgb_to_oklab(ground_rgb)
+    smooth_lab = srgb_to_oklab(smoothed)
+    op = float(np.clip(wash_opacity, 0.0, 1.0))
+    wash_lab = (1.0 - op) * ground_lab + op * smooth_lab
+
+    # Canvas-tooth modulation from ground lightness around local mean
+    g_L = ground_lab[..., 0]
+    g_L_mean = cv2.GaussianBlur(g_L, (0, 0), sigmaX=3.5, sigmaY=3.5)
+    tooth = np.clip(1.0 + (g_L - g_L_mean) * 3.2, 0.72, 1.18)
+
+    # Anti-aliased umber ink mask from black-on-white lines
+    ink = np.clip((255.0 - lines_bw.astype(np.float32)) / 255.0, 0.0, 1.0)
+    ink = cv2.GaussianBlur(ink, (3, 3), 0.45)
+    ink = np.clip(ink * 1.25, 0.0, 1.0)
+    ink_mask = np.clip(ink * tooth, 0.0, 1.0)
+
+    # Warm dark raw/burnt umber (#36241B); darken further on dark grounds for crisp legibility
+    ink_lab = srgb_to_oklab(np.array([[[54, 36, 27]]], dtype=np.uint8))
+    if float(g_L.mean()) < 0.42:
+        ink_lab[0, 0, 0] = min(float(ink_lab[0, 0, 0]), 0.18)
+
+    alpha = (ink_mask * 0.88)[..., None]
+    out_lab = wash_lab * (1.0 - alpha) + ink_lab * alpha
+    return oklab_to_srgb(out_lab)
+
+
+def build_stage1_underdrawing_and_lines(
+    blockin_rgb: np.ndarray,
+    ground_rgb: np.ndarray,
+    *,
+    models_dir: Path | None = None,
+    wash_opacity: float = 0.26,
+) -> tuple[np.ndarray, bytes]:
+    """Extract clean Stage 2 block-in lines and render the Stage 1 underdrawing & wash JPEG frame."""
+    lines_bw, png_bytes = extract_blockin_line_drawing(blockin_rgb, models_dir=models_dir)
+    stage1_rgb = render_stage1_underdrawing_wash(
+        blockin_rgb,
+        ground_rgb,
+        lines_bw,
+        wash_opacity=wash_opacity,
+    )
+    return stage1_rgb, png_bytes
+
+
 def extract_artwork_palette_swatches(rgb: np.ndarray, num_colors: int = 10) -> list[dict[str, Any]]:
     """Extract perceptual OKLab gamut-wheel swatches to anchor Phase 1 VLM colour notes."""
     h, w = rgb.shape[:2]
@@ -347,7 +587,182 @@ def _extract_json_from_text(text: str) -> dict[str, Any]:
     raise LayerSimError("Gemini planner did not return valid JSON.")
 
 
-def normalize_plan_payload(raw_plan: dict[str, Any], target_stages: int = 5) -> dict[str, Any]:
+def _make_bridge_stage(slot: int, total_missing_idx: int) -> dict[str, Any]:
+    """Create a deterministic intermediate bridge stage when VLM returns fewer than target_stages."""
+    templates = [
+        {
+            "key": f"bridge_second_order_{slot}",
+            "title": f"Stage {slot} · Second-Order Structural Elements",
+            "session": "Session 2: Secondary Structure",
+            "drying_before": "tacky_lean",
+            "technique": "thin_wash",
+            "brush_suggestion": "#8 flat hog bristle",
+            "line_drawing_aid": {
+                "recommended": False,
+                "opacity_pct": 30,
+                "note": "Check roof slopes, distant roof silhouettes, and boundary walls before adding blobs of colour.",
+            },
+            "artist_notes": (
+                "Establish secondary background structural elements that later details will sit on or over: "
+                "distinct roof slopes and gables, distant roof blocks, lit vs. shaded wall planes, garden walls/curbs, "
+                "and secondary bush masses—still 100% free of overlapping trees, branches, railings, and windows."
+            ),
+            "reverse_peel_prompt": (
+                "Simplify secondary gable/roof facets, garden sub-walls, and lit/shaded wall plane divisions "
+                "back into basic painterly oil base-colour blocks (sky, each building's quiet base colour, roof "
+                "zone, base hedge mass, road base). Keep roofs separate from walls and leave every bare toned-ground "
+                "area open and unpainted."
+            ),
+        },
+        {
+            "key": f"bridge_subforms_blobs_{slot}",
+            "title": f"Stage {slot} · Smaller Structural Elements & Blobs of Colour",
+            "session": "Session 3: Sub-Forms & Colour Blobs",
+            "drying_before": "tacky_lean",
+            "technique": "opaque_block_in",
+            "brush_suggestion": "#6 filbert + #4 flat",
+            "line_drawing_aid": {
+                "recommended": True,
+                "opacity_pct": 35,
+                "note": "Place chimney stacks, trim bands, and soft bay masses before painting overlapping trees.",
+            },
+            "artist_notes": (
+                "Add smaller background structural elements (chimney stacks, cornice/trim bands, soft recessed bay "
+                "masses) and developed blobs of colour (sunlit facade patches, warm/cool foliage colour blobs, sunlit "
+                "road notes)—still before overlapping foreground trees, winter branches, railings, and window linework."
+            ),
+            "reverse_peel_prompt": (
+                "Remove chimney stacks, cornice/trim bands, soft bay masses, any lingering branch/railing remnants, "
+                "and bright surface colour blobs (such as sunlit facade patches or layered bush colour blobs) to "
+                "reveal clean second-order structural planes underneath while preserving bare toned ground."
+            ),
+        },
+    ]
+    tpl = templates[total_missing_idx % len(templates)]
+    return {
+        "stage_index": slot,
+        "key": tpl["key"],
+        "title": tpl["title"],
+        "session": tpl["session"],
+        "drying_before": tpl["drying_before"],
+        "technique": tpl["technique"],
+        "brush_suggestion": tpl["brush_suggestion"],
+        "line_drawing_aid": dict(tpl["line_drawing_aid"]),
+        "palette_mixes": [],
+        "artist_notes": tpl["artist_notes"],
+        "reverse_peel_prompt": tpl["reverse_peel_prompt"],
+        "image_path": None,
+        "line_drawing_path": None,
+    }
+
+
+def _stage_blueprint_lines(target_stages: int) -> str:
+    """Return an explicit numbered bullet for every single stage 0..target_stages-1."""
+    lines = [
+        "- Stage 0 (`toned_ground`): Bare toned linen imprimatura (`reverse_peel_prompt`: \"\").",
+    ]
+    if target_stages <= 2:
+        lines.append(
+            f"- Stage {target_stages - 1} (`linear_overstroke`): Finished painting."
+        )
+        return "\n".join(lines)
+    if target_stages == 3:
+        lines.extend(
+            [
+                "- Stage 1 (`thin_wash`): Broad local-colour block-in (`reverse_peel_prompt`: \"\").",
+                "- Stage 2 (`linear_overstroke`): Finished painting.",
+            ]
+        )
+        return "\n".join(lines)
+
+    lines.append(
+        "- Stage 1 (`underdrawing_wash`, Ground & Main Object Outlines): Warm toned ground + faint placement wash "
+        "+ coarse main-object outlines ONLY — zero branches, railings, lampposts, or windows "
+        "(`line_drawing_aid.recommended`: true, `reverse_peel_prompt`: \"\"). Our engine auto-renders Stage 1 "
+        "directly from Stage 2."
+    )
+    lines.append(
+        "- Stage 2 (`thin_wash`, Basic Structural Blocks of Base Colour — Preserving Bare Ground): Loose, painterly "
+        "oil base-colour blocks for ONLY the primary background objects (sky, each building's quiet base colour, "
+        "main roof mass, base hedge/foliage mass, road/water base) painted continuously straight behind where trees, "
+        "branches, railings, lampposts, and windows will sit later. Carefully leave bare warm toned ground open "
+        "wherever toned ground remains visible throughout the painting; NO flat cartoon/vector cutouts, NO "
+        "trees/branches, NO railings, NO windows (`reverse_peel_prompt`: \"\")."
+    )
+
+    last_idx = target_stages - 1
+    if target_stages == 7:
+        lines.extend(
+            [
+                "- Stage 3 (`thin_wash` or `opaque_block_in`, Second-Order Structural Elements): Secondary background "
+                "structural elements that later details will be painted on or over — distinct roof slopes/gables, "
+                "distant roof/building blocks, shaded vs. lit wall planes, garden boundary walls/curbs, and secondary "
+                "bush masses. Still 100% free of overlapping foreground trees, thin branches, railings, lampposts, "
+                "window/door grids, and bright flashes so walls behind future branches have settled, consistent "
+                "colours. `reverse_peel_prompt` simplifies secondary gable/roof facets, garden sub-walls, and "
+                "lit/shaded subdivisions back into Stage 2's basic painterly base-colour blocks while keeping every "
+                "bare toned-ground area open.",
+                "- Stage 4 (`opaque_block_in`, Smaller Structural Elements & Blobs of Colour): Smaller background "
+                "structural elements (chimney stacks, cornice/trim bands, soft recessed bay masses) and developed "
+                "blobs of colour (sunlit facade colour patches, warm/cool foliage colour blobs, sunlit road/wall "
+                "notes) — STILL completely free of overlapping foreground trees, thin winter branches, railings, "
+                "lampposts, and crisp window/door linework. `reverse_peel_prompt` removes chimney stacks, cornice "
+                "bands, soft bay masses, and bright surface colour blobs to reveal Stage 3's clean second-order "
+                "structural planes.",
+                "- Stage 5 (`linear_overstroke` or `opaque_block_in`, Thin & Overlapping Elements — Trees, Branches, "
+                "Railings, Windows & Doors): Paint foreground trees & bare winter branches cleanly over the finished "
+                "continuous sky and walls, along with wrought-iron railings/fences, lampposts, figures, and defined "
+                "window & door structures (before final vibrant colour flashes and sharpest dark/light details). "
+                "`reverse_peel_prompt` completely removes ALL overlapping foreground trees (both thick trunks/limbs "
+                "and all fine branches/twigs), ALL wrought-iron railings/fences/lampposts/figures, and defined "
+                "window/door structures, inpainting unbroken Stage 4 sky, roofs, walls, colour blobs, bushes, and "
+                "road continuously behind them.",
+                "- Stage 6 (`impasto_accent` or `linear_overstroke`, Flashes of Colour & Topmost Dark/Light Details "
+                "— Finished Painting): Final vibrant flashes of colour (bright red curb streaks, vivid chimney-pot "
+                "reds, warm sunlit bark flashes, bright floral/foliage sparks) and the topmost dark & light impasto "
+                "details. `reverse_peel_prompt` removes ONLY those final vibrant colour flashes and topmost pinpoint "
+                "dark/light impasto accents, leaving Stage 5's trees, branches, railings, and window/door structures "
+                "intact.",
+            ]
+        )
+    else:
+        mid_templates = [
+            (
+                "thin_wash",
+                "Second-Order Structural Elements",
+                "Secondary background structural elements (distinct roof slopes/gables, distant roofs, lit vs. shaded wall planes, garden boundary walls/curbs, secondary bush masses) — still 100% free of overlapping trees, branches, railings, lampposts, and window grids.",
+                "Simplify secondary gable/roof facets, garden sub-walls, and lit/shaded subdivisions back into Stage 2's basic painterly base-colour blocks while keeping every bare toned-ground area open.",
+            ),
+            (
+                "opaque_block_in",
+                "Smaller Structural Elements & Blobs of Colour",
+                "Add chimney stacks, cornice/trim bands, soft bay masses, and developed blobs of colour (sunlit facade patches, warm/cool foliage blobs, sunlit road notes) — still free of overlapping foreground trees, thin branches, railings, lampposts, and crisp window/door linework.",
+                "Remove chimney stacks, cornice bands, soft bay masses, and bright surface colour blobs to reveal clean second-order structural planes underneath.",
+            ),
+            (
+                "linear_overstroke",
+                "Thin & Overlapping Elements — Trees, Branches, Railings, Windows & Doors",
+                "Paint foreground trees & bare winter branches over the finished sky/walls, plus wrought-iron railings/fences, lampposts, figures, and defined window & door structures before final flashes.",
+                "Completely remove ALL overlapping foreground trees (trunks, limbs, and fine twigs), ALL railings/fences/lampposts/figures, and defined window/door structures, reconstructing unbroken sky, roofs, walls, bushes, and road continuously behind them.",
+            ),
+        ]
+        mid_count = max(0, last_idx - 3)
+        for m in range(mid_count):
+            s_idx = 3 + m
+            tech, heading, add_desc, peel_desc = mid_templates[m % len(mid_templates)]
+            lines.append(
+                f"- Stage {s_idx} (`{tech}`, {heading}): {add_desc} `reverse_peel_prompt`: {peel_desc}"
+            )
+        lines.append(
+            f"- Stage {last_idx} (`impasto_accent` or `linear_overstroke`, Flashes of Colour & Topmost Dark/Light "
+            "Details — Finished Painting): Final vibrant flashes of colour and topmost dark/light impasto details. "
+            "`reverse_peel_prompt` removes ONLY those final vibrant colour flashes and topmost pinpoint dark/light "
+            f"impasto accents, leaving Stage {last_idx - 1} intact."
+        )
+    return "\n".join(lines)
+
+
+def normalize_plan_payload(raw_plan: dict[str, Any], target_stages: int = 7) -> dict[str, Any]:
     """Normalize and sanitize VLM-returned stage plan JSON so it always satisfies schema rules."""
     summary = str(raw_plan.get("artist_summary") or "").strip()[:2000]
     raw_ground = raw_plan.get("ground") if isinstance(raw_plan.get("ground"), dict) else {}
@@ -362,7 +777,7 @@ def normalize_plan_payload(raw_plan: dict[str, Any], target_stages: int = 5) -> 
         raise LayerSimError("Gemini planner returned too few painting stages.")
 
     stages: list[dict[str, Any]] = []
-    for idx, item in enumerate(raw_stages[: max(4, min(7, target_stages + 1))]):
+    for idx, item in enumerate(raw_stages[: max(4, min(10, target_stages + 1))]):
         if not isinstance(item, dict):
             continue
         drying = str(item.get("drying_before") or "wet_on_wet").strip().lower()
@@ -414,16 +829,40 @@ def normalize_plan_payload(raw_plan: dict[str, Any], target_stages: int = 5) -> 
                 "artist_notes": str(item.get("artist_notes") or "").strip()[:1200],
                 "reverse_peel_prompt": "" if idx <= 1 else str(item.get("reverse_peel_prompt") or "").strip()[:1500],
                 "image_path": None,
+                "line_drawing_path": (
+                    item.get("line_drawing_path") if isinstance(item.get("line_drawing_path"), str) else None
+                ),
             }
         )
 
     if len(stages) < 3:
         raise LayerSimError("Gemini planner returned fewer than 3 usable stages.")
 
+    # Guarantee exact stage count when targeting 6+ stages so Gemini can never collapse jumps
+    if target_stages >= 6:
+        if len(stages) > target_stages:
+            stages = stages[: target_stages - 1] + [stages[-1]]
+        else:
+            missing_idx = 0
+            while len(stages) < target_stages:
+                insert_at = min(3 + missing_idx, len(stages) - 1)
+                bridge = _make_bridge_stage(insert_at, missing_idx)
+                stages.insert(insert_at, bridge)
+                missing_idx += 1
+        for i, st in enumerate(stages):
+            st["stage_index"] = i
+            if re.match(r"^Stage\s+\d+\s*[·:-]?\s*", st["title"], flags=re.IGNORECASE):
+                st["title"] = re.sub(
+                    r"^Stage\s+\d+\s*[·:-]?\s*",
+                    f"Stage {i} · ",
+                    st["title"],
+                    count=1,
+                    flags=re.IGNORECASE,
+                )
+
     # Ensure Stage 0 represents the toned ground
     stages[0]["technique"] = "toned_ground"
     stages[0]["reverse_peel_prompt"] = ""
-    stages[1]["reverse_peel_prompt"] = ""
     if not stages[0]["palette_mixes"]:
         stages[0]["palette_mixes"] = [
             {
@@ -434,12 +873,25 @@ def normalize_plan_payload(raw_plan: dict[str, Any], target_stages: int = 5) -> 
             }
         ]
 
+    has_underdrawing = len(stages) >= 4 and (
+        target_stages >= 5 or stages[1]["technique"] == "underdrawing_wash"
+    )
+    if has_underdrawing:
+        stages[1]["technique"] = "underdrawing_wash"
+        stages[1]["line_drawing_aid"]["recommended"] = True
+        stages[1]["reverse_peel_prompt"] = ""
+        stages[2]["reverse_peel_prompt"] = ""
+        peel_start_idx = 3
+    else:
+        stages[1]["reverse_peel_prompt"] = ""
+        peel_start_idx = 2
+
     # Ensure later stages have non-empty reverse peel guidance
-    for idx in range(2, len(stages)):
+    for idx in range(peel_start_idx, len(stages)):
         if not stages[idx]["reverse_peel_prompt"]:
             stages[idx]["reverse_peel_prompt"] = (
                 f"Remove only the paint strokes added in stage '{stages[idx]['title']}', "
-                "revealing continuous underlying brushstrokes matching the rest of the painting."
+                "revealing continuous underlying local-colour washes matching the rest of the painting."
             )
 
     return {
@@ -463,7 +915,7 @@ def analyze_painting_layers_vlm(
     *,
     api_key: str,
     planner_model: str = "gemini-3.1-pro-preview",
-    target_stages: int = 5,
+    target_stages: int = 7,
     swatches: list[dict[str, Any]] | None = None,
     transport: httpx.BaseTransport | None = None,
 ) -> dict[str, Any]:
@@ -475,24 +927,33 @@ def analyze_painting_layers_vlm(
     jpeg_bytes = _encode_rgb_to_jpeg_bytes(artwork_rgb, quality=88, max_dim=1280)
     b64_img = base64.b64encode(jpeg_bytes).decode("ascii")
 
+    blueprint_lines = _stage_blueprint_lines(target_stages)
     prompt = (
         "You are a master oil painter and painting instructor analyzing a finished painting to teach "
         "a student the exact realistic layer-by-layer sequence used to paint it.\n\n"
-        f"Produce a JSON object with EXACTLY {target_stages} stages ordered from Stage 0 (bare toned canvas ground) "
-        f"to Stage {target_stages - 1} (the finished painting shown in the image).\n\n"
+        f"The 'stages' array MUST contain EXACTLY {target_stages} objects with stage_index 0 through "
+        f"{target_stages - 1} (Stage 0 bare toned canvas ground to Stage {target_stages - 1} the finished painting).\n\n"
         "Here are key perceptual OKLCH swatches extracted from this exact painting:\n"
         f"{json.dumps(palette_list)}\n\n"
-        "Critical oil painting principles to respect:\n"
-        "- Look for bare imprimatura / toned canvas ground peeking between strokes.\n"
-        "- Background sky, distant facades, and ground planes MUST be laid continuously straight BEHIND "
-        "thin foreground elements (twigs, lampposts, railings, window mullions, rigging).\n"
-        "- Indicate genuine drying breaks (`wet_on_wet`, `tacky_lean`, or `let_dry`). Fine crisp linear "
-        "over-strokes and bright impasto accents almost always come after a `let_dry` break.\n"
-        "- Recommend `line_drawing_aid.recommended = true` on fiddly architectural/structural stages.\n"
-        "- For `reverse_peel_prompt` on stages 2..N-1: write a surgical image-editing instruction describing "
-        "EXACTLY which foreground paint elements/strokes added in THAT stage should be removed from THAT stage's "
-        "image to reveal the previous stage underneath (describing the continuous background brushstrokes or bare "
-        "toned linen ground that should replace them). Stages 0 and 1 must have empty `reverse_peel_prompt`.\n\n"
+        "Required stage-by-stage progression (do NOT omit, merge, or collapse any stage):\n"
+        f"{blueprint_lines}\n\n"
+        "PAINTING ORDER & DE-OCCLUSION PRINCIPLES:\n"
+        "- Progress cleanly from background base colours to foreground details: "
+        "ground & main object outlines → basic background base-colour blocks → second-order structural planes → "
+        "smaller structural elements & colour blobs → overlapping thin elements (trees, branches, railings, "
+        "lampposts, windows & doors) → flashes of colour & topmost dark/light details.\n"
+        "- Leave bare warm toned linen ground (`ground.hex`) open wherever bare ground remains visible throughout "
+        "the finished painting.\n"
+        "- Keep background sky, distinct buildings, roofs, road/water planes, and hedges painted continuously in "
+        "settled colours straight BEHIND overlapping foreground trees, branches, railings, lampposts, and windows "
+        "(so walls behind thin branches stay one consistent colour across stages).\n"
+        "- Indicate genuine drying breaks (`wet_on_wet`, `tacky_lean`, or `let_dry`). Overlapping thin linear "
+        "elements and bright final accents almost always follow a `let_dry` break.\n"
+        "- Recommend `line_drawing_aid.recommended = true` on Stage 1 and architectural/structural stages.\n"
+        f"- For `reverse_peel_prompt` on stages 3..{target_stages - 1}: describe decisively which layer added in "
+        "THAT stage should be removed (reconstructing continuous background sky, roofs, walls, bushes, and road "
+        "behind removed trees/branches/railings/windows on Stage 5, and preserving bare toned linen on Stages 2–4).\n"
+        "- Stages 0, 1, and 2 must have empty `reverse_peel_prompt`.\n\n"
         "Return strict JSON matching this structure:\n"
         "{\n"
         '  "artist_summary": "Light direction, value/temperature strategy, and #1 painterly trap to avoid.",\n'
@@ -515,49 +976,64 @@ def analyze_painting_layers_vlm(
         "}"
     )
 
-    body = {
-        "contents": [
-            {
-                "role": "user",
-                "parts": [
-                    {"text": prompt},
-                    {"inlineData": {"mimeType": "image/jpeg", "data": b64_img}},
-                ],
-            }
-        ],
-        "generationConfig": {
-            "responseMimeType": "application/json",
-            "temperature": 0.25,
-        },
-    }
-
     headers = {"x-goog-api-key": api_key.strip(), "Content-Type": "application/json"}
     candidates = _dedupe_models(
         planner_model,
         ("gemini-3.1-pro-preview", "gemini-3.8-flash", "gemini-pro-latest", "gemini-flash-latest"),
     )
 
-    res: httpx.Response | None = None
-    with httpx.Client(timeout=120.0, transport=transport) as client:
-        for model_name in candidates:
-            url = f"{GEMINI_API_BASE}/{model_name}:generateContent"
-            res = client.post(url, headers=headers, json=body)
-            if res.status_code != 404:
-                break
+    def _request_plan(prompt_text: str) -> dict[str, Any]:
+        body = {
+            "contents": [
+                {
+                    "role": "user",
+                    "parts": [
+                        {"text": prompt_text},
+                        {"inlineData": {"mimeType": "image/jpeg", "data": b64_img}},
+                    ],
+                }
+            ],
+            "generationConfig": {
+                "responseMimeType": "application/json",
+                "temperature": 0.25,
+            },
+        }
+        res: httpx.Response | None = None
+        with httpx.Client(timeout=120.0, transport=transport) as client:
+            for model_name in candidates:
+                url = f"{GEMINI_API_BASE}/{model_name}:generateContent"
+                res = client.post(url, headers=headers, json=body)
+                if res.status_code != 404:
+                    break
+        if res is None or res.status_code >= 400:
+            status_code = res.status_code if res is not None else 0
+            detail = res.text[:300] if res is not None else "No response"
+            raise LayerSimError(f"Gemini planner failed ({status_code}): {detail}")
+        data = res.json()
+        try:
+            parts = data["candidates"][0]["content"]["parts"]
+            text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
+        except (KeyError, IndexError, TypeError) as exc:
+            raise LayerSimError("Gemini planner returned an unexpected response structure.") from exc
+        return _extract_json_from_text(text)
 
-    if res is None or res.status_code >= 400:
-        status_code = res.status_code if res is not None else 0
-        detail = res.text[:300] if res is not None else "No response"
-        raise LayerSimError(f"Gemini planner failed ({status_code}): {detail}")
+    parsed = _request_plan(prompt)
+    got_stages = parsed.get("stages") if isinstance(parsed.get("stages"), list) else []
+    if target_stages >= 6 and transport is None and len(got_stages) < target_stages:
+        retry_prompt = (
+            f"{prompt}\n\n"
+            f"IMPORTANT CORRECTION: Your previous response returned only {len(got_stages)} stages. "
+            f"You MUST return EXACTLY {target_stages} stage objects numbered stage_index 0 through "
+            f"{target_stages - 1}."
+        )
+        try:
+            retry_parsed = _request_plan(retry_prompt)
+            retry_stages = retry_parsed.get("stages") if isinstance(retry_parsed.get("stages"), list) else []
+            if len(retry_stages) >= len(got_stages):
+                parsed = retry_parsed
+        except LayerSimError:
+            pass
 
-    data = res.json()
-    try:
-        parts = data["candidates"][0]["content"]["parts"]
-        text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
-    except (KeyError, IndexError, TypeError) as exc:
-        raise LayerSimError("Gemini planner returned an unexpected response structure.") from exc
-
-    parsed = _extract_json_from_text(text)
     return normalize_plan_payload(parsed, target_stages=target_stages)
 
 
@@ -584,11 +1060,15 @@ def peel_painting_stage_vlm(
     ground_hex: str = "#C99A6E",
     api_key: str,
     image_model: str = "gemini-3.1-flash-image",
+    target_stage_index: int | None = None,
+    total_stages: int | None = None,
+    finished_rgb: np.ndarray | None = None,
     transport: httpx.BaseTransport | None = None,
 ) -> tuple[np.ndarray, dict[str, Any]]:
     """
     Phase 2: Peel one painting stage backwards with native aspect-ratio padding,
-    strict geometry/brushwork preservation, un-padding, and OpenCV ECC sub-pixel alignment.
+    decoupled foreground de-occlusion vs. persistent-ground OKLab locking, un-padding,
+    and OpenCV ECC sub-pixel alignment.
     """
     if not api_key.strip():
         raise LayerSimError("GEMINI_API_KEY is not configured on the server.")
@@ -597,14 +1077,64 @@ def peel_painting_stage_vlm(
     jpeg_bytes = _encode_rgb_to_jpeg_bytes(padded_rgb, quality=92, max_dim=1408)
     b64_img = base64.b64encode(jpeg_bytes).decode("ascii")
 
+    if target_stage_index == 2:
+        stage_depth_rule = (
+            "STAGE DEPTH RULE (Stage 2 — Basic Structural Blocks of Base Colour, Preserving Bare Ground):\n"
+            "- Simplify secondary roof/gable facets, garden sub-walls, and lit/shaded plane divisions into loose, "
+            "painterly oil base-colour blocks for the main background objects (sky, each building's quiet base colour, "
+            "roof zone, base hedge mass, road base). Keep roofs separate from walls, retain genuine oil brushwork "
+            f"texture on linen (NEVER flat poster polygons), and strictly leave every {ground_hex} bare toned-ground "
+            "area open and unpainted!\n\n"
+        )
+    elif target_stage_index == 3:
+        stage_depth_rule = (
+            "STAGE DEPTH RULE (Stage 3 — Peel Smaller Structural Elements & Blobs of Colour):\n"
+            "- Remove chimney stacks, cornice/trim bands, soft window/door bays, any lingering branch/railing "
+            "remnants, and bright surface colour blobs (such as sunlit coral/pink facade patches or layered bush "
+            "colour blobs) to reveal continuous second-order structural planes. Keep every bare "
+            f"{ground_hex} toned-ground area open and never expand wall colours over roofs or bare ground.\n\n"
+        )
+    elif target_stage_index == 4:
+        stage_depth_rule = (
+            "STAGE DEPTH RULE (Stage 4 — Complete De-Occlusion of Trees, Branches, Railings & Windows/Doors):\n"
+            "- Decisively remove 100% of overlapping foreground trees (both thick foreground trunks/limbs AND every "
+            "thin winter branch/twig across sky and walls), ALL wrought-iron railings/fences/lampposts/figures, and "
+            "defined window/door structures. Reconstruct the continuous, unbroken background sky, roofs, "
+            "brick/stucco walls, colour blobs, bushes, road, and bare toned-ground patches seamlessly across every "
+            "pixel formerly occluded by those trees, branches, railings, and windows!\n\n"
+        )
+    elif target_stage_index is not None and target_stage_index >= 5:
+        step_label = (
+            f"Stage {target_stage_index} of {total_stages - 1}"
+            if (total_stages is not None and total_stages > 1)
+            else f"Stage {target_stage_index}"
+        )
+        stage_depth_rule = (
+            f"STAGE DEPTH RULE ({step_label} — Peel Flashes of Colour & Topmost Dark/Light Accents):\n"
+            "- Remove ONLY the final high-chroma flashes of colour (bright red road-curb lines, vivid red/orange "
+            "chimney sparks, bright orange bark flashes, vibrant floral dabs) and topmost pinpoint dark/light "
+            "impasto accents. Keep foreground trees, branches, railings, and window/door structures intact.\n\n"
+        )
+    else:
+        stage_depth_rule = (
+            "STAGE DEPTH RULE (Monotonic Additive Oil Peel):\n"
+            "- Step backwards strictly monotonically by removing only the paint layer named in SURGICAL LAYER REMOVAL "
+            "INSTRUCTION so remaining paint becomes thinner, quieter, and structurally simpler with all underlying "
+            "roof, wall, hedge, road, and bare-ground boundaries preserved.\n\n"
+        )
+
     full_prompt = (
         "You are digitally stepping this real oil painting BACKWARDS by one studio painting stage. "
         "CRITICAL GEOMETRY RULES:\n"
-        "- Preserve the EXACT framing, camera perspective, canvas proportions, horizon line, and positions "
-        "of every remaining building, roof, tree base, road curb, and figure pixel-for-pixel.\n"
+        "- Preserve the EXACT framing, camera perspective, canvas proportions, horizon line, and pixel positions "
+        "of all underlying background architecture, roofs, hedges, and road planes that remain after removing "
+        "the target layer.\n"
         "- Preserve the EXACT artist's oil brushwork style, palette hues, lighting, and canvas texture.\n"
-        f"- Where paint is peeled back to bare canvas, reveal a warm toned linen imprimatura near {ground_hex}.\n"
+        "- REALISTIC OIL PAINTING TEXTURE ONLY: NEVER generate flat vector shapes, gouache cutouts, or cartoon "
+        "poster-paint polygons. Every stage must retain authentic painterly oil brushwork, organic stroke edges, "
+        "and visible woven linen canvas texture.\n"
         "- Do NOT crop, zoom, pan, re-frame, add borders, or invent new objects.\n\n"
+        f"{stage_depth_rule}"
         "SURGICAL LAYER REMOVAL INSTRUCTION:\n"
         f"{reverse_peel_prompt.strip()}"
     )
@@ -651,6 +1181,13 @@ def peel_painting_stage_vlm(
     edited_rgb = np.array(Image.open(io.BytesIO(out_bytes)).convert("RGB"), dtype=np.uint8)
     unpadded = unpad_to_original(edited_rgb, pad_meta)
     aligned, align_meta = align_stage_to_reference(unpadded, source_stage_rgb, allow_affine=False)
+    if target_stage_index is not None and target_stage_index <= 3:
+        aligned = preserve_persistent_ground_oklab(
+            aligned,
+            source_stage_rgb,
+            ground_hex,
+            finished_rgb=finished_rgb,
+        )
     return aligned, {
         "aspect_ratio": pad_meta.aspect_ratio,
         "alignment": align_meta,
@@ -666,7 +1203,7 @@ def get_demo_layer_plan() -> dict[str, Any]:
         "quality_tier": "pro",
         "status": "ready",
         "is_demo": True,
-        "line_drawing_path": "./assets/demos/layer_sim/line_drawing.png",
+        "line_drawing_path": "./assets/demos/layer_sim/stage_1_lines.png",
         "artist_summary": (
             "Low warm sunset rakes across a pale pink stucco terrace while cool blue-violet shadows anchor the road "
             "and chimney plane. The #1 trap is cutting around the lampposts, bare winter twigs, and railings during "
@@ -710,11 +1247,48 @@ def get_demo_layer_plan() -> dict[str, Any]:
                 ),
                 "reverse_peel_prompt": "",
                 "image_path": "./assets/demos/layer_sim/stage_0_ground.jpg",
+                "line_drawing_path": None,
             },
             {
                 "stage_index": 1,
+                "key": "underdrawing",
+                "title": "Stage 1 · Line Drawing & Placement Wash",
+                "session": "Session 1: Underdrawing",
+                "drying_before": "wet_on_wet",
+                "technique": "underdrawing_wash",
+                "brush_suggestion": "#2 round / rigger + wide wash flat",
+                "line_drawing_aid": {
+                    "recommended": True,
+                    "opacity_pct": 40,
+                    "note": "Auto-extracted from Stage 2's clean block-in so major roof, wall, and road planes align before thick paint.",
+                },
+                "palette_mixes": [
+                    {
+                        "name": "Raw Umber Drawing Ink",
+                        "hex": "#36241B",
+                        "mix_recipe": "Raw Umber + Mineral Spirits (lean brush drawing)",
+                        "role": "Major structural lines",
+                    },
+                    {
+                        "name": "Raw Sienna Imprimatura",
+                        "hex": "#C99A6E",
+                        "mix_recipe": "Thin wipe underlying the placement wash",
+                        "role": "Toned linen ground",
+                    },
+                ],
+                "artist_notes": (
+                    "Auto-generated from Stage 2's simplified block-in: sketch only the big roof silhouettes, "
+                    "horizon, and road sweep in lean raw umber over a soft turpentine wash so you can check proportions "
+                    "calmly without fussing over twigs or lampposts."
+                ),
+                "reverse_peel_prompt": "",
+                "image_path": "./assets/demos/layer_sim/stage_1_underdrawing.jpg",
+                "line_drawing_path": "./assets/demos/layer_sim/stage_1_lines.png",
+            },
+            {
+                "stage_index": 2,
                 "key": "block_in",
-                "title": "Stage 1 · Sky, Terrace & Road Block-In",
+                "title": "Stage 2 · Sky, Terrace & Road Block-In",
                 "session": "Session 1: Underpainting",
                 "drying_before": "let_dry",
                 "technique": "thin_wash",
@@ -757,11 +1331,12 @@ def get_demo_layer_plan() -> dict[str, Any]:
                 ),
                 "reverse_peel_prompt": "",
                 "image_path": "./assets/demos/layer_sim/stage_1_blockin.jpg",
+                "line_drawing_path": None,
             },
             {
-                "stage_index": 2,
+                "stage_index": 3,
                 "key": "masses",
-                "title": "Stage 2 · Foreground Trunks, Shrubbery & Windows",
+                "title": "Stage 3 · Foreground Trunks, Shrubbery & Windows",
                 "session": "Session 2: Masses",
                 "drying_before": "tacky_lean",
                 "technique": "dry_brush_scumble",
@@ -802,11 +1377,12 @@ def get_demo_layer_plan() -> dict[str, Any]:
                     "and warm raw-sienna toned linen ground beneath."
                 ),
                 "image_path": "./assets/demos/layer_sim/stage_2_masses.jpg",
+                "line_drawing_path": None,
             },
             {
-                "stage_index": 3,
+                "stage_index": 4,
                 "key": "finished",
-                "title": "Stage 3 · Lampposts, Twigs, Railings & Window Muntins",
+                "title": "Stage 4 · Lampposts, Twigs, Railings & Window Muntins",
                 "session": "Session 3: Linear Over-Strokes",
                 "drying_before": "let_dry",
                 "technique": "linear_overstroke",
@@ -847,6 +1423,7 @@ def get_demo_layer_plan() -> dict[str, Any]:
                     "window muntins and reflections, filling smoothly with matching continuous background brushstrokes."
                 ),
                 "image_path": "./assets/demos/layer_sim/stage_3_finished.jpg",
+                "line_drawing_path": None,
             },
         ],
         "error_message": None,

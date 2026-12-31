@@ -25,7 +25,7 @@ class Settings(BaseSettings):
     gemini_planner_model: str = "gemini-3.1-pro-preview"
     gemini_image_fast_model: str = "gemini-3.1-flash-image"
     gemini_image_pro_model: str = "gemini-3-pro-image-preview"
-    layer_sim_daily_limit: int = 15
+    layer_sim_daily_limit: int = 30
 
     @property
     def resolved_database_url(self) -> str:

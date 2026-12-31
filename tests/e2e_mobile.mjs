@@ -270,7 +270,7 @@ async function run() {
     await assertNoOverflow(page, 'Mobile Layer Simulator empty 390');
     await page.locator('#ls-btn-load-demo').tap();
     await page.waitForFunction(
-      () => document.querySelectorAll('#ls-filmstrip .ls-thumb-card').length === 4,
+      () => document.querySelectorAll('#ls-filmstrip .ls-thumb-card').length === 5,
       { timeout: 15000 }
     );
     await assertNoOverflow(page, 'Mobile Layer Simulator demo 390');

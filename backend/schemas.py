@@ -149,11 +149,12 @@ class PaintingStageSchema(BaseModel):
     artist_notes: str = Field(default="", max_length=1200)
     reverse_peel_prompt: str = Field(default="", max_length=1500)
     image_path: str | None = Field(default=None, max_length=500)
+    line_drawing_path: str | None = Field(default=None, max_length=500)
 
 
 class LayerPlanAnalyzeRequest(BaseModel):
     quality_tier: str = Field(default="standard", pattern=r"^(standard|pro)$")
-    target_stages: int = Field(default=5, ge=4, le=6)
+    target_stages: int = Field(default=7, ge=4, le=9)
 
 
 class LayerPlanUpdateRequest(BaseModel):

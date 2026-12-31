@@ -143,8 +143,11 @@ def delete_artwork(
     old_layer_files: list[str] = []
     for lp in artwork.layer_plans:
         for stage in lp.stages_json or []:
-            if isinstance(stage, dict) and isinstance(stage.get("image_path"), str):
-                old_layer_files.append(stage["image_path"])
+            if isinstance(stage, dict):
+                if isinstance(stage.get("image_path"), str):
+                    old_layer_files.append(stage["image_path"])
+                if isinstance(stage.get("line_drawing_path"), str):
+                    old_layer_files.append(stage["line_drawing_path"])
     db.delete(artwork)
     db.commit()
     for img_path in old_drawings:

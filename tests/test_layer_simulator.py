@@ -17,11 +17,15 @@ from backend.auth import get_current_user
 from backend.layer_simulator_engine import (
     align_stage_to_reference,
     analyze_painting_layers_vlm,
+    build_stage1_underdrawing_and_lines,
+    normalize_plan_payload,
     pad_to_native_aspect,
     peel_painting_stage_vlm,
+    preserve_persistent_ground_oklab,
     render_toned_linen_ground,
     unpad_to_original,
 )
+from backend.schemas import LayerPlanAnalyzeRequest
 from tests.conftest import make_user
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -93,6 +97,181 @@ def test_render_toned_linen_ground():
     assert ground.std() > 4.0
 
 
+def test_stage1_underdrawing_wash_and_line_extraction(tmp_path):
+    blockin = _make_synthetic_painting(320, 230)
+    ground = render_toned_linen_ground(320, 230, "#C99A6E")
+
+    # Uses local ONNX TEED if present in data/models, else deterministic OpenCV fallback
+    stage1_fb, png_fb = build_stage1_underdrawing_and_lines(blockin, ground, models_dir=tmp_path)
+    assert stage1_fb.shape == (230, 320, 3)
+    assert stage1_fb.dtype == np.uint8
+    assert float(np.abs(stage1_fb.astype(np.float32) - ground.astype(np.float32)).mean()) > 4.0
+    with Image.open(io.BytesIO(png_fb)) as im:
+        assert im.format == "PNG"
+        assert im.size == (320, 230)
+        gray = np.array(im.convert("L"))
+        assert (gray < 128).mean() > 0.002
+        # Dark umber ink renders visibly darker onto Stage 1 wherever structural lines are drawn
+        assert stage1_fb[gray < 128].mean() < ground[gray < 128].mean() - 30.0
+        # Major building edge is retained while thin 4px pole/branch is suppressed
+        assert gray[60:140, 124:136].min() < 80
+        assert gray[40:65, 143:153].min() > 200
+
+    # Default analyze schema targets 7 stages (S0 ground + S1 lines/wash + 5 build-up stages)
+    assert LayerPlanAnalyzeRequest().target_stages == 7
+    assert LayerPlanAnalyzeRequest(target_stages=7).target_stages == 7
+
+    # 7-stage normalization enforces underdrawing_wash at S1 and leaves S0..S2 peel prompts empty
+    raw_7 = {
+        "artist_summary": "7-stage progression",
+        "ground": {"name": "Raw Sienna", "hex": "#C99A6E"},
+        "stages": [{"stage_index": i, "title": f"Stage {i}"} for i in range(7)],
+    }
+    norm = normalize_plan_payload(raw_7, target_stages=7)
+    assert len(norm["stages"]) == 7
+    assert norm["stages"][1]["technique"] == "underdrawing_wash"
+    assert norm["stages"][1]["line_drawing_aid"]["recommended"] is True
+    assert norm["stages"][0]["reverse_peel_prompt"] == ""
+    assert norm["stages"][1]["reverse_peel_prompt"] == ""
+    assert norm["stages"][2]["reverse_peel_prompt"] == ""
+    assert norm["stages"][3]["reverse_peel_prompt"] != ""
+    assert norm["stages"][6]["reverse_peel_prompt"] != ""
+
+    # 5-stage VLM output is deterministically expanded to 7 stages when target_stages=7
+    raw_5 = {
+        "artist_summary": "Collapsed 5-stage VLM output",
+        "ground": {"name": "Raw Sienna", "hex": "#C99A6E"},
+        "stages": [{"stage_index": i, "title": f"Stage {i} · Original {i}"} for i in range(5)],
+    }
+    expanded = normalize_plan_payload(raw_5, target_stages=7)
+    assert len(expanded["stages"]) == 7
+    assert [s["stage_index"] for s in expanded["stages"]] == list(range(7))
+    assert expanded["stages"][1]["technique"] == "underdrawing_wash"
+    assert all(expanded["stages"][i]["reverse_peel_prompt"] == "" for i in (0, 1, 2))
+    assert all(expanded["stages"][i]["reverse_peel_prompt"] != "" for i in (3, 4, 5, 6))
+    assert expanded["stages"][3]["title"].startswith("Stage 3 · ")
+    assert expanded["stages"][4]["title"].startswith("Stage 4 · ")
+    assert expanded["stages"][6]["title"].startswith("Stage 6 · ")
+
+
+def test_preserve_persistent_ground_oklab_locks_bare_ground_only():
+    h, w = 160, 200
+    ground_rgb = np.array((201, 154, 110), dtype=np.uint8)  # #C99A6E
+
+    # Left half: persistent bare #C99A6E ground; Right half: bright coral-pink over-patch
+    src = np.full((h, w, 3), ground_rgb, dtype=np.uint8)
+    src[20:140, 110:180] = (242, 138, 122)
+    finished = src.copy()
+
+    # Peeled mistakenly overpaints left ground with saturated red, while legitimately peeling right patch to ground
+    peeled = src.copy()
+    peeled[30:130, 20:90] = (180, 55, 40)
+    peeled[20:140, 110:180] = ground_rgb
+
+    locked = preserve_persistent_ground_oklab(peeled, src, "#C99A6E", finished_rgb=finished)
+    # Left persistent ground patch is restored back near #C99A6E
+    left_mean = locked[50:110, 35:75].mean(axis=(0, 1))
+    assert np.abs(left_mean - ground_rgb.astype(np.float32)).max() < 6.0
+    # Right peel back to ground is preserved freely
+    right_mean = locked[50:110, 125:165].mean(axis=(0, 1))
+    assert np.abs(right_mean - ground_rgb.astype(np.float32)).max() < 6.0
+
+
+def test_peel_prompt_includes_colour_mass_preservation_rules():
+    painting = _make_synthetic_painting(240, 180)
+    captured_prompts: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        text = body["contents"][0]["parts"][0]["text"]
+        captured_prompts.append(text)
+        padded, _ = pad_to_native_aspect(painting)
+        b64 = base64.b64encode(_rgb_to_jpeg_bytes(padded)).decode("ascii")
+        return httpx.Response(
+            200,
+            json={"candidates": [{"content": {"parts": [{"inlineData": {"mimeType": "image/jpeg", "data": b64}}]}}]},
+        )
+
+    peel_painting_stage_vlm(
+        painting,
+        "Simplify secondary facets.",
+        ground_hex="#C99A6E",
+        api_key="test-key",
+        target_stage_index=2,
+        total_stages=7,
+        transport=httpx.MockTransport(handler),
+    )
+    assert "Basic Structural Blocks of Base Colour, Preserving Bare Ground" in captured_prompts[0]
+    assert "NEVER generate flat vector shapes" in captured_prompts[0]
+    assert "bare toned-ground area open and unpainted" in captured_prompts[0]
+
+    peel_painting_stage_vlm(
+        painting,
+        "Remove foreground trees and railings.",
+        ground_hex="#C99A6E",
+        api_key="test-key",
+        target_stage_index=4,
+        total_stages=7,
+        transport=httpx.MockTransport(handler),
+    )
+    assert "Complete De-Occlusion of Trees, Branches, Railings & Windows/Doors" in captured_prompts[1]
+    assert "Never paint opaque or saturated colour over ANY area" not in captured_prompts[1]
+
+    peel_painting_stage_vlm(
+        painting,
+        "Remove final colour flashes.",
+        ground_hex="#C99A6E",
+        api_key="test-key",
+        target_stage_index=5,
+        total_stages=7,
+        transport=httpx.MockTransport(handler),
+    )
+    assert "Peel Flashes of Colour & Topmost Dark/Light Accents" in captured_prompts[2]
+    assert "Keep foreground trees, branches, railings, and window/door structures intact." in captured_prompts[2]
+
+
+def test_analyze_route_upgrades_legacy_target_stages_5_to_7(test_env, monkeypatch):
+    app = test_env["app"]
+    client = test_env["client"]
+    settings = test_env["settings"]
+
+    user = make_user(test_env["Session"], "sub-ls-upgrade", "upgrade-ls@example.com", "Upgrader")
+    app.dependency_overrides[get_current_user] = lambda: user
+
+    painting = _make_synthetic_painting(240, 180)
+    up = client.post(
+        "/api/uploads/photo",
+        files={"file": ("street.jpg", _rgb_to_jpeg_bytes(painting), "image/jpeg")},
+    )
+    assert up.status_code == 201
+    art = client.post("/api/artworks", json={"title": "Upgrade Street", "image_path": up.json()["path"]})
+    assert art.status_code == 201
+    settings.gemini_api_key = "fake-key"
+
+    import backend.routes.layer_plans as lp_routes
+
+    seen_targets: list[int] = []
+
+    def fake_analyze(rgb, **kwargs):
+        seen_targets.append(kwargs["target_stages"])
+        raw = {
+            "artist_summary": "Gradual 7-stage study",
+            "ground": {"name": "Raw Sienna", "hex": "#C99A6E", "visible_evidence": "Edges"},
+            "stages": [{"stage_index": i, "title": f"Stage {i} · Step"} for i in range(kwargs["target_stages"])],
+        }
+        return normalize_plan_payload(raw, target_stages=kwargs["target_stages"])
+
+    monkeypatch.setattr(lp_routes, "analyze_painting_layers_vlm", fake_analyze)
+
+    res = client.post(
+        f"/api/artworks/{art.json()['id']}/layer-plans/analyze",
+        json={"quality_tier": "standard", "target_stages": 5},
+    )
+    assert res.status_code == 201, res.text
+    assert seen_targets == [7]
+    assert len(res.json()["stages_json"]) == 7
+
+
 def test_public_demo_and_status_endpoints(test_env):
     client = test_env["client"]
 
@@ -104,7 +283,10 @@ def test_public_demo_and_status_endpoints(test_env):
     assert demo.status_code == 200
     payload = demo.json()
     assert payload["is_demo"] is True
-    assert len(payload["stages_json"]) == 4
+    assert len(payload["stages_json"]) == 5
+    assert payload["line_drawing_path"] == "./assets/demos/layer_sim/stage_1_lines.png"
+    assert payload["stages_json"][1]["technique"] == "underdrawing_wash"
+    assert payload["stages_json"][1]["line_drawing_path"] == "./assets/demos/layer_sim/stage_1_lines.png"
 
     for stage in payload["stages_json"]:
         rel = stage["image_path"].lstrip("./")
@@ -112,6 +294,12 @@ def test_public_demo_and_status_endpoints(test_env):
         assert asset_path.is_file(), f"Missing demo asset: {asset_path}"
         with Image.open(asset_path) as im:
             assert im.size == (734, 528), f"Unexpected demo image dims for {rel}: {im.size}"
+        ld_rel = stage.get("line_drawing_path")
+        if ld_rel:
+            ld_path = REPO_ROOT / ld_rel.lstrip("./")
+            assert ld_path.is_file(), f"Missing demo line drawing asset: {ld_path}"
+            with Image.open(ld_path) as im:
+                assert im.size == (734, 528), f"Unexpected demo line dims for {ld_rel}: {im.size}"
 
 
 def test_vlm_analyze_and_peel_unit_with_mock_transport():
@@ -390,30 +578,59 @@ def test_layer_plans_full_api_lifecycle_isolation_quota_and_cleanup(test_env, mo
     assert event_names[-1] == "complete"
     rendered_plan = events[-1]["plan"]
     stage1_old = rendered_plan["stages_json"][1]["image_path"]
+    stage1_ld_old = rendered_plan["stages_json"][1]["line_drawing_path"]
     stage2_old = rendered_plan["stages_json"][2]["image_path"]
     assert stage1_old.startswith("/api/media/layer_plans/")
+    assert stage1_ld_old.startswith("/api/media/layer_plans/") and stage1_ld_old.endswith(".png")
+    assert rendered_plan["line_drawing_path"] == stage1_ld_old
     assert stage2_old.startswith("/api/media/layer_plans/")
 
-    # Single-stage re-peel replaces file and removes superseded file
+    # Single-stage re-peel on Stage 2 replaces Stage 2 AND automatically refreshes Stage 1 + line drawing
     repeel_res = client.post(
         f"/api/layer-plans/{plan_id}/stages/2/repeel",
         json={"reverse_peel_prompt": "Remove twigs only", "cascade": False},
     )
     assert repeel_res.status_code == 200
     stage2_new = repeel_res.json()["stages_json"][2]["image_path"]
+    stage1_mid = repeel_res.json()["stages_json"][1]["image_path"]
+    stage1_ld_mid = repeel_res.json()["stages_json"][1]["line_drawing_path"]
     assert stage2_new != stage2_old
+    assert stage1_mid != stage1_old
+    assert stage1_ld_mid != stage1_ld_old
     assert not (settings.layer_plans_dir / str(alice.id) / Path(stage2_old).name).exists()
+    assert not (settings.layer_plans_dir / str(alice.id) / Path(stage1_old).name).exists()
+    assert not (settings.layer_plans_dir / str(alice.id) / Path(stage1_ld_old).name).exists()
+
+    # Ground-hex PUT after render refreshes Stage 0 AND Stage 1 (.jpg + .png) and unlinks old files
+    stages_reground = repeel_res.json()["stages_json"]
+    upd2 = client.put(
+        f"/api/layer-plans/{plan_id}",
+        json={
+            "ground_json": {"name": "Warm Ochre", "hex": "#C89B54", "visible_evidence": "Corners"},
+            "stages_json": stages_reground,
+        },
+    )
+    assert upd2.status_code == 200, upd2.text
+    stage0_final = upd2.json()["stages_json"][0]["image_path"]
+    stage1_new = upd2.json()["stages_json"][1]["image_path"]
+    stage1_ld_new = upd2.json()["stages_json"][1]["line_drawing_path"]
+    assert stage0_final != new_stage0_url
+    assert stage1_new != stage1_mid
+    assert stage1_ld_new != stage1_ld_mid
+    assert not (settings.layer_plans_dir / str(alice.id) / Path(stage1_mid).name).exists()
+    assert not (settings.layer_plans_dir / str(alice.id) / Path(stage1_ld_mid).name).exists()
 
     # Cross-user isolation: Bob gets 404 on plan & media
     app.dependency_overrides[get_current_user] = lambda: bob
     assert client.get(f"/api/layer-plans/{plan_id}").status_code == 404
     assert client.get(f"/api/artworks/{artwork_id}/layer-plans").status_code == 404
     assert client.get(stage2_new).status_code == 404
+    assert client.get(stage1_ld_new).status_code == 404
     assert client.delete(f"/api/layer-plans/{plan_id}").status_code == 404
 
-    # Alice deletes plan -> files removed from disk
+    # Alice deletes plan -> files (both .jpg and .png) removed from disk
     app.dependency_overrides[get_current_user] = lambda: alice
     del_res = client.delete(f"/api/layer-plans/{plan_id}")
     assert del_res.status_code == 204
-    for url in (new_stage0_url, stage1_old, stage2_new):
+    for url in (stage0_final, stage1_new, stage1_ld_new, stage2_new):
         assert not (settings.layer_plans_dir / str(alice.id) / Path(url).name).exists()
