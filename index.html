@@ -1154,6 +1154,14 @@
                 </div>
                 <button type="button" class="btn btn-xs btn-subtle" id="ls-btn-mix-ground">Mix →</button>
               </div>
+              <div class="ls-brief-card hidden" id="ls-brief-card">
+                <div class="ls-brief-head">
+                  <span class="ls-badge ls-badge-session" id="ls-brief-genre">Painting</span>
+                  <span class="tiny muted" id="ls-brief-overlays-pill">No thin overlays</span>
+                </div>
+                <p class="tiny ls-brief-subject" id="ls-brief-subject"></p>
+                <div class="ls-brief-lists tiny muted" id="ls-brief-lists"></div>
+              </div>
             </div>
           </details>
 
@@ -1204,6 +1212,20 @@
                 <button type="button" class="seg" data-tier="pro">Studio Pro</button>
               </div>
             </div>
+            <details class="mobile-fold ls-brief-edit-fold hidden" id="ls-brief-edit-fold">
+              <summary class="mobile-fold-summary">
+                <span>Painting Rules &amp; Guardrails</span>
+                <span class="mobile-fold-meta" id="ls-brief-edit-meta">Pre-stage brief</span>
+              </summary>
+              <div class="mobile-fold-body ls-brief-edit-body">
+                <label class="ld-input-label" for="ls-edit-brief-keep">Keep intact (one per line)</label>
+                <textarea id="ls-edit-brief-keep" class="ls-textarea" rows="3" placeholder="Elements that must never be removed or altered…"></textarea>
+                <label class="ld-input-label" for="ls-edit-brief-overlays">Thin overlays to strip on S5 (blank for portraits)</label>
+                <textarea id="ls-edit-brief-overlays" class="ls-textarea" rows="2" placeholder="Leave blank unless thin twigs/railings/wires cross the background…"></textarea>
+                <label class="ld-input-label" for="ls-edit-brief-forbid">Do not invent / anti-hallucination rules (one per line)</label>
+                <textarea id="ls-edit-brief-forbid" class="ls-textarea" rows="3" placeholder="e.g. Do NOT add stubble or change expression…"></textarea>
+              </div>
+            </details>
             <div class="ls-plan-stages-list" id="ls-plan-stages-list"></div>
             <div class="ls-planner-actions">
               <button type="button" class="btn btn-xs btn-subtle" id="ls-btn-add-stage">+ Add Stage</button>

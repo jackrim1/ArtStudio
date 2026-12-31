@@ -75,6 +75,19 @@ VALID_TECHNIQUES = {
     "impasto_accent",
 }
 
+VALID_GENRES = {
+    "portrait",
+    "figure",
+    "interior",
+    "still_life",
+    "landscape",
+    "streetscape",
+    "seascape",
+    "wildlife",
+    "abstract",
+    "painting",
+}
+
 _HEX_RE = re.compile(r"^#([0-9a-fA-F]{6})$")
 
 
@@ -1432,6 +1445,275 @@ def _extract_text_preview(data: dict[str, Any]) -> str:
         return ""
 
 
+def _clean_str_list(raw: Any, *, max_items: int = 8, max_len: int = 240) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    out: list[str] = []
+    for item in raw:
+        s = str(item or "").strip()
+        if s:
+            out.append(s[:max_len])
+        if len(out) >= max_items:
+            break
+    return out
+
+
+def normalize_strategy_brief(raw: dict[str, Any]) -> dict[str, Any]:
+    """Normalize and sanitize a Phase 0 visual strategy brief JSON payload."""
+    if not isinstance(raw, dict):
+        raw = {}
+    raw_genre = str(raw.get("genre") or "painting").strip().lower().replace("-", "_").replace(" ", "_")
+    genre = "painting"
+    for g in VALID_GENRES:
+        if raw_genre == g or g in raw_genre:
+            genre = g
+            break
+
+    raw_rules = raw.get("stage_strategy_rules") if isinstance(raw.get("stage_strategy_rules"), dict) else {}
+    stage_rules = {
+        "stage_2_blockin": str(raw_rules.get("stage_2_blockin") or "").strip()[:500],
+        "stage_3_planes": str(raw_rules.get("stage_3_planes") or "").strip()[:500],
+        "stage_4_modeling": str(raw_rules.get("stage_4_modeling") or "").strip()[:500],
+        "stage_5_details": str(raw_rules.get("stage_5_details") or "").strip()[:500],
+        "stage_6_accents": str(raw_rules.get("stage_6_accents") or "").strip()[:500],
+    }
+    return {
+        "genre": genre,
+        "subject_summary": str(raw.get("subject_summary") or "").strip()[:500],
+        "painting_style": str(raw.get("painting_style") or "").strip()[:300],
+        "integral_elements_keep_intact": _clean_str_list(raw.get("integral_elements_keep_intact")),
+        "true_thin_overlays": _clean_str_list(raw.get("true_thin_overlays")),
+        "bare_ground_strategy": str(raw.get("bare_ground_strategy") or "").strip()[:350],
+        "stage_strategy_rules": stage_rules,
+        "peel_do_not_invent": _clean_str_list(raw.get("peel_do_not_invent")),
+    }
+
+
+def _format_brief_for_planner(brief: dict[str, Any] | None) -> str:
+    if not isinstance(brief, dict) or not brief:
+        return ""
+    norm = normalize_strategy_brief(brief)
+    keep_lines = "\n".join(f"  - {x}" for x in norm["integral_elements_keep_intact"]) or "  - Keep main subject layout and anatomy intact."
+    overlay_lines = (
+        "\n".join(f"  - {x}" for x in norm["true_thin_overlays"])
+        if norm["true_thin_overlays"]
+        else "  - NONE (this painting has NO separate thin linear overlays to delete — use Stage 5 strictly for crisp defining surface details, NEVER amputate hands/limbs/props)."
+    )
+    forbid_lines = "\n".join(f"  - {x}" for x in norm["peel_do_not_invent"]) or "  - Never invent new features or texture."
+    sr = norm["stage_strategy_rules"]
+    rule_lines = "\n".join(
+        f"  - {k}: {v}"
+        for k, v in (
+            ("Stage 2 (Block-In)", sr["stage_2_blockin"]),
+            ("Stage 3 (Major Planes)", sr["stage_3_planes"]),
+            ("Stage 4 (Modeling)", sr["stage_4_modeling"]),
+            ("Stage 5 (Details / Overlays)", sr["stage_5_details"]),
+            ("Stage 6 (Final Accents)", sr["stage_6_accents"]),
+        )
+        if v
+    )
+    return (
+        "PRE-ANALYSED VISUAL STRATEGY BRIEF FOR THIS EXACT PAINTING (OBEY STRICTLY):\n"
+        f"- Detected Genre: {norm['genre']}\n"
+        f"- Observed Subject: {norm['subject_summary']}\n"
+        f"- Painting Style: {norm['painting_style']}\n"
+        f"- Bare Ground Strategy: {norm['bare_ground_strategy']}\n"
+        f"- INTEGRAL ELEMENTS THAT MUST STAY INTACT ACROSS STAGES 2..6:\n{keep_lines}\n"
+        f"- TRUE THIN SEPARATE OVERLAYS (ONLY remove these on Stage 5 if listed):\n{overlay_lines}\n"
+        f"- ANTI-HALLUCINATION GUARDRAILS (NEVER VIOLATE):\n{forbid_lines}\n"
+        + (f"- TAILORED STAGE-BY-STAGE STRATEGY:\n{rule_lines}\n\n" if rule_lines else "\n")
+    )
+
+
+def _format_brief_for_peel(brief: dict[str, Any] | None, target_stage_index: int | None) -> str:
+    if not isinstance(brief, dict) or not brief:
+        return ""
+    norm = normalize_strategy_brief(brief)
+    lines = [
+        "PAINTING-SPECIFIC RULES (PRE-ANALYSED FROM THIS EXACT REFERENCE IMAGE — OBEY STRICTLY):",
+        f"- Genre & Subject ({norm['genre']}): {norm['subject_summary']}" if norm["subject_summary"] else f"- Genre: {norm['genre']}",
+    ]
+    if norm["painting_style"]:
+        lines.append(f"- Brushwork & Style: {norm['painting_style']}")
+    if norm["integral_elements_keep_intact"]:
+        lines.append("- MUST KEEP INTACT (NEVER erase, amputate, or alter):")
+        lines.extend(f"  * {x}" for x in norm["integral_elements_keep_intact"])
+    if norm["peel_do_not_invent"]:
+        lines.append("- DO NOT INVENT OR HALLUCINATE:")
+        lines.extend(f"  * {x}" for x in norm["peel_do_not_invent"])
+
+    sr = norm["stage_strategy_rules"]
+    stage_rule_map = {
+        2: sr.get("stage_2_blockin"),
+        3: sr.get("stage_3_planes"),
+        4: sr.get("stage_4_modeling"),
+        5: sr.get("stage_5_details"),
+    }
+    target_goal = stage_rule_map.get(target_stage_index) if target_stage_index is not None else None
+    if target_goal:
+        lines.append(f"- TARGET STAGE {target_stage_index} VISUAL GOAL FOR THIS PAINTING: {target_goal}")
+
+    if target_stage_index == 4:
+        if norm["true_thin_overlays"]:
+            lines.append("- TRUE THIN OVERLAYS TO REMOVE ON THIS STEP (reconstruct continuous background behind them):")
+            lines.extend(f"  * {x}" for x in norm["true_thin_overlays"])
+        else:
+            lines.append(
+                "- NO SEPARATE OVERLAPPING OBJECTS TO DELETE: This painting has NO thin foreground overlays to erase. "
+                "Do NOT remove any hand, limb, facial part, or object — ONLY strip crisp fine surface details and "
+                "soften edges into Stage 4's simpler modeled oil planes."
+            )
+    if norm["bare_ground_strategy"] and (target_stage_index is None or target_stage_index <= 3):
+        lines.append(f"- Bare Ground Rule: {norm['bare_ground_strategy']}")
+
+    return "\n".join(lines) + "\n\n"
+
+
+def analyze_painting_brief_vlm(
+    artwork_rgb: np.ndarray,
+    *,
+    api_key: str,
+    planner_model: str = "gemini-3.1-pro-preview",
+    transport: httpx.BaseTransport | None = None,
+    cancel_event: threading.Event | None = None,
+    on_progress: Callable[[dict[str, Any]], None] | None = None,
+) -> dict[str, Any]:
+    """
+    Phase 0: Inspect the reference painting first and write painting-specific rules
+    (genre, integral elements to preserve, true thin overlays if any, per-stage
+    simplification arc, and anti-hallucination guardrails) before Stage Planning.
+    """
+    if not api_key.strip():
+        raise LayerSimError(
+            "GEMINI_API_KEY is not configured on the server.",
+            code="gemini_not_configured",
+            http_status=503,
+        )
+
+    t0 = time.monotonic()
+    jpeg_bytes = _encode_rgb_to_jpeg_bytes(artwork_rgb, quality=85, max_dim=1024)
+    b64_img = base64.b64encode(jpeg_bytes).decode("ascii")
+
+    prompt = (
+        "You are a master oil painting instructor inspecting a finished painting BEFORE planning a "
+        "7-stage step-by-step painting breakdown (Stage 0 ground -> Stage 1 outlines -> Stage 2 loose "
+        "base-colour block-in -> Stage 3 major light/shadow planes -> Stage 4 form modeling -> "
+        "Stage 5 crisp details / thin overlays -> Stage 6 final colour flashes & impasto highlights).\n\n"
+        "Look closely at what is ACTUALLY in this painting and write concrete, painting-specific strategic "
+        "rules that will keep every middle stage authentic, strictly simpler than the stage after it, and "
+        "100% free of hallucinated details or amputated subject parts.\n\n"
+        "KEY VISUAL QUESTIONS TO ANSWER HONESTLY:\n"
+        "1. `genre`: One of `portrait`, `figure`, `interior`, `still_life`, `landscape`, `streetscape`, "
+        "`seascape`, `wildlife`, `abstract`.\n"
+        "2. `subject_summary`: 1-2 factual sentences naming what is actually depicted (for a portrait/figure: "
+        "explicitly note pose, hand placement, expression, and whether the face is clean-shaven or bearded).\n"
+        "3. `painting_style`: Brief description of the brushwork and oil technique observed.\n"
+        "4. `integral_elements_keep_intact`: 3-6 core subject/structural elements that MUST stay intact "
+        "across Stages 2..6 (for portraits/figures: head, facial likeness, clean-shaven/bearded state, "
+        "expression, hands resting on cheek/lap, arms, clothing silhouette, major background masses).\n"
+        "5. `true_thin_overlays`: ONLY list genuinely separate thin linear foreground elements painted ON TOP "
+        "of a continuous background plane (e.g., bare winter twigs/branches crossing sky/walls, wrought-iron "
+        "railings, lampposts, overhead wires, window muntins, boat rigging). CRITICAL: For portraits, figures, "
+        "interiors, or still lifes without thin linear overlays crossing a background, return an EMPTY array "
+        "`[]`! NEVER list a person's hand, fingers, arm, head, collar, or main furniture as an overlay.\n"
+        "6. `bare_ground_strategy`: Note whether bare toned canvas/linen shows through and where to keep it open.\n"
+        "7. `stage_strategy_rules`: Write one crisp, painting-specific visual target for each of "
+        "`stage_2_blockin`, `stage_3_planes`, `stage_4_modeling`, `stage_5_details`, `stage_6_accents` "
+        "so that going backwards (6 -> 5 -> 4 -> 3 -> 2) strictly strips away layers of detail into "
+        "progressively broader, looser, quieter oil brushwork.\n"
+        "8. `peel_do_not_invent`: 3-6 specific anti-hallucination rules tailored to THIS image's risks "
+        "(e.g. for a clean-shaven portrait: 'Do NOT invent stubble or facial hair', 'Do NOT remove the hand "
+        "resting against the cheek or leave an empty sleeve cuff', 'Do NOT alter facial identity or expression', "
+        "'Do NOT sharpen background books or fabric folds').\n\n"
+        "Return strict JSON matching this exact structure:\n"
+        "{\n"
+        '  "genre": "portrait",\n'
+        '  "subject_summary": "...",\n'
+        '  "painting_style": "...",\n'
+        '  "integral_elements_keep_intact": ["..."],\n'
+        '  "true_thin_overlays": [],\n'
+        '  "bare_ground_strategy": "...",\n'
+        '  "stage_strategy_rules": {\n'
+        '    "stage_2_blockin": "...",\n'
+        '    "stage_3_planes": "...",\n'
+        '    "stage_4_modeling": "...",\n'
+        '    "stage_5_details": "...",\n'
+        '    "stage_6_accents": "..."\n'
+        '  },\n'
+        '  "peel_do_not_invent": ["..."]\n'
+        "}"
+    )
+
+    headers = {"x-goog-api-key": api_key.strip(), "Content-Type": "application/json"}
+    candidates = _dedupe_models(
+        planner_model,
+        ("gemini-3.1-pro-preview", "gemini-3.8-flash", "gemini-pro-latest", "gemini-flash-latest"),
+    )
+
+    def _build_body(_include_img_cfg: bool) -> dict[str, Any]:
+        return {
+            "contents": [
+                {
+                    "role": "user",
+                    "parts": [
+                        {"text": prompt},
+                        {"inlineData": {"mimeType": "image/jpeg", "data": b64_img}},
+                    ],
+                }
+            ],
+            "generationConfig": {
+                "responseMimeType": "application/json",
+                "temperature": 0.2,
+            },
+        }
+
+    data, call_meta = _post_gemini_with_fallback(
+        phase="brief",
+        candidates=candidates,
+        headers=headers,
+        build_body=_build_body,
+        transport=transport,
+        cancel_event=cancel_event,
+        on_progress=on_progress,
+        deadline_s=50.0,
+        max_retries=2,
+        require_image=False,
+    )
+    try:
+        parts = data["candidates"][0]["content"]["parts"]
+        text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
+    except (KeyError, IndexError, TypeError) as exc:
+        raise LayerSimError(
+            "Gemini strategy brief returned an unexpected response structure.",
+            code="gemini_bad_response",
+            http_status=502,
+            model=call_meta.get("model"),
+        ) from exc
+
+    parsed = _extract_json_from_text(text)
+    brief = normalize_strategy_brief(parsed)
+    elapsed_ms = int(round((time.monotonic() - t0) * 1000))
+    _log.info(
+        "layer_brief_complete",
+        extra={
+            "genre": brief["genre"],
+            "keep_count": len(brief["integral_elements_keep_intact"]),
+            "overlays_count": len(brief["true_thin_overlays"]),
+            "guardrails_count": len(brief["peel_do_not_invent"]),
+            "model": call_meta.get("model"),
+            "attempts": call_meta.get("attempts"),
+            "elapsed_ms": elapsed_ms,
+            "rss_mb": get_rss_mb(),
+        },
+    )
+    brief["_meta"] = {
+        "model": call_meta.get("model"),
+        "attempts": call_meta.get("attempts"),
+        "elapsed_ms": elapsed_ms,
+    }
+    return brief
+
+
 def analyze_painting_layers_vlm(
     artwork_rgb: np.ndarray,
     *,
@@ -1439,11 +1721,13 @@ def analyze_painting_layers_vlm(
     planner_model: str = "gemini-3.1-pro-preview",
     target_stages: int = 7,
     swatches: list[dict[str, Any]] | None = None,
+    strategy_brief: dict[str, Any] | None = None,
+    run_pre_brief: bool | None = None,
     transport: httpx.BaseTransport | None = None,
     cancel_event: threading.Event | None = None,
     on_progress: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
-    """Phase 1: Ask frontier Gemini Vision model for an authentic oil-painting layer plan."""
+    """Phase 0 (Visual Strategy Brief) + Phase 1 (Frontier Gemini Vision Master Painter Strategist)."""
     if not api_key.strip():
         raise LayerSimError(
             "GEMINI_API_KEY is not configured on the server.",
@@ -1454,17 +1738,67 @@ def analyze_painting_layers_vlm(
     t0 = time.monotonic()
     h, w = artwork_rgb.shape[:2]
     timings: dict[str, int] = {}
+
+    # Phase 0: Pre-stage visual inspection & painting-specific rules
+    should_run_brief = (strategy_brief is None) and (
+        run_pre_brief if run_pre_brief is not None else (transport is None)
+    )
+    brief_meta: dict[str, Any] | None = None
+    active_brief: dict[str, Any] | None = (
+        normalize_strategy_brief(strategy_brief) if isinstance(strategy_brief, dict) and strategy_brief else None
+    )
+    if should_run_brief:
+        if on_progress:
+            on_progress(
+                {
+                    "event": "analyzing",
+                    "label": "Step 1/2: Inspecting painting & writing custom strategy rules…",
+                    "progress_pct": 16,
+                }
+            )
+        try:
+            raw_brief = analyze_painting_brief_vlm(
+                artwork_rgb,
+                api_key=api_key,
+                planner_model=planner_model,
+                transport=transport,
+                cancel_event=cancel_event,
+                on_progress=on_progress,
+            )
+            brief_meta = raw_brief.pop("_meta", None)
+            active_brief = normalize_strategy_brief(raw_brief)
+            if brief_meta and isinstance(brief_meta.get("elapsed_ms"), int):
+                timings["phase0_brief"] = brief_meta["elapsed_ms"]
+            if on_progress:
+                genre_lbl = active_brief["genre"].replace("_", " ").title()
+                on_progress(
+                    {
+                        "event": "brief_ready",
+                        "brief": active_brief,
+                        "meta": brief_meta or {},
+                        "label": f"Step 2/2: Planning {target_stages} stages for {genre_lbl}…",
+                        "progress_pct": 48,
+                    }
+                )
+        except LayerSimError as exc:
+            # Hard-stop on auth, credits, or user cancellation; degrade gracefully on parse hiccups
+            if exc.code in ("cancelled", "gemini_credits_depleted", "gemini_auth_error", "gemini_not_configured"):
+                raise
+            _log.warning("layer_brief_skipped_fallback", extra={"code": exc.code, "err": str(exc)})
+
     with timed_step("analyze_swatches", cv_metric=True, server_timing_key="cv", timings_out=timings):
         palette_list = swatches if swatches is not None else extract_artwork_palette_swatches(artwork_rgb, 10)
     jpeg_bytes = _encode_rgb_to_jpeg_bytes(artwork_rgb, quality=88, max_dim=1280)
     b64_img = base64.b64encode(jpeg_bytes).decode("ascii")
 
     blueprint_lines = _stage_blueprint_lines(target_stages)
+    brief_block = _format_brief_for_planner(active_brief)
     prompt = (
         "You are a master oil painter and painting instructor analyzing a finished painting to teach "
         "a student the exact realistic layer-by-layer sequence used to paint it.\n\n"
         f"The 'stages' array MUST contain EXACTLY {target_stages} objects with stage_index 0 through "
         f"{target_stages - 1} (Stage 0 bare toned canvas ground to Stage {target_stages - 1} the finished painting).\n\n"
+        f"{brief_block}"
         "Here are key perceptual OKLCH swatches extracted from this exact painting:\n"
         f"{json.dumps(palette_list)}\n\n"
         "Required stage-by-stage progression (do NOT omit, merge, or collapse any stage):\n"
@@ -1609,6 +1943,7 @@ def analyze_painting_layers_vlm(
         extra={
             "dims": f"{w}x{h}",
             "stages": len(normalized["stages"]),
+            "genre": active_brief["genre"] if active_brief else None,
             "model": call_meta.get("model"),
             "attempts": call_meta.get("attempts"),
             "total_ms": total_ms,
@@ -1616,10 +1951,14 @@ def analyze_painting_layers_vlm(
             "rss_mb": get_rss_mb(),
         },
     )
+    if active_brief is not None:
+        normalized["strategy_brief"] = active_brief
     normalized["meta"] = {
         "model": call_meta.get("model"),
         "attempts": call_meta.get("attempts"),
         "elapsed_ms": total_ms,
+        "brief_ms": brief_meta.get("elapsed_ms") if isinstance(brief_meta, dict) else None,
+        "genre": active_brief["genre"] if active_brief else None,
     }
     return normalized
 
@@ -1660,6 +1999,7 @@ def peel_painting_stage_vlm(
     target_stage_index: int | None = None,
     total_stages: int | None = None,
     finished_rgb: np.ndarray | None = None,
+    strategy_brief: dict[str, Any] | None = None,
     transport: httpx.BaseTransport | None = None,
     cancel_event: threading.Event | None = None,
     on_progress: Callable[[dict[str, Any]], None] | None = None,
@@ -1734,6 +2074,7 @@ def peel_painting_stage_vlm(
             "preserving all underlying subject layout and bare toned ground.\n\n"
         )
 
+    brief_peel_block = _format_brief_for_peel(strategy_brief, target_stage_index)
     full_prompt = (
         "You are digitally stepping this real oil painting BACKWARDS by one studio painting stage.\n"
         "STRICT SUBTRACTIVE SIMPLIFICATION & ANTI-HALLUCINATION RULES (NON-NEGOTIABLE):\n"
@@ -1752,6 +2093,7 @@ def peel_painting_stage_vlm(
         "brushwork, and visible woven linen canvas texture (NEVER flat vector shapes, gouache cutouts, or "
         "cartoon poster-paint polygons).\n"
         "- Do NOT crop, zoom, pan, re-frame, add borders, or invent new objects.\n\n"
+        f"{brief_peel_block}"
         f"{stage_depth_rule}"
         "SURGICAL LAYER REMOVAL INSTRUCTION:\n"
         f"{reverse_peel_prompt.strip()}"
@@ -1858,6 +2200,36 @@ def get_demo_layer_plan() -> dict[str, Any]:
                 "Breathing patches of warm buff imprimatura remain visible along the right-hand shrubbery, "
                 "between terrace chimneys, and at the lower curb edges."
             ),
+        },
+        "strategy_brief_json": {
+            "genre": "streetscape",
+            "subject_summary": (
+                "Plein-air oil painting of a sunlit pink stucco London terrace streetscape with bare winter "
+                "trees, wrought-iron railings, lampposts, a walking figure, and cool blue-violet road shadows."
+            ),
+            "painting_style": "Loose British impressionist plein-air oil over warm raw-sienna toned linen.",
+            "integral_elements_keep_intact": [
+                "Receding pink stucco terrace roofline, left brick facade, and street perspective",
+                "Continuous cool grey-blue winter sky and violet-grey road base planes",
+                "Warm #C99A6E bare linen ground breathing through the right shrubbery and lower curb",
+            ],
+            "true_thin_overlays": [
+                "Bare dark winter twigs and tree branches crossing the sky and pink walls",
+                "Dark street lampposts, wrought-iron railings, pedestrian figure, and white window muntins",
+            ],
+            "bare_ground_strategy": "Keep warm raw-sienna imprimatura visible along the right-hand shrubbery and edges.",
+            "stage_strategy_rules": {
+                "stage_2_blockin": "Sweep unbroken sky, pink terrace, brick facade, and road washes behind all future ironwork and twigs.",
+                "stage_3_planes": "Establish turquoise foreground trunks, dry-brushed evergreen shrubbery over bare linen, and recessed dark window openings.",
+                "stage_4_modeling": "Refine sunlit warm terrace glow and foliage texture before linear over-strokes.",
+                "stage_5_details": "Pull dark lampposts, bare winter twigs, wrought-iron railings, and crisp white window muntins on top once touch-dry.",
+                "stage_6_accents": "Add final sunset road rays and bright window sparks.",
+            },
+            "peel_do_not_invent": [
+                "Do NOT turn organic oil brushwork into flat cartoon polygons",
+                "Do NOT overpaint persistent bare raw-sienna linen on the right",
+                "Do NOT shift terrace rooflines or street perspective",
+            ],
         },
         "stages_json": [
             {

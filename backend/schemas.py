@@ -162,6 +162,7 @@ class LayerPlanUpdateRequest(BaseModel):
     quality_tier: str | None = Field(default=None, pattern=r"^(standard|pro)$")
     artist_summary: str | None = Field(default=None, max_length=2000)
     ground_json: GroundSchema | None = None
+    strategy_brief_json: dict[str, Any] | None = None
     stages_json: list[PaintingStageSchema] | None = None
 
 
@@ -181,6 +182,7 @@ class PaintingLayerPlanOut(BaseModel):
     status: str
     artist_summary: str
     ground_json: dict[str, Any]
+    strategy_brief_json: dict[str, Any] | None = None
     stages_json: list[dict[str, Any]]
     error_message: str | None = None
     is_demo: bool = False

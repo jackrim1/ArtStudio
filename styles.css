@@ -5173,6 +5173,53 @@ kbd {
   overflow-wrap: anywhere;
 }
 
+.ls-brief-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border-soft);
+}
+
+.ls-brief-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ls-brief-subject {
+  margin: 0;
+  line-height: 1.4;
+  color: var(--text);
+}
+
+.ls-brief-lists {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  line-height: 1.38;
+  overflow-wrap: anywhere;
+}
+
+.ls-brief-lists strong {
+  color: var(--text);
+}
+
+.ls-brief-edit-fold {
+  margin-bottom: 4px;
+}
+
+.ls-brief-edit-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 .ls-empty-card {
   max-width: 480px;
   padding: 24px 22px;

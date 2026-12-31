@@ -149,6 +149,7 @@ class PaintingLayerPlan(Base):
     status: Mapped[str] = mapped_column(String(32), default="planned", index=True, nullable=False)
     artist_summary: Mapped[str] = mapped_column(String(2000), default="", nullable=False)
     ground_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    strategy_brief_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True, default=None)
     stages_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list, nullable=False)
     error_message: Mapped[str | None] = mapped_column(String(500), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)

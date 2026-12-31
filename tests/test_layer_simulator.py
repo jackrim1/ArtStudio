@@ -882,3 +882,187 @@ def test_analyze_stream_resume_cancel_reaper_and_observability(test_env, monkeyp
     assert "artstudio_gemini_calls_total" in metrics_body
     assert "artstudio_layer_sim_active_jobs" in metrics_body
 
+
+def test_phase0_strategy_brief_flows_through_planner_peel_and_api(test_env, monkeypatch):
+    from backend.layer_simulator_engine import analyze_painting_brief_vlm
+
+    painting = _make_synthetic_painting(220, 170)
+    seen_prompts: list[str] = []
+    progress_events: list[dict[str, Any]] = []
+
+    portrait_brief_payload = {
+        "genre": "portrait",
+        "subject_summary": "Oil portrait of an older clean-shaven man resting his cheek on his right hand.",
+        "painting_style": "Painterly representational oil on toned linen.",
+        "integral_elements_keep_intact": [
+            "Right hand resting against his cheek",
+            "Clean-shaven jaw and gentle expression",
+        ],
+        "true_thin_overlays": [],
+        "bare_ground_strategy": "Keep warm ground subtle in shadow edges.",
+        "stage_strategy_rules": {
+            "stage_2_blockin": "Big quiet masses for head, hand, shirt, lamp, and shelves.",
+            "stage_3_planes": "Major lit vs shadow planes across face, hand, and shirt.",
+            "stage_4_modeling": "Soft cheek, nose, collar, and bookshelf colour modeling.",
+            "stage_5_details": "Crisp eyes, hair wisps, and shirt seams without removing hand.",
+            "stage_6_accents": "Rosy cheek flushes and bright nose/collar highlights.",
+        },
+        "peel_do_not_invent": [
+            "Do NOT invent grey stubble or facial hair",
+            "Do NOT remove his right hand or leave an empty cuff",
+        ],
+    }
+
+    def two_step_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        text = body["contents"][0]["parts"][0]["text"]
+        seen_prompts.append(text)
+        if len(seen_prompts) == 1:
+            return httpx.Response(
+                200,
+                json={"candidates": [{"content": {"parts": [{"text": json.dumps(portrait_brief_payload)}]}}]},
+            )
+        plan_json = {
+            "artist_summary": "Portrait simplified strictly subtractively.",
+            "ground": {"name": "Warm Buff", "hex": "#C99A6E", "visible_evidence": "Shadow edges"},
+            "stages": [{"stage_index": i, "title": f"Stage {i} · Portrait Step"} for i in range(7)],
+        }
+        return httpx.Response(
+            200,
+            json={"candidates": [{"content": {"parts": [{"text": json.dumps(plan_json)}]}}]},
+        )
+
+    # Full Phase 0 -> Phase 1 flow with mock transport
+    plan_res = analyze_painting_layers_vlm(
+        painting,
+        api_key="test-key",
+        target_stages=7,
+        run_pre_brief=True,
+        transport=httpx.MockTransport(two_step_handler),
+        on_progress=progress_events.append,
+    )
+    assert len(seen_prompts) == 2
+    assert "integral_elements_keep_intact" in seen_prompts[0]
+    assert "PRE-ANALYSED VISUAL STRATEGY BRIEF" in seen_prompts[1]
+    assert "Detected Genre: portrait" in seen_prompts[1]
+    assert "Right hand resting against his cheek" in seen_prompts[1]
+    assert "Do NOT invent grey stubble or facial hair" in seen_prompts[1]
+    assert "NONE (this painting has NO separate thin linear overlays" in seen_prompts[1]
+    assert any(ev.get("event") == "brief_ready" for ev in progress_events)
+    assert plan_res["strategy_brief"]["genre"] == "portrait"
+
+    # Direct Phase 0 standalone call works
+    brief_direct = analyze_painting_brief_vlm(
+        painting,
+        api_key="test-key",
+        transport=httpx.MockTransport(
+            lambda _req: httpx.Response(
+                200,
+                json={"candidates": [{"content": {"parts": [{"text": json.dumps(portrait_brief_payload)}]}}]},
+            )
+        ),
+    )
+    assert brief_direct["genre"] == "portrait"
+    assert brief_direct["true_thin_overlays"] == []
+
+    # Phase 2 injects portrait brief (no overlays to delete) vs streetscape brief (explicit thin overlays)
+    peel_prompts: list[str] = []
+
+    def peel_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        peel_prompts.append(body["contents"][0]["parts"][0]["text"])
+        padded, _ = pad_to_native_aspect(painting)
+        b64 = base64.b64encode(_rgb_to_jpeg_bytes(padded)).decode("ascii")
+        return httpx.Response(
+            200,
+            json={"candidates": [{"content": {"parts": [{"inlineData": {"mimeType": "image/jpeg", "data": b64}}]}}]},
+        )
+
+    peel_painting_stage_vlm(
+        painting,
+        "Strip crisp eye and collar details.",
+        api_key="test-key",
+        target_stage_index=4,
+        total_stages=7,
+        strategy_brief=plan_res["strategy_brief"],
+        transport=httpx.MockTransport(peel_handler),
+    )
+    assert "PAINTING-SPECIFIC RULES" in peel_prompts[0]
+    assert "Right hand resting against his cheek" in peel_prompts[0]
+    assert "Do NOT invent grey stubble or facial hair" in peel_prompts[0]
+    assert "NO SEPARATE OVERLAPPING OBJECTS TO DELETE" in peel_prompts[0]
+
+    streetscape_brief = {
+        **portrait_brief_payload,
+        "genre": "streetscape",
+        "true_thin_overlays": ["Bare winter twigs across the sky", "Wrought-iron railings"],
+    }
+    peel_painting_stage_vlm(
+        painting,
+        "Remove bare winter twigs and railings.",
+        api_key="test-key",
+        target_stage_index=4,
+        total_stages=7,
+        strategy_brief=streetscape_brief,
+        transport=httpx.MockTransport(peel_handler),
+    )
+    assert "TRUE THIN OVERLAYS TO REMOVE ON THIS STEP" in peel_prompts[1]
+    assert "Bare winter twigs across the sky" in peel_prompts[1]
+
+    # API lifecycle persists strategy_brief_json, allows PUT edits, and forwards brief to Phase 2 peel
+    app = test_env["app"]
+    client = test_env["client"]
+    settings = test_env["settings"]
+    user = make_user(test_env["Session"], "sub-ls-brief", "brief-ls@example.com", "Strategist")
+    app.dependency_overrides[get_current_user] = lambda: user
+
+    up = client.post(
+        "/api/uploads/photo",
+        files={"file": ("portrait.jpg", _rgb_to_jpeg_bytes(painting), "image/jpeg")},
+    )
+    art = client.post("/api/artworks", json={"title": "Portrait Study", "image_path": up.json()["path"]})
+    settings.gemini_api_key = "fake-key"
+
+    import backend.routes.layer_plans as lp_routes
+
+    def fake_analyze_with_brief(rgb, **kwargs):
+        raw = {
+            "artist_summary": "Portrait strategy.",
+            "ground": {"name": "Warm Buff", "hex": "#C99A6E", "visible_evidence": "Edges"},
+            "stages": [{"stage_index": i, "title": f"Stage {i} · Step"} for i in range(4)],
+        }
+        norm = normalize_plan_payload(raw, target_stages=4)
+        norm["strategy_brief"] = portrait_brief_payload
+        return norm
+
+    received_briefs: list[Any] = []
+
+    def fake_peel_capture(source_rgb, prompt, **kwargs):
+        received_briefs.append(kwargs.get("strategy_brief"))
+        return source_rgb.copy(), {"aspect_ratio": "4:3", "alignment": {"applied": True, "dx": 0.0, "dy": 0.0}}
+
+    monkeypatch.setattr(lp_routes, "analyze_painting_layers_vlm", fake_analyze_with_brief)
+    monkeypatch.setattr(lp_routes, "peel_painting_stage_vlm", fake_peel_capture)
+
+    created = client.post(
+        f"/api/artworks/{art.json()['id']}/layer-plans/analyze",
+        json={"quality_tier": "standard", "target_stages": 4},
+    )
+    assert created.status_code == 201
+    p_data = created.json()
+    assert p_data["strategy_brief_json"]["genre"] == "portrait"
+
+    # Artist adds a custom guardrail via PUT before rendering
+    edited_brief = dict(p_data["strategy_brief_json"])
+    edited_brief["peel_do_not_invent"] = [*edited_brief["peel_do_not_invent"], "Keep glasses untouched"]
+    upd = client.put(f"/api/layer-plans/{p_data['id']}", json={"strategy_brief_json": edited_brief})
+    assert upd.status_code == 200
+    assert "Keep glasses untouched" in upd.json()["strategy_brief_json"]["peel_do_not_invent"]
+
+    # Render forwards the edited brief to peel_painting_stage_vlm
+    r_res = client.post(f"/api/layer-plans/{p_data['id']}/render-stream")
+    assert r_res.status_code == 200
+    assert len(received_briefs) == 1
+    assert "Keep glasses untouched" in received_briefs[0]["peel_do_not_invent"]
+
+

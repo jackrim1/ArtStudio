@@ -28,6 +28,7 @@ from backend.layer_simulator_engine import (
     build_stage1_underdrawing_and_lines,
     cap_working_resolution,
     get_demo_layer_plan,
+    normalize_strategy_brief,
     peel_painting_stage_vlm,
     render_toned_linen_ground,
 )
@@ -204,6 +205,7 @@ def _serialize_plan(plan: PaintingLayerPlan) -> PaintingLayerPlanOut:
         status=plan.status,
         artist_summary=plan.artist_summary,
         ground_json=plan.ground_json or {},
+        strategy_brief_json=plan.strategy_brief_json,
         stages_json=stages,
         error_message=plan.error_message,
         is_demo=False,
@@ -259,6 +261,9 @@ def _persist_analyzed_plan(
     stages[0]["image_path"] = ground_path
     stages[-1]["image_path"] = artwork_image_path
 
+    raw_brief = result.get("strategy_brief")
+    brief_clean = normalize_strategy_brief(raw_brief) if isinstance(raw_brief, dict) and raw_brief else None
+
     plan = PaintingLayerPlan(
         user_id=user_id,
         artwork_id=artwork_id,
@@ -267,6 +272,7 @@ def _persist_analyzed_plan(
         status="planned",
         artist_summary=result["artist_summary"],
         ground_json=result["ground"],
+        strategy_brief_json=brief_clean,
         stages_json=stages,
     )
     db.add(plan)
@@ -447,8 +453,8 @@ async def analyze_artwork_layers_stream(
                 _emit(
                     {
                         "event": "analyzing",
-                        "label": f"Analysing painting brushwork ({effective_target_stages} stages)…",
-                        "progress_pct": 18,
+                        "label": "Starting visual painting inspection…",
+                        "progress_pct": 10,
                     }
                 )
                 result = analyze_painting_layers_vlm(
@@ -577,6 +583,8 @@ def update_layer_plan(
         plan.artist_summary = payload.artist_summary.strip()
     if payload.ground_json is not None:
         plan.ground_json = payload.ground_json.model_dump()
+    if payload.strategy_brief_json is not None:
+        plan.strategy_brief_json = normalize_strategy_brief(payload.strategy_brief_json)
 
     old_stages = list(plan.stages_json or [])
     stages = [dict(s) for s in old_stages]
@@ -638,6 +646,7 @@ def _start_reverse_peel_job(
     req_id = ctx_request_id.get()
     session_factory = _make_session_factory(db)
     ground_hex = (plan.ground_json or {}).get("hex", "#C99A6E")
+    strategy_brief = dict(plan.strategy_brief_json) if isinstance(plan.strategy_brief_json, dict) else None
     image_model = _pick_image_model(plan.quality_tier, settings)
     artwork_image_path = plan.artwork.image_path
 
@@ -789,6 +798,7 @@ def _start_reverse_peel_job(
                     target_stage_index=target_idx,
                     total_stages=len(stages),
                     finished_rgb=finished_rgb,
+                    strategy_brief=strategy_brief,
                     cancel_event=job.cancel_event,
                     on_progress=job.publish,
                 )
@@ -1029,6 +1039,7 @@ def repeel_layer_stage(
                 target_stage_index=target_idx,
                 total_stages=len(stages),
                 finished_rgb=finished_rgb,
+                strategy_brief=plan.strategy_brief_json if isinstance(plan.strategy_brief_json, dict) else None,
             )
             old_path = stages[target_idx].get("image_path")
             stages[target_idx]["image_path"] = _save_stage_jpeg(peeled_rgb, user.id, settings)

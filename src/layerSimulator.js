@@ -166,6 +166,11 @@ export function createLayerSimulatorController({
     groundName: document.getElementById('ls-ground-name'),
     groundEvidence: document.getElementById('ls-ground-evidence'),
     btnMixGround: document.getElementById('ls-btn-mix-ground'),
+    briefCard: document.getElementById('ls-brief-card'),
+    briefGenre: document.getElementById('ls-brief-genre'),
+    briefOverlaysPill: document.getElementById('ls-brief-overlays-pill'),
+    briefSubject: document.getElementById('ls-brief-subject'),
+    briefLists: document.getElementById('ls-brief-lists'),
 
     studioPane: document.getElementById('ls-studio-pane'),
     stageBadges: document.getElementById('ls-stage-badges'),
@@ -184,6 +189,11 @@ export function createLayerSimulatorController({
 
     plannerPane: document.getElementById('ls-planner-pane'),
     planTier: document.getElementById('ls-plan-tier'),
+    briefEditFold: document.getElementById('ls-brief-edit-fold'),
+    briefEditMeta: document.getElementById('ls-brief-edit-meta'),
+    editBriefKeep: document.getElementById('ls-edit-brief-keep'),
+    editBriefOverlays: document.getElementById('ls-edit-brief-overlays'),
+    editBriefForbid: document.getElementById('ls-edit-brief-forbid'),
     planStagesList: document.getElementById('ls-plan-stages-list'),
     btnAddStage: document.getElementById('ls-btn-add-stage'),
     btnSavePlan: document.getElementById('ls-btn-save-plan'),
@@ -436,6 +446,35 @@ export function createLayerSimulatorController({
     dom.groundChip.style.background = gHex;
     dom.groundName.textContent = `${g.name || 'Toned Ground'} (${gHex.toUpperCase()})`;
     dom.groundEvidence.textContent = g.visible_evidence || '';
+
+    const brief = plan.strategy_brief_json;
+    if (brief && typeof brief === 'object' && dom.briefCard) {
+      dom.briefCard.classList.remove('hidden');
+      const genreLabel = String(brief.genre || 'painting')
+        .replace(/_/g, ' ')
+        .replace(/\b\w/g, (c) => c.toUpperCase());
+      dom.briefGenre.textContent = genreLabel;
+      const overlays = Array.isArray(brief.true_thin_overlays) ? brief.true_thin_overlays : [];
+      dom.briefOverlaysPill.textContent = overlays.length
+        ? `${overlays.length} thin overlay${overlays.length === 1 ? '' : 's'}`
+        : 'Pure detail simplification';
+      dom.briefSubject.textContent = brief.subject_summary || '';
+      const keep = Array.isArray(brief.integral_elements_keep_intact) ? brief.integral_elements_keep_intact : [];
+      const forbid = Array.isArray(brief.peel_do_not_invent) ? brief.peel_do_not_invent : [];
+      const sections = [];
+      if (keep.length) {
+        sections.push(`<div><strong>Keep intact:</strong> ${esc(keep.join(' · '))}</div>`);
+      }
+      if (overlays.length) {
+        sections.push(`<div><strong>Strip on S5:</strong> ${esc(overlays.join(' · '))}</div>`);
+      }
+      if (forbid.length) {
+        sections.push(`<div><strong>Guardrails:</strong> ${esc(forbid.join(' · '))}</div>`);
+      }
+      dom.briefLists.innerHTML = sections.join('');
+    } else {
+      dom.briefCard?.classList.add('hidden');
+    }
   }
 
   function updateThumbImage(card, st) {
@@ -609,6 +648,22 @@ export function createLayerSimulatorController({
     dom.btnSavePlan.textContent = plan.is_demo ? 'Apply Edits (Session)' : 'Save Plan Edits';
     dom.btnReanalyze.textContent = plan.is_demo ? 'Plan My Artwork' : 'New AI Plan';
     syncTierButtons();
+
+    const brief = plan.strategy_brief_json;
+    if (brief && typeof brief === 'object' && dom.briefEditFold) {
+      dom.briefEditFold.classList.remove('hidden');
+      const keep = Array.isArray(brief.integral_elements_keep_intact) ? brief.integral_elements_keep_intact : [];
+      const overlays = Array.isArray(brief.true_thin_overlays) ? brief.true_thin_overlays : [];
+      const forbid = Array.isArray(brief.peel_do_not_invent) ? brief.peel_do_not_invent : [];
+      if (dom.briefEditMeta) {
+        dom.briefEditMeta.textContent = `${String(brief.genre || 'painting').replace(/_/g, ' ')} · ${keep.length} keep · ${forbid.length} guardrails`;
+      }
+      if (dom.editBriefKeep) dom.editBriefKeep.value = keep.join('\n');
+      if (dom.editBriefOverlays) dom.editBriefOverlays.value = overlays.join('\n');
+      if (dom.editBriefForbid) dom.editBriefForbid.value = forbid.join('\n');
+    } else {
+      dom.briefEditFold?.classList.add('hidden');
+    }
 
     const hasUnderdrawing = stages[1]?.technique === 'underdrawing_wash';
     const peelMinIdx = hasUnderdrawing ? 3 : 2;
@@ -1014,6 +1069,19 @@ export function createLayerSimulatorController({
               sub: 'Waiting on Gemini Vision…',
               canCancel: true,
             });
+          } else if (ev.event === 'brief_ready') {
+            const b = ev.brief || {};
+            const gLbl = String(b.genre || 'painting').replace(/_/g, ' ');
+            const ovCnt = Array.isArray(b.true_thin_overlays) ? b.true_thin_overlays.length : 0;
+            const guardCnt = Array.isArray(b.peel_do_not_invent) ? b.peel_do_not_invent.length : 0;
+            const bMs = ev.meta?.elapsed_ms ? ` (${(ev.meta.elapsed_ms / 1000).toFixed(1)}s)` : '';
+            setBusy(true, ev.label || 'Step 2/2: Building 7-stage plan…', ev.progress_pct || 48, {
+              sub: `Detected ${gLbl} · ${ovCnt} thin overlays · ${guardCnt} guardrails`,
+              canCancel: true,
+            });
+            recordDiag(`Phase 0 brief ready: ${gLbl} (${ovCnt} overlays, ${guardCnt} guardrails)${bMs}`, {
+              requestId: ev.request_id,
+            });
           } else if (ev.event === 'retrying') {
             setBusy(true, ev.label || 'Retrying Gemini analysis…', 30, {
               sub: `Retry attempt ${ev.attempt}/${ev.max_attempts}`,
@@ -1080,6 +1148,7 @@ export function createLayerSimulatorController({
         quality_tier: qualityTier,
         artist_summary: plan.artist_summary,
         ground_json: plan.ground_json,
+        strategy_brief_json: plan.strategy_brief_json || undefined,
         stages_json: plan.stages_json,
       });
       diffFieldCache = null;
@@ -1395,6 +1464,25 @@ export function createLayerSimulatorController({
     } catch {
       setStatus('Select and copy the log text manually.', 'info');
     }
+  });
+
+  const parseLines = (text) =>
+    String(text || '')
+      .split('\n')
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+  dom.editBriefKeep?.addEventListener('input', (e) => {
+    if (!plan?.strategy_brief_json) return;
+    plan.strategy_brief_json.integral_elements_keep_intact = parseLines(e.target.value);
+  });
+  dom.editBriefOverlays?.addEventListener('input', (e) => {
+    if (!plan?.strategy_brief_json) return;
+    plan.strategy_brief_json.true_thin_overlays = parseLines(e.target.value);
+  });
+  dom.editBriefForbid?.addEventListener('input', (e) => {
+    if (!plan?.strategy_brief_json) return;
+    plan.strategy_brief_json.peel_do_not_invent = parseLines(e.target.value);
   });
 
   dom.btnMixGround?.addEventListener('click', () => {
