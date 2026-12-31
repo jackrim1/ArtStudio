@@ -1,18 +1,27 @@
 /**
- * Detailed CAD-grade Three.js Orthographic Isometric 3D Model of the 6-Channel Oil Paint Mixer.
+ * High-Definition 1:1 mm Three.js Orthographic CAD Model & Plunger-Drive Lab
+ * for the v1 6-Channel Linear Oil Paint Colour Mixer (artstudio.cloud).
  *
- * Designed as the live visual accompaniment to the Virtual Shed Bench, supporting:
- *  - Auto-fit orthographic framing (never clips on any viewport or aspect ratio) + drag orbit & zoom
- *  - True-scale 3D parts: grooved 2020 T-slot extrusions + L-brackets, 6 NEMA 17 steppers,
- *    5x8 mm red-spider plum couplers, F8-16M thrust bearing sandwiches with visible steel balls,
- *    helical TR8x2 leadscrews + brass flange nuts, LM8UU bearings, sculpted PETG Blocks 1-3,
- *    graduated translucent Luer-Lock syringes with live oil-paint levels & cruciform plungers,
- *    conical 14G tips + animated twist-on red sealing caps, glossy 3D paint mounds on the
- *    4-6 mm waiting palette tray, digital 0.01 g pocket scale with live LCD, BIGTREETECH Manta M8P
- *    + 6 finned blue TMC2209s + CB1 heatsink + external Wi-Fi whip antenna, STOP6 arm button,
- *    and sealed 24V 5A UK power brick + barrel-to-screw adapter.
- *  - Synchronized Bench Step-Through mode, 7-step Exploded Assembly Guide, Troubleshooting
- *    error spotlighting directly on physical parts, and click-to-inspect part raycasting.
+ * Key real-world mechanical geometry solved in 1 unit = 1 mm coordinates:
+ *  - True dual-plane cassette (ZERO leadscrew-through-syringe collision!):
+ *      * Rear actuator plane z = 0.0 mm: twin 8x250 mm chrome rods (x = +-21 mm)
+ *        + single-start TR8x2 x 250 mm leadscrew (x = 0, y = 95..345 mm)
+ *      * Front syringe plane z = +26.0 mm: 4.0 mm solid PETG web separating the
+ *        D22 brass flange nut (z <= +11) from the 20 mL plunger thumb pad (z >= +15)
+ *  - Stepped-down +12 mm rear drive bridge on PETG Block 2 keeps LM8UU bearings
+ *    4.0 mm clear above Block 3 at 0% empty AND brass nut flange 4.0 mm clear below
+ *    Block 1's lower lock collar at 100% full (CH1 20 mL 68 mm stroke & CH2-6 10 mL 60.6 mm).
+ *  - Top-mounted machined brass TR8x2 T-flange nut puts 172 N extrusion load into pure
+ *    PETG face compression while 4x M3 bolts into captive underside hex nuts handle retraction.
+ *  - Bi-directional captive plunger thumb-flange pocket: solid upper thrust ceiling,
+ *    lower U-fork retraction shelf with +-cruciform rib keyways, teal snap-in 10 mL
+ *    step-reducer collar (CH2-6), and 110 deg hinged quick-release front keeper gate.
+ *  - Block 3 (y = 168..188 mm) clamps the TRUE top oval barrel finger-flanges in a
+ *    3.0 mm horizontal slot; Lower Nose Guide (y = 108..120 mm) stabilizes the lower
+ *    barrel and houses a POM radial tail-bushing preventing screw whip.
+ *  - Exact kinematic lockstep: 1.00 full turn (360 deg) of NEMA 17 D-shaft, 3-jaw
+ *    5x8 mm plum coupler, lock-collar grub screws, and TR8x2 screw = 2.00 mm travel
+ *    (F8-16M thrust bearing ball cages orbit at 0.5x shaft speed).
  */
 
 import * as THREE from '../assets/vendor/three.module.min.js';
@@ -37,42 +46,140 @@ export const BENCH_PROCESS_STAGES = [
   {
     id: 'priming',
     label: 'Phase 1: Prime (+0.8 mm)',
-    camera: 'cassette',
-    focusParts: ['motor', 'coupler', 'thrust', 'leadscrew', 'rods'],
-    summary: 'The NEMA 17 spins the red-spider plum jaw coupler and TR8×2 leadscrew to recover prior retraction distance and pressurize the paste to yield stress.',
-    mechanical: 'Up to 200 N of reaction load flows through the F8-16M thrust bearing sandwich into PETG Block 1 and the twin 8 mm steel rods—keeping 0 N axial force off the stepper shaft.',
+    camera: 'thrust',
+    focusParts: ['motor', 'coupler', 'thrust', 'leadscrew', 'brass_nut', 'rods'],
+    summary: 'The NEMA 17 turns +144° (+0.40 rev) driving the 3-jaw red-spider plum coupler and TR8×2 leadscrew to recover prior retraction distance and pressurize the paste to yield stress.',
+    mechanical: 'Up to 172 N of reaction load flows through the dual F8-16M thrust bearing sandwich into PETG Block 1 and the twin 8 mm steel rods — keeping 0 N axial force off the stepper shaft.',
   },
   {
     id: 'extruding',
     label: 'Phase 2: Metered Extrude',
-    camera: 'cassette',
-    focusParts: ['carriage', 'lm8uu', 'syringe', 'nozzle'],
-    summary: 'Guided by two LM8UU linear bearings, the carriage drives the plunger down while thick oil paint extrudes through the 14G (1.6 mm) conical plastic tip onto the 4–6 mm waiting palette tray.',
-    mechanical: 'Conical tips reduce paste extrusion pressure 5–10× vs blunt needles, and the 4–6 mm tray clearance lets even 0.02 mL ribbons touch down cleanly without manual wiping.',
+    camera: 'plunger',
+    focusParts: ['carriage', 'brass_nut', 'lm8uu', 'plunger_head', 'syringe', 'nozzle'],
+    summary: 'Guided by two LM8UU linear bearings, the stepped Block 2 carriage pushes the plunger thumb-pad straight down while thick oil paint extrudes through the 14G/12G conical tip.',
+    mechanical: 'The top-mounted brass TR8×2 T-flange nut drives downward extrusion in pure PETG face compression; twin LM8UU sleeves absorb the 4.47 N·m offset pitching moment so zero side-load tilts the rubber piston.',
   },
   {
     id: 'dwelling',
     label: 'Phase 3: Dwell (450 ms)',
-    camera: 'cassette',
-    focusParts: ['syringe', 'nozzle'],
-    summary: 'The leadscrew pauses for 450 ms while barrel compliance and shear-thinning paste pressure equalize across the tapered nozzle.',
+    camera: 'nozzle',
+    focusParts: ['syringe', 'nozzle', 'nose_guide'],
+    summary: 'The leadscrew pauses for 450 ms while barrel compliance and shear-thinning paste pressure equalize across the tapered conical nozzle.',
     mechanical: 'Prevents slight under-dosing on stiff artist paints like Titanium White (PW6) and Raw Umber.',
   },
   {
     id: 'retracting',
     label: 'Phase 4: Anti-Ooze Retract (−0.8 mm)',
-    camera: 'cassette',
-    focusParts: ['leadscrew', 'carriage', 'cradle', 'nozzle'],
-    summary: 'The TR8×2 screw reverses sharply. The captive thumb-flange clip pulls the plunger upward while Block 3 locks the barrel collar—cutting off drool immediately (< 2 mg).',
-    mechanical: 'Because single-start TR8×2 (Lead 2 mm) is mechanically self-locking, the driver cuts power without pressurized oil paint back-driving the screw.',
+    camera: 'plunger',
+    focusParts: ['leadscrew', 'brass_nut', 'carriage', 'plunger_latch', 'plunger_head', 'cradle', 'nozzle'],
+    summary: 'The TR8×2 screw reverses −144° sharply. Block 2’s lower U-fork pulls the plunger thumb-pad upward while Block 3 locks the top barrel finger-flanges — cutting off drool immediately (< 2 mg).',
+    mechanical: 'Because single-start TR8×2 (Lead 2 mm) is self-locking, the driver cuts power without pressurized oil paint back-driving the screw.',
   },
   {
     id: 'waiting',
     label: 'Waiting on Palette',
     camera: 'whole',
     focusParts: ['tray', 'stop6', 'antenna'],
-    summary: 'Measured paint mounds sit cleanly spaced 62 mm apart on the neutral grey tray. The shed agent sleeps so artstudio.cloud scales to zero until you collect the palette.',
+    summary: 'Measured paint mounds sit cleanly spaced 65 mm apart on the neutral grey tray (z = +26 mm). The shed agent sleeps so artstudio.cloud scales to zero until you collect the palette.',
     mechanical: 'Slide the waiting tray out when you arrive in the shed and blend the pre-measured piles with a palette knife.',
+  },
+];
+
+export const V1_PLUNGER_CYCLE_STAGES = [
+  {
+    id: 'prime',
+    num: 1,
+    duration: 1.6,
+    label: 'Prime (+0.8 mm / +144°)',
+    summary: 'Screw turns +144° (+0.40 rev) to recover prior retraction and re-pressurize Titanium White above its yield stress.',
+    mechanical: 'Notice the coupler jaws, lock-collar grub screws, and screw helix turn strictly together (+144° = +0.80 mm), while F8-16M balls orbit at half speed (+72°).',
+  },
+  {
+    id: 'extrude',
+    num: 2,
+    duration: 2.6,
+    label: 'Extrude (+2.4 mm / +1.20 rev)',
+    summary: 'Stepped Block 2 presses directly on top of the circular plunger thumb-pad through the solid PETG upper thrust ceiling.',
+    mechanical: '172 N pushes through the top-mounted brass T-flange nut in face compression; 4.47 N·m moment is carried by the twin 24 mm LM8UU bearings on the 8 mm steel rods.',
+  },
+  {
+    id: 'dwell',
+    num: 3,
+    duration: 1.2,
+    label: 'Viscous Dwell (450 ms)',
+    summary: 'Leadscrew holds rock-steady so elastic barrel stretch and tapered-tip paste flow equalize cleanly.',
+    mechanical: 'Zero axial creep because single-start TR8×2 (Lead 2 mm) is mechanically self-locking.',
+  },
+  {
+    id: 'retract',
+    num: 4,
+    duration: 1.8,
+    label: 'Anti-Ooze Retract (−0.8 mm / −144°)',
+    summary: 'Motor reverses −144° cleanly. Compare captive lock (0.08 mm gap) vs. "Test 1.2 mm Latch Slop"!',
+    mechanical: 'With 0.08 mm lock, plunger pulls up immediately for zero drool. With 1.2 mm slop, the carriage lifts +0.80 mm while the plunger stays stuck — leaving residual ooze at the tip.',
+  },
+];
+
+export const V1_DESIGN_CHECKS = [
+  {
+    id: 'offset_moment',
+    title: '1. Offset Dual-Plane Screw (26 mm) & 4.47 N·m Moment',
+    severity: 'warn',
+    camera: 'plunger',
+    highlight: ['leadscrew', 'brass_nut', 'lm8uu', 'carriage'],
+    demoHint: null,
+    problem: 'Placing the TR8×2 screw coaxially above the syringe center collides straight through the plunger thumb-pad, cruciform stem, and paint barrel. Offsetting the syringe +26 mm forward introduces a 172 N × 26 mm = 4.47 N·m pitching moment.',
+    fix: 'Rear drive plane sits at z = 0 (rods x = ±21 mm, screw x = 0) and front syringe plane sits at z = +26 mm with a 4.0 mm solid PETG web. Twin 24 mm LM8UU bearings with rubber dust seals react the 4.47 N·m moment cleanly so zero tilt hits the rubber piston.',
+  },
+  {
+    id: 'captive_retract',
+    title: '2. Bi-Directional Thumb-Flange Lock (< 0.10 mm Slop)',
+    severity: 'warn',
+    camera: 'plunger',
+    highlight: ['carriage', 'plunger_latch', 'plunger_head', 'brass_nut'],
+    demoHint: 'cycle',
+    problem: 'Any gap > 0.3 mm inside the plunger clamp swallows the −0.8 mm anti-ooze retraction move! The carriage rises, but pressurized oil paint keeps the plunger stationary and drools onto the waiting palette.',
+    fix: 'Block 2 encloses the thumb disc between a solid upper thrust ceiling and a lower U-fork shelf with 0.08 mm nominal play. Toggle "Test 1.2 mm Latch Slop" while running the 4-Phase Cycle to watch the plunger lag behind and ooze!',
+  },
+  {
+    id: 'cruciform_swap',
+    title: '3. Cruciform (+) Keyway, 110° Gate & 10 mL Reducer',
+    severity: 'info',
+    camera: 'plunger',
+    highlight: ['plunger_latch', 'reducer_10ml', 'plunger_head', 'cradle'],
+    demoHint: 'latches',
+    problem: 'A round U-slot can let the plunger twist slightly or slip forward during retraction, and 10 mL syringes (D17.2 mm thumb pad) rattle loosely inside a 20 mL pocket (D22.0 mm).',
+    fix: 'Transverse +-cruciform rib keyways in the lower U-fork hold the shaft anti-rotation. An amber-accented front keeper gate pivots 110° on an M3 shoulder bolt for < 10 s front-out swaps, and CH2–CH6 snap in a teal 10 mL step-reducer collar.',
+  },
+  {
+    id: 'nut_and_thrust',
+    title: '4. Top-Compression Brass Nut & 0 N Motor Shaft Load',
+    severity: 'info',
+    camera: 'thrust',
+    highlight: ['coupler', 'thrust', 'topblock', 'brass_nut'],
+    demoHint: null,
+    problem: 'Bolting a TR8×2 flange nut on the underside of PETG puts 172 N extrusion thrust into pulling 4 small M3 threads out of plastic; letting screw thrust reach the NEMA 17 destroys its ~15 N internal motor bearings.',
+    fix: 'Brass T-flange sits FLUSH on TOP of Block 2’s rear deck (pure face compression!) with 4× M3 bolts into captive underside hex nuts. Dual F8-16M axial thrust bearings + 8 mm lock collars trap 100% of load inside Block 1 and the twin rods (0 N on motor shaft).',
+  },
+  {
+    id: 'barrel_support',
+    title: '5. Top Barrel Flange Slot & Lower Nose/Screw Guide',
+    severity: 'info',
+    camera: 'nozzle',
+    highlight: ['cradle', 'nose_guide', 'syringe', 'nozzle'],
+    demoHint: null,
+    problem: 'Real Luer-Lock syringes have their finger-flanges at the TOP of the barrel (y = 181 mm), not near the nozzle tip. Leaving a 250 mm TR8×2 screw unsupported at the bottom allows radial whip and binding.',
+    fix: 'Block 3 (y = 168..188 mm) traps the top oval barrel flange in a 3.0 mm horizontal slot with a hinged front latch. The Lower Nose Guide (y = 108..120 mm) clamps the rod ends, cradles the lower barrel, and holds a POM radial bushing for the screw tail — keeping 56 mm clear under the tips.',
+  },
+  {
+    id: 'a1_mini_plate',
+    title: '6. Bambu A1 mini (180×180 mm) Plate & Endstop Safety',
+    severity: 'info',
+    camera: 'cassette',
+    highlight: ['topblock', 'carriage', 'cradle', 'endstop'],
+    demoHint: 'plate',
+    problem: 'Single-piece actuator towers exceed the A1 mini’s 180 mm open-frame build plate, and empty/over-travel crashes can strip PETG or crush syringe barrels.',
+    fix: 'All 4 PETG parts for one channel (Block 1, Block 2, Block 3, Lower Nose Guide) print flat together inside ~156 × 148 mm (> 12 mm margin on the amber 180×180 mm plate!). Toggle the plate preview and inspect the red PCB top homing switch + StallGuard cap detection.',
   },
 ];
 
@@ -82,75 +189,76 @@ export const ASSEMBLY_STEPS = [
     stepNum: 1,
     title: 'Bolt Together the 2020 Aluminum Frame',
     camera: 'whole',
-    explode: 0.25,
+    explode: 0.22,
     highlight: ['frame'],
     parts: [
-      '4× 500 mm 2020 T-slot aluminum extrusions (crossbars)',
-      '4× 300 mm 2020 T-slot aluminum extrusions (uprights + feet)',
-      'Cast 2020 L-brackets + M5 T-nuts & socket cap bolts',
+      '2× 300 mm base feet + 1× 500 mm rear tie-bar (y = 10 mm)',
+      '2× 300 mm vertical uprights (x = ±215 mm, z = −38 mm)',
+      'Lower crossbar (y = 178 mm) + Upper crossbar (y = 310 mm) + L-brackets & M5 T-nuts',
     ],
     tool: 'Metric Allen key (3 mm / 4 mm) — zero metal cutting or drilling',
-    tip: 'Tighten the cast L-brackets on a flat workbench so both base feet sit level with >= 50 mm open space under the nozzles.',
+    tip: 'Keep front access unobstructed below y = 56 mm nozzle tips so the waiting tray slides out smoothly.',
   },
   {
     id: 'rods-cradle',
     stepNum: 2,
-    title: 'Twin 8 mm Chrome Rods & Bottom Syringe Cradle',
-    camera: 'cassette',
+    title: 'Twin 8×250 mm Rods, Block 3 & Lower Nose Guide',
+    camera: 'nozzle',
     explode: 0.45,
-    highlight: ['rods', 'cradle'],
+    highlight: ['rods', 'cradle', 'nose_guide'],
     parts: [
-      '2× 8 mm × 250 mm hardened chrome steel smooth rods',
-      'PETG Block 3 (Bottom Syringe Collar Cradle)',
-      'M3/M4 stainless bolts + captive hex nuts (no soldering-iron inserts)',
+      '2× 8 mm × 250 mm hardened chrome steel rods (y = 108..358 mm, z = 0)',
+      'PETG Block 3 top barrel-flange cradle (y = 168..188 mm) + captive M4 nuts',
+      'Lower Barrel Nose Guide + POM radial tail-bushing (y = 108..120 mm)',
     ],
-    tool: 'Metric Allen keys — press M3/M4 hex nuts straight into printed hex slots',
-    tip: 'Print Block 3 flat in PETG (5–6 walls on your Bambu A1 mini) so clamping bolts squeeze continuous perimeter loops.',
+    tool: 'Metric Allen keys — press M3/M4 hex nuts straight into printed pockets',
+    tip: 'Check that Block 3 clamps the TOP oval finger-flanges at y = 181 mm while the Lower Nose Guide keeps the bottom of the barrel and screw straight.',
   },
   {
     id: 'carriage',
     stepNum: 3,
-    title: 'Plunger Carriage (2× LM8UU + TR8×2 Brass Nut)',
-    camera: 'cassette',
+    title: 'Stepped Block 2 Carriage, LM8UU & Brass TR8×2 Nut',
+    camera: 'plunger',
     explode: 0.52,
-    highlight: ['carriage', 'lm8uu', 'leadscrew'],
+    highlight: ['carriage', 'lm8uu', 'brass_nut', 'plunger_latch', 'reducer_10ml', 'leadscrew'],
     parts: [
-      'PETG Block 2 (Captive Plunger Carriage)',
-      '2× LM8UU linear ball bearings (8×15×24 mm)',
-      'TR8×2 single-start leadscrew (Pitch 2mm, Lead 2mm) + brass flange nut',
+      'PETG Block 2 stepped carriage (rear bridge +12 mm higher than thumb pocket)',
+      '2× LM8UU linear bearings (8×15×24 mm) + split clamp bolts & captive M3 nuts',
+      'TR8×2 single-start screw (250 mm) + top-mounted brass T-flange nut (4× M3)',
+      'Hinged amber quick-release gate + teal 10 mL snap-in reducer (CH2–CH6)',
     ],
-    tool: '4× M3 bolts + hex nuts',
-    tip: 'CRITICAL CHECK: Screw must be Pitch 2mm, Lead 2mm (1-start). A standard 3D-printer Lead 8mm screw has 4× less thrust and stalls on Titanium White.',
+    tool: '2.5 mm & 3 mm Allen keys + digital calipers',
+    tip: 'Seat the brass flange flush on TOP of Block 2 so 172 N extrusion pushes straight into solid PETG, not pulling on M3 screw threads.',
   },
   {
     id: 'thrust',
     stepNum: 4,
-    title: 'Top Block & F8-16M Thrust Bearing Sandwich',
-    camera: 'cassette',
-    explode: 0.65,
+    title: 'Block 1 & Dual F8-16M Thrust Bearing Sandwich',
+    camera: 'thrust',
+    explode: 0.60,
     highlight: ['topblock', 'thrust'],
     parts: [
-      'PETG Block 1 (Top Drive Block)',
-      '2× F8-16M axial thrust ball bearings (8×16×5 mm)',
-      '2× 8 mm set-screw shaft locking collars',
+      'PETG Block 1 open-front drive & thrust housing (y = 300..320 mm deck)',
+      '2× F8-16M axial thrust ball bearings (8×16×5 mm, y = 295 & 320 mm)',
+      '2× 8 mm black-oxide set-screw shaft locking collars (y = 289 & 325 mm)',
     ],
     tool: '2 mm Allen key for collar grub screws',
-    tip: 'Snug both 8 mm collars evenly against the upper and lower F8-16M bearings so there is zero vertical screw play and 0 N reaches the motor shaft.',
+    tip: 'Snug both 8 mm collars evenly against the F8-16M bearings so there is zero vertical screw play and 0 N reaches the NEMA 17 shaft.',
   },
   {
     id: 'motor-endstop',
     stepNum: 5,
-    title: 'NEMA 17 Motor, Red-Spider Coupler & LED Endstop',
-    camera: 'cassette',
-    explode: 0.42,
+    title: 'NEMA 17 Motor, 3-Jaw Plum Coupler & LED Endstop',
+    camera: 'thrust',
+    explode: 0.40,
     highlight: ['motor', 'coupler', 'endstop'],
     parts: [
-      'NEMA 17 (42-40, >= 0.42 Nm) with 1 m pre-crimped JST cable',
-      '5×8 mm 3-piece Plum Jaw Coupler (red spider insert)',
-      'Red PCB mechanical endstop switch with onboard LED + 3-pin cable',
+      'NEMA 17 (42-40, >= 0.42 Nm) mounted on y = 363..368 mm faceplate',
+      '5×8 mm 3-jaw aluminum plum coupler + red polyurethane spider (y = 335..360 mm)',
+      'Red PCB mechanical homing endstop + steel roller lever (x = −25, y = 285 mm)',
     ],
     tool: 'M3 bolts + Allen keys',
-    tip: 'Never use a springy spiral-slit aluminum coupler—it stretches under 170 N. Test that the red endstop LED lights when pressed by hand.',
+    tip: 'Leave the screw tip 0.5 mm clear of the red elastomer spider and confirm the motor shaft has 10 mm clamping depth in the upper jaw hub.',
   },
   {
     id: 'electronics',
@@ -160,7 +268,7 @@ export const ASSEMBLY_STEPS = [
     explode: 0.25,
     highlight: ['board', 'antenna', 'psu', 'barrel', 'cables', 'stop6'],
     parts: [
-      'BIGTREETECH Manta M8P + snap-on CB1 + black heatsink + external whip antenna',
+      'BIGTREETECH Manta M8P V2.0 + snap-on CB1 + black heatsink + whip antenna',
       '6× TMC2209 UART drivers + blue heatsinks + 1 UART jumper cap each',
       'Sealed 24V 5A UK laptop brick + female 5.5×2.1 mm barrel-to-screw adapter',
     ],
@@ -170,17 +278,17 @@ export const ASSEMBLY_STEPS = [
   {
     id: 'syringe-tray',
     stepNum: 7,
-    title: 'Syringes, 14G Tapered Tips & 4–6 mm Waiting Tray',
-    camera: 'whole',
+    title: 'Syringes, 14G/12G Tapered Tips & 5 mm Waiting Tray',
+    camera: 'nozzle',
     explode: 0.0,
-    highlight: ['syringes', 'nozzles', 'tray', 'scale'],
+    highlight: ['syringes', 'plunger_head', 'nozzles', 'tray', 'scale'],
     parts: [
-      '10 mL Luer-Lock syringes (20 mL optional on CH1 White)',
-      '14G (1.6 mm) tapered smooth-flow plastic tips + twist-on red caps',
-      'PETG clip-in 4–6 mm waiting palette elevation tray + 0.01 g pocket scale',
+      'CH1 20 mL + CH2–CH6 10 mL Luer-Lock syringes (z = +26 mm front plane)',
+      '14G (1.6 mm) / 12G tapered conical plastic tips + twist-on red caps',
+      'Clip-in 5 mm waiting palette elevation tray (y = 51 mm) + 0.01 g pocket scale',
     ],
     tool: 'Female-to-female Luer coupler for air-free paint loading',
-    tip: 'Capture BOTH the barrel flange in Block 3 and the plunger thumb-pad in Block 2 so active retraction relieves pressure cleanly.',
+    tip: 'Flip both 110° front gates closed after snapping the top barrel flange into Block 3 and the plunger thumb-pad into Block 2.',
   },
 ];
 
@@ -189,7 +297,7 @@ export const FAULT_SCENARIOS = [
     id: 'forgotten_cap',
     severity: 'error',
     title: 'StallGuard Fault: Forgotten Cap or Skinned Nozzle',
-    camera: 'cassette',
+    camera: 'nozzle',
     parts: ['nozzle', 'board'],
     wholeParts: ['nozzles', 'board'],
     symptom: 'Dispense stops immediately during priming with "Blocked nozzle / forgotten tip cap".',
@@ -204,7 +312,7 @@ export const FAULT_SCENARIOS = [
     id: 'motor_buzz',
     severity: 'warn',
     title: 'Motor Buzzes / Vibrates Without Spinning',
-    camera: 'cassette',
+    camera: 'thrust',
     parts: ['motor', 'cables'],
     wholeParts: ['motors', 'cables'],
     symptom: 'NEMA 17 hums or chatters in place when jogged instead of rotating.',
@@ -217,37 +325,38 @@ export const FAULT_SCENARIOS = [
     id: 'ooze',
     severity: 'warn',
     title: 'Paint Oozes / Drools After Dispense Finishes',
-    camera: 'cassette',
-    parts: ['nozzle', 'syringe', 'carriage', 'cradle'],
+    camera: 'plunger',
+    parts: ['nozzle', 'syringe', 'carriage', 'plunger_latch', 'plunger_head', 'cradle'],
     wholeParts: ['nozzles', 'syringes'],
     symptom: 'More than ~2 mg of oil paste creeps out of the nozzle during the 5 min after retraction.',
     causes: [
       'Compressed air bubble trapped inside the syringe barrel.',
-      'Slop (> 0.15 mm) in the captive plunger thumb-pad clip or barrel collar latch.',
+      'Slop (> 0.15 mm) in the captive plunger thumb-pad pocket or missing teal 10 mL reducer collar.',
       'retract_mm is too small for this pigment viscosity.',
     ],
-    fix: 'Purge trapped air vertically via Luer coupler, confirm snug captive latches, and bump retract_mm by +0.25 mm in Calibration.',
+    fix: 'Purge trapped air vertically via Luer coupler, verify tight U-fork pocket (toggle "Test 1.2 mm Latch Slop" to see why!), and bump retract_mm by +0.25 mm in Calibration.',
   },
   {
     id: 'backlash',
     severity: 'warn',
     title: 'Inconsistent Small Shots / Springy Backlash',
-    camera: 'cassette',
-    parts: ['coupler', 'thrust'],
+    camera: 'thrust',
+    parts: ['coupler', 'thrust', 'brass_nut'],
     wholeParts: ['motors'],
     symptom: 'Repeated 0.05 mL shots vary by > 0.02 g on the 0.01 g pocket scale.',
     causes: [
       'An 8 mm shaft collar slipped, leaving axial play across the F8-16M thrust bearing sandwich.',
       'Spiral-slit flexible coupler used instead of a rigid 5×8 mm red-spider jaw coupler.',
+      'Loose M3 bolts on the top-mounted brass TR8×2 flange nut.',
     ],
-    fix: 'Re-tighten both 8 mm lock collars snugly against the F8-16M thrust bearings (zero up/down play, spins freely) and confirm red-spider plum coupler.',
+    fix: 'Re-tighten both 8 mm lock collars snugly against the F8-16M thrust bearings, check brass nut M3 screws, and confirm the 3-jaw red-spider plum coupler.',
   },
   {
     id: 'wrong_screw',
     severity: 'error',
     title: 'Motor Stalls on Titanium White or Creeps When Idle',
     camera: 'cassette',
-    parts: ['leadscrew', 'motor'],
+    parts: ['leadscrew', 'motor', 'brass_nut'],
     wholeParts: ['syringes', 'motors'],
     symptom: 'Skips steps extruding stiff Titanium White (PW6) or back-drives when motor disables.',
     causes: [
@@ -288,28 +397,28 @@ export const FAULT_SCENARIOS = [
     id: 'endstop',
     severity: 'warn',
     title: 'Homing Fails / Limit Switch Never Triggers',
-    camera: 'cassette',
-    parts: ['endstop', 'cables'],
+    camera: 'thrust',
+    parts: ['endstop', 'cables', 'carriage'],
     wholeParts: ['board', 'cables'],
-    symptom: 'Carriage hits Block 1 without stopping when running Home.',
+    symptom: 'Carriage hits Block 1 lower lock collar without stopping when running Home.',
     causes: [
       '3-pin endstop plug seated in wrong STOP header or reversed S/G/V orientation.',
-      'Carriage striker misses the steel switch lever.',
+      'Block 2 left striker flag misses the steel roller lever.',
     ],
-    fix: 'Press the switch arm with your finger—the onboard red PCB LED must light up. Confirm cable lands in matching M1_STOP..M6_STOP.',
+    fix: 'Press the switch arm with your finger — the onboard red PCB LED must light up. Confirm cable lands in matching M1_STOP..M6_STOP.',
   },
 ];
 
 export const PART_CATALOG = {
   frame: {
     name: '2020 T-Slot Aluminum Extrusion Gantry',
-    spec: '4× 500 mm + 4× 300 mm 2020 profiles, cast corner L-brackets & M5 T-nuts',
-    role: 'Zero-cut bolt-together benchtop frame spacing all 6 syringe cassettes 62 mm apart with clear palette access underneath.',
+    spec: '2× 300 mm feet, 2× 300 mm uprights, 3× 500 mm crossbars (y = 10, 178, 310 mm), L-brackets & M5 T-nuts',
+    role: 'Zero-cut bolt-together frame spacing 6 dual-plane cassettes at 65 mm pitch with 56 mm clear under nozzles.',
     faultId: null,
   },
   board: {
     name: 'BIGTREETECH Manta M8P V2.0 + Snap-On CB1',
-    spec: '8-slot TMC2209 UART board (6 blue heatsinks populated + 2 spare v2 slots) + finned black CB1 Linux compute module',
+    spec: '8-slot TMC2209 UART board (6 blue heatsinks populated + 2 spare slots) + finned black CB1 Linux compute module',
     role: 'Runs Klipper, Moonraker, and outbound shed_agent.py on one fused, zero-solder board.',
     faultId: 'no_power',
   },
@@ -334,13 +443,13 @@ export const PART_CATALOG = {
   stop6: {
     name: 'Physical STOP6 Illuminated "Arm Shed" Button',
     spec: 'Pre-wired 16 mm momentary push-button plugged into spare endstop slot',
-    role: 'Press once on your way out of the shed after uncapping tips and seating the tray to arm remote dispensing.',
+    role: 'Press once after uncapping tips and seating the tray to arm remote dispensing.',
     faultId: 'wifi_drop',
   },
   tray: {
-    name: 'Clip-In 4–6 mm Waiting Palette Elevation Tray',
-    spec: 'PETG spacer tray + neutral mid-grey (#777777) glass/paper palette plate',
-    role: 'Holds the palette 5 mm beneath the tips so extruded ribbons anchor untended during remote dispenses.',
+    name: 'Clip-In 5 mm Waiting Palette Elevation Tray',
+    spec: 'PETG spacer tray + neutral mid-grey (#777777) glass/paper plate centered at z = +26 mm, y = 51.0 mm',
+    role: 'Holds the palette 5.0 mm beneath the tips so extruded ribbons anchor untended during remote dispenses.',
     faultId: 'ooze',
   },
   scale: {
@@ -363,67 +472,97 @@ export const PART_CATALOG = {
   },
   motor: {
     name: 'NEMA 17 Stepper Motor (42-40)',
-    spec: '200 full steps/rev (16× microstepping), 5 mm D-shaft, rear PH2.0 JST plug',
-    role: 'Supplies pure rotational torque into the plum coupler while taking 0 N axial load.',
+    spec: '200 full steps/rev (16× microstepping), 5 mm D-shaft (y = 350..368 mm), rear PH2.0 JST plug',
+    role: 'Supplies pure rotational torque into the 3-jaw plum coupler while taking 0 N axial load.',
     faultId: 'motor_buzz',
   },
   coupler: {
-    name: '5×8 mm Plum / Spider Jaw Shaft Coupler',
-    spec: '3-piece aluminum jaw coupling (D20 L25) with red polyurethane elastomer spider',
-    role: 'Zero axial spring compression under 200 N paste extrusion loads.',
+    name: '5×8 mm 3-Jaw Plum / Spider Shaft Coupler',
+    spec: 'D20 L25 aluminum upper (5 mm) & lower (8 mm) interlocking 3-jaw hubs + red polyurethane spider + M3 pinch bolts',
+    role: 'Rigid axial coupling (zero spring compression under 172 N paste loads) with minor angular alignment compliance.',
     faultId: 'backlash',
   },
   topblock: {
     name: 'PETG Block 1 — Top Drive & Thrust Housing',
-    spec: 'Bambu A1 mini PETG print (6 walls, captive M3/M4 hex nuts, < 75 mm)',
-    role: 'Bolts to upper 2020 rail and anchors the NEMA 17, twin steel rods, endstop, and thrust bearing pocket.',
+    spec: 'Bambu A1 mini PETG print (6 walls, y = 300..320 deck, rear-offset pillars, captive M4 hex nuts)',
+    role: 'Bolts to upper 2020 crossbar and anchors NEMA 17, twin steel rods, endstop, and dual F8-16M thrust pocket.',
     faultId: 'backlash',
   },
   thrust: {
-    name: 'F8-16M Axial Thrust Bearing Sandwich + 8 mm Collars',
-    spec: '2× F8-16M (8×16×5 mm) steel ball thrust bearings + 2× 8 mm set-screw lock collars',
-    role: 'Absorbs all 100–200 N push & pull reaction force directly into Block 1 & the twin steel rods.',
+    name: 'Dual F8-16M Axial Thrust Bearings + 8 mm Collars',
+    spec: '2× F8-16M (8×16×5 mm, 10 steel balls orbiting at 0.5× rev) + 2× 8 mm black-oxide collars w/ grub screws',
+    role: 'Absorbs all 100–200 N push & pull reaction force directly into Block 1 & twin rods (0 N on stepper shaft).',
     faultId: 'backlash',
   },
   rods: {
     name: 'Twin 8 mm × 250 mm Chrome Linear Shafts',
-    spec: 'Pre-cut hardened chrome-plated 8 mm smooth steel rods',
-    role: 'Carry the full structural tension loop between Block 1 and Block 3 while guiding the carriage.',
+    spec: 'Pre-cut hardened chrome-plated 8 mm smooth steel rods (x = ±21 mm, y = 108..358 mm, z = 0)',
+    role: 'Carry the full tension loop and react the 4.47 N·m offset pitching moment between Block 2 and the frame.',
     faultId: null,
   },
   leadscrew: {
-    name: 'TR8×2 Single-Start Leadscrew + Brass Flange Nut',
-    spec: '8 mm × 250 mm Pitch 2 mm, Lead 2 mm (1-start) + machined brass T-flange nut',
+    name: 'TR8×2 Single-Start Leadscrew (250 mm)',
+    spec: '8 mm × 250 mm Pitch 2 mm, Lead 2 mm (1-start, y = 95..345 mm, z = 0) — 1 rev = 2.00 mm travel',
     role: '4× thrust vs TR8×8 (~275 N), 0.010 mm/full-step resolution, self-locking when unpowered.',
     faultId: 'wrong_screw',
   },
+  brass_nut: {
+    name: 'Top-Mounted Brass TR8×2 T-Flange Nut',
+    spec: 'D22 × 3.5 mm flange flush on top of Block 2 rear deck + 10.2 mm downward barrel + 4× M3 bolts into captive underside hex nuts',
+    role: 'Puts 172 N downward extrusion strictly into PETG face compression rather than pulling screw threads out of plastic.',
+    faultId: 'backlash',
+  },
   carriage: {
-    name: 'PETG Block 2 — Bi-Directional Plunger Carriage',
-    spec: 'Bambu A1 mini PETG print with front C-slot & quick-latch thumb-flange keeper',
-    role: 'Captures the syringe plunger thumb-pad top and bottom for both extruding (+Z) and active retracting (−Z).',
+    name: 'PETG Block 2 — Stepped Plunger Carriage',
+    spec: 'Dual-plane PETG bridge (+12 mm rear drive deck, 4.0 mm web to z = +26 mm thumb pocket, left homing striker)',
+    role: 'Keeps LM8UU bearings 4 mm clear of Block 3 at 0% empty while holding the plunger thumb-pad with 0.08 mm axial play.',
     faultId: 'ooze',
   },
   lm8uu: {
     name: '2× LM8UU Linear Ball Bearings',
-    spec: '8 mm ID × 15 mm OD × 24 mm steel linear bearings with rubber dust seals',
-    role: 'Eliminate carriage twist and plunger side-loading under thick oil paint pressure.',
+    spec: '8 mm ID × 15 mm OD × 24 mm hardened steel sleeves with rubber wiper seals + split PETG clamp bolts',
+    role: 'Absorb the 4.47 N·m offset cantilever moment (172 N × 26 mm) so zero tilt binds the syringe piston.',
     faultId: 'backlash',
+  },
+  plunger_latch: {
+    name: '110° Hinged Quick-Release Keeper Gate',
+    spec: 'Amber-accented PETG gate pivoting on left M3 shoulder bolt with right snap-detent finger tab',
+    role: 'Locks the plunger thumb-pad front-to-back for zero-slop retraction; swings 110° open for < 10 s syringe swaps.',
+    faultId: 'ooze',
+  },
+  reducer_10ml: {
+    name: 'Teal Snap-In 10 mL Step-Reducer Collar',
+    spec: 'Drop-in PETG C-shim adapting D22.0 mm (20 mL) pocket down to D17.2 mm (10 mL) thumb disc on CH2–CH6',
+    role: 'Lets every channel share one standardized printed Block 2 carriage while eliminating sideways/axial rattle on 10 mL barrels.',
+    faultId: 'ooze',
+  },
+  plunger_head: {
+    name: 'Syringe Plunger Thumb-Pad & Cruciform (+) Stem',
+    spec: 'Knurled disc (D22.0×2.6 mm CH1 / D17.2×2.4 mm CH2–6) + 4-fin +-cruciform stem + stiffening discs + twin-rib rubber piston',
+    role: 'Captive inside Block 2’s U-fork ceiling/floor and +-rib keyway for rigid bi-directional push and anti-ooze pull.',
+    faultId: 'ooze',
   },
   endstop: {
     name: 'Red PCB Mechanical Endstop Switch (with LED)',
-    spec: 'Pre-soldered microswitch PCB, roller lever, onboard red status LED, 3-pin JST',
-    role: 'Repeatable 0.0 mm top home reference preventing empty-syringe crashes.',
+    spec: 'Pre-soldered microswitch PCB, roller lever, onboard red LED (x = −25, y = 285, z = +10), 3-pin JST',
+    role: 'Repeatable 0.0 mm top home reference preventing Block 2 from colliding with the lower lock collar.',
     faultId: 'endstop',
   },
   cradle: {
-    name: 'PETG Block 3 — Adjustable Syringe Collar Cradle',
-    spec: 'Printed flat in PETG (6 walls) clamping onto twin 8 mm rods + barrel finger-flanges',
-    role: 'Locks the syringe barrel collar rigidly against both extrusion push and retraction pull.',
+    name: 'PETG Block 3 — Top Barrel-Flange Cradle',
+    spec: 'Printed flat in PETG (6 walls, y = 168..188 mm) with 3.0 mm horizontal finger-flange slot & 110° front latch',
+    role: 'Captures the TRUE top oval syringe finger-flanges rigidly against both 172 N extrusion push and retraction pull.',
     faultId: 'ooze',
+  },
+  nose_guide: {
+    name: 'PETG Lower Barrel Nose & Screw Anti-Whip Guide',
+    spec: 'Clamps bottom of twin 250 mm rods (y = 108..120 mm); holds POM radial screw bushing (z = 0) + barrel U-rest (z = +26)',
+    role: 'Centers the lower syringe cylinder and stops bottom whip on the 250 mm TR8×2 leadscrew.',
+    faultId: 'backlash',
   },
   syringe: {
     name: '10 mL / 20 mL Polypropylene Luer-Lock Syringe',
-    spec: 'Graduated polypropylene barrel, cruciform plunger, twin-rib rubber stopper, Luer-Lock collar',
+    spec: 'Graduated barrel (y = 97..181 mm, z = +26 mm), top oval finger-flanges (y = 181..183.8), Luer-Lock hub',
     role: 'Refillable oil-paint reservoir resistant to linseed oil & odourless mineral spirits.',
     faultId: 'ooze',
   },
@@ -434,15 +573,15 @@ export const PART_CATALOG = {
     faultId: 'ooze',
   },
   nozzle: {
-    name: '14G (1.6 mm) Tapered Conical Plastic Tip',
-    spec: 'Smooth-flow conical polyethylene Luer-Lock tip + crimson twist-on idle sealing cap',
+    name: '14G (1.6 mm) / 12G Tapered Conical Plastic Tip',
+    spec: 'Smooth-flow conical polyethylene Luer-Lock tip ending at y = 56.0 mm (5.0 mm above tray) + red cap',
     role: 'Low-shear tapered geometry drops stiff paste extrusion pressure by 5–10×.',
     faultId: 'forgotten_cap',
   },
   nozzles: {
     name: '6× Conical Tapered Dispensing Nozzles',
-    spec: '12G–14G tapered plastic Luer-Lock tips spaced 62 mm apart',
-    role: 'Deposit clean individual ribbons 5 mm above the waiting palette tray.',
+    spec: '12G–14G tapered plastic Luer-Lock tips spaced 65 mm apart at z = +26.0 mm',
+    role: 'Deposit clean individual ribbons 5.0 mm above the waiting palette tray.',
     faultId: 'forgotten_cap',
   },
 };
@@ -456,8 +595,8 @@ function makeSyringeLabelTexture(label, maxMl) {
   const ctx = c.getContext('2d');
   ctx.clearRect(0, 0, 256, 256);
 
-  ctx.strokeStyle = 'rgba(20, 24, 30, 0.82)';
-  ctx.fillStyle = 'rgba(20, 24, 30, 0.88)';
+  ctx.strokeStyle = 'rgba(20, 24, 30, 0.85)';
+  ctx.fillStyle = 'rgba(20, 24, 30, 0.92)';
   ctx.font = 'bold 18px ui-monospace, Menlo, monospace';
 
   const steps = 10;
@@ -512,7 +651,6 @@ function makePcbTexture() {
   ctx.fillStyle = '#11161d';
   ctx.fillRect(0, 0, 512, 320);
 
-  // Subtle gold/copper PCB trace lines
   ctx.strokeStyle = 'rgba(212, 175, 55, 0.22)';
   ctx.lineWidth = 2;
   for (let i = 0; i < 18; i++) {
@@ -523,15 +661,14 @@ function makePcbTexture() {
     ctx.lineTo(44 + i * 24, 290);
     ctx.stroke();
   }
-  // White silkscreen markings
   ctx.strokeStyle = 'rgba(241, 245, 249, 0.45)';
   ctx.lineWidth = 2;
   ctx.strokeRect(10, 10, 492, 300);
-  ctx.fillStyle = 'rgba(241, 245, 249, 0.85)';
+  ctx.fillStyle = 'rgba(241, 245, 249, 0.88)';
   ctx.font = 'bold 20px ui-monospace, Menlo, monospace';
-  ctx.fillText('BTT MANTA M8P V2.0', 24, 300);
+  ctx.fillText('BTT MANTA M8P V2.0 — v1', 24, 300);
   ctx.font = 'bold 14px ui-monospace, Menlo, monospace';
-  ctx.fillText('TMC2209 UART (M1..M6 + 2x v2)', 24, 36);
+  ctx.fillText('TMC2209 UART (M1..M6 + 2x SPARE)', 24, 36);
   ctx.fillText('CB1 Wi-Fi', 345, 296);
 
   const tex = new THREE.CanvasTexture(c);
@@ -561,101 +698,214 @@ function makeMotorLabelTexture(chLabel) {
   return tex;
 }
 
-// --- True 2020 T-Slot Extrusion Geometry ---
+function makePlateLabelTexture() {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 64;
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, 512, 64);
+  ctx.fillStyle = 'rgba(251, 191, 36, 0.96)';
+  ctx.font = 'bold 24px ui-monospace, Menlo, monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('BAMBU A1 MINI 180×180 mm · 1 CASSETTE PLATE', 256, 40);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeSmallTagTexture(text, color = '#e2e8f0') {
+  const c = document.createElement('canvas');
+  c.width = 192;
+  c.height = 48;
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, 192, 48);
+  ctx.fillStyle = color;
+  ctx.font = 'bold 20px ui-monospace, Menlo, monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, 96, 24);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// --- Parametric 1:1 mm CAD Geometry Builders ---
 
 function build2020Geometry(length) {
   const s = new THREE.Shape();
-  const h = 10; // half of 20 mm
-  const c = 1.6; // corner chamfer
-  const sw = 3.0; // half of 6 mm slot opening
-  const sd = 4.6; // slot depth
-  const iw = 5.2; // inner T-slot half width
-
+  const h = 10, c = 1.6, sw = 3.0, sd = 4.6, iw = 5.2;
   s.moveTo(-h + c, h);
-  s.lineTo(-sw, h);
-  s.lineTo(-sw, h - 1.8);
-  s.lineTo(-iw, h - 1.8);
-  s.lineTo(-iw, h - sd);
-  s.lineTo(iw, h - sd);
-  s.lineTo(iw, h - 1.8);
-  s.lineTo(sw, h - 1.8);
-  s.lineTo(sw, h);
-  s.lineTo(h - c, h);
-  s.lineTo(h, h - c);
-
-  // Right face slot
-  s.lineTo(h, sw);
-  s.lineTo(h - 1.8, sw);
-  s.lineTo(h - 1.8, iw);
-  s.lineTo(h - sd, iw);
-  s.lineTo(h - sd, -iw);
-  s.lineTo(h - 1.8, -iw);
-  s.lineTo(h - 1.8, -sw);
-  s.lineTo(h, -sw);
-  s.lineTo(h, -h + c);
-  s.lineTo(h - c, -h);
-
-  // Bottom face slot
-  s.lineTo(sw, -h);
-  s.lineTo(sw, -h + 1.8);
-  s.lineTo(iw, -h + 1.8);
-  s.lineTo(iw, -h + sd);
-  s.lineTo(-iw, -h + sd);
-  s.lineTo(-iw, -h + 1.8);
-  s.lineTo(-sw, -h + 1.8);
-  s.lineTo(-sw, -h);
-  s.lineTo(-h + c, -h);
-  s.lineTo(-h, -h + c);
-
-  // Left face slot
-  s.lineTo(-h, -sw);
-  s.lineTo(-h + 1.8, -sw);
-  s.lineTo(-h + 1.8, -iw);
-  s.lineTo(-h + sd, -iw);
-  s.lineTo(-h + sd, iw);
-  s.lineTo(-h + 1.8, iw);
-  s.lineTo(-h + 1.8, sw);
-  s.lineTo(-h, sw);
+  s.lineTo(-sw, h); s.lineTo(-sw, h - 1.8); s.lineTo(-iw, h - 1.8); s.lineTo(-iw, h - sd);
+  s.lineTo(iw, h - sd); s.lineTo(iw, h - 1.8); s.lineTo(sw, h - 1.8); s.lineTo(sw, h);
+  s.lineTo(h - c, h); s.lineTo(h, h - c);
+  s.lineTo(h, sw); s.lineTo(h - 1.8, sw); s.lineTo(h - 1.8, iw); s.lineTo(h - sd, iw);
+  s.lineTo(h - sd, -iw); s.lineTo(h - 1.8, -iw); s.lineTo(h - 1.8, -sw); s.lineTo(h, -sw);
+  s.lineTo(h, -h + c); s.lineTo(h - c, -h);
+  s.lineTo(sw, -h); s.lineTo(sw, -h + 1.8); s.lineTo(iw, -h + 1.8); s.lineTo(iw, -h + sd);
+  s.lineTo(-iw, -h + sd); s.lineTo(-iw, -h + 1.8); s.lineTo(-sw, -h + 1.8); s.lineTo(-sw, -h);
+  s.lineTo(-h + c, -h); s.lineTo(-h, -h + c);
+  s.lineTo(-h, -sw); s.lineTo(-h + 1.8, -sw); s.lineTo(-h + 1.8, -iw); s.lineTo(-h + sd, -iw);
+  s.lineTo(-h + sd, iw); s.lineTo(-h + 1.8, iw); s.lineTo(-h + 1.8, sw); s.lineTo(-h, sw);
   s.lineTo(-h, h - c);
   s.closePath();
-
   const hole = new THREE.Path();
   hole.absarc(0, 0, 2.5, 0, Math.PI * 2, true);
   s.holes.push(hole);
-
   const geo = new THREE.ExtrudeGeometry(s, { depth: length, bevelEnabled: false, steps: 1 });
   geo.translate(0, 0, -length / 2);
   return geo;
 }
 
 function buildChamferedSquareGeometry(size, chamfer, height) {
-  const h = size / 2;
-  const c = chamfer;
+  const h = size / 2, c = chamfer;
   const s = new THREE.Shape();
-  s.moveTo(-h + c, h);
-  s.lineTo(h - c, h);
-  s.lineTo(h, h - c);
-  s.lineTo(h, -h + c);
-  s.lineTo(h - c, -h);
-  s.lineTo(-h + c, -h);
-  s.lineTo(-h, -h + c);
-  s.lineTo(-h, h - c);
+  s.moveTo(-h + c, h); s.lineTo(h - c, h); s.lineTo(h, h - c); s.lineTo(h, -h + c);
+  s.lineTo(h - c, -h); s.lineTo(-h + c, -h); s.lineTo(-h, -h + c); s.lineTo(-h, h - c);
   s.closePath();
   const geo = new THREE.ExtrudeGeometry(s, { depth: height, bevelEnabled: true, bevelThickness: 0.6, bevelSize: 0.6, bevelSegments: 2 });
   geo.rotateX(-Math.PI / 2);
   return geo;
 }
 
-function buildHelixGeometry(radius, length, turns) {
+function buildHelixGeometry(radius, length, turns, tubeRadius = 0.62) {
   const pts = [];
-  const totalPts = Math.max(80, Math.round(turns * 14));
+  const totalPts = Math.max(120, Math.round(turns * 10));
   for (let i = 0; i <= totalPts; i++) {
     const f = i / totalPts;
     const ang = f * turns * Math.PI * 2;
     pts.push(new THREE.Vector3(Math.cos(ang) * radius, f * length, Math.sin(ang) * radius));
   }
-  const curve = new THREE.CatmullRomCurve3(pts);
-  return new THREE.TubeGeometry(curve, totalPts, 0.72, 5, false);
+  return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), totalPts, tubeRadius, 5, false);
+}
+
+/**
+ * 3-jaw curved-sector aluminum plum coupler hub + red 6-lobe elastomer spider.
+ * Jaws interlock clearly so coupling rotation reads cleanly even in macro zoom.
+ */
+function buildPlumCouplerGroup(mats) {
+  const g = new THREE.Group();
+  const hubR = 10.0;
+  const hubH = 9.0; // solid clamping collar portion
+
+  const jawShape = new THREE.Shape();
+  const rOut = hubR;
+  const rIn = 4.6;
+  const halfSpan = (16 * Math.PI) / 180;
+  jawShape.absarc(0, 0, rOut, -halfSpan, halfSpan, false);
+  jawShape.absarc(0, 0, rIn, halfSpan, -halfSpan, true);
+  jawShape.closePath();
+  const jawGeo = new THREE.ExtrudeGeometry(jawShape, {
+    depth: 6.2,
+    curveSegments: 10,
+    bevelEnabled: true,
+    bevelThickness: 0.35,
+    bevelSize: 0.3,
+    bevelSegments: 1,
+  });
+  jawGeo.rotateX(-Math.PI / 2);
+
+  // Lower 8 mm-bore hub (y = -12.5 .. -3.5, jaws rise -3.5 .. +2.7)
+  const lowHub = new THREE.Mesh(new THREE.CylinderGeometry(hubR, hubR, hubH, 28), mats.alu);
+  lowHub.position.y = -8.0;
+  // Asymmetric radial clamping slit + stainless M3 pinch bolt
+  const lowSlit = new THREE.Mesh(new THREE.BoxGeometry(10.5, hubH + 0.2, 1.1), mats.rubberBlack);
+  lowSlit.position.set(5.2, -8.0, 0);
+  const lowPinch = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 1.8, 5.2, 6), mats.chrome);
+  lowPinch.rotation.x = Math.PI / 2;
+  lowPinch.position.set(6.2, -8.0, 6.2);
+  g.add(lowHub, lowSlit, lowPinch);
+  for (let i = 0; i < 3; i++) {
+    const jw = new THREE.Group();
+    jw.rotation.y = (i / 3) * Math.PI * 2;
+    const m = new THREE.Mesh(jawGeo, mats.alu);
+    m.position.y = -3.4;
+    jw.add(m);
+    g.add(jw);
+  }
+
+  // Red 6-lobe polyurethane elastomer spider (center y = 0, spans -3.0 .. +3.0)
+  const spShape = new THREE.Shape();
+  const segs = 72;
+  for (let i = 0; i <= segs; i++) {
+    const a = (i / segs) * Math.PI * 2;
+    const r = 8.4 + 1.95 * Math.cos(a * 6);
+    const px = Math.cos(a) * r;
+    const py = Math.sin(a) * r;
+    if (i === 0) spShape.moveTo(px, py);
+    else spShape.lineTo(px, py);
+  }
+  const spHole = new THREE.Path();
+  spHole.absarc(0, 0, 4.2, 0, Math.PI * 2, true);
+  spShape.holes.push(spHole);
+  const spGeo = new THREE.ExtrudeGeometry(spShape, { depth: 6.0, bevelEnabled: true, bevelThickness: 0.25, bevelSize: 0.2, bevelSegments: 1 });
+  spGeo.rotateX(-Math.PI / 2);
+  spGeo.translate(0, -3.0, 0);
+  const spider = new THREE.Mesh(spGeo, mats.redSpider);
+  g.add(spider);
+
+  // Upper 5 mm-bore hub (y = +3.5 .. +12.5, jaws descend +3.5 .. -2.7 rotated 60 deg!)
+  const hiHub = new THREE.Mesh(new THREE.CylinderGeometry(hubR, hubR, hubH, 28), mats.alu);
+  hiHub.position.y = 8.0;
+  const hiSlit = new THREE.Mesh(new THREE.BoxGeometry(10.5, hubH + 0.2, 1.1), mats.rubberBlack);
+  hiSlit.position.set(-5.2, 8.0, 0);
+  const hiPinch = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 1.8, 5.2, 6), mats.chrome);
+  hiPinch.rotation.x = Math.PI / 2;
+  hiPinch.position.set(-6.2, 8.0, 6.2);
+  g.add(hiHub, hiSlit, hiPinch);
+  for (let i = 0; i < 3; i++) {
+    const jw = new THREE.Group();
+    jw.rotation.y = (i / 3) * Math.PI * 2 + Math.PI / 3;
+    const m = new THREE.Mesh(jawGeo, mats.alu);
+    m.position.y = -2.8;
+    jw.add(m);
+    g.add(jw);
+  }
+  return g;
+}
+
+/**
+ * Oval stadium shape used for realistic Luer-Lock syringe top finger-flanges.
+ */
+function buildOvalFlangeGeometry(width, depth, thickness) {
+  const s = new THREE.Shape();
+  const r = depth / 2;
+  const halfFlat = Math.max(1, (width - depth) / 2);
+  s.absarc(-halfFlat, 0, r, Math.PI * 0.5, Math.PI * 1.5, false);
+  s.lineTo(halfFlat, -r);
+  s.absarc(halfFlat, 0, r, -Math.PI * 0.5, Math.PI * 0.5, false);
+  s.closePath();
+  const geo = new THREE.ExtrudeGeometry(s, { depth: thickness, curveSegments: 16, bevelEnabled: true, bevelThickness: 0.25, bevelSize: 0.2, bevelSegments: 1 });
+  geo.rotateX(-Math.PI / 2);
+  return geo;
+}
+
+/**
+ * Captive C-shaped PETG U-fork plate extruded along +Y so the front opening (-X/+X -> +Z open)
+ * receives the plunger stem or syringe barrel horizontally without piercing.
+ */
+function buildUForkGeometry(outerW, outerD, zCenter, slotRadius, height) {
+  const s = new THREE.Shape();
+  const hw = outerW / 2;
+  const zBack = -outerD / 2;
+  const zFront = outerD / 2;
+  const openR = Math.min(slotRadius, hw - 2.4);
+
+  // NOTE: shape XY after rotateX(-PI/2) maps (x, y) -> (x, z_neg). Use +Y in shape for -Z in world!
+  // Let's keep it crystal clear with rotateX(PI/2) so shape +Y maps directly to world +Z and depth extrudes along -Y!
+  s.moveTo(-hw, zBack);
+  s.lineTo(hw, zBack);
+  s.lineTo(hw, zFront);
+  s.lineTo(openR, zFront);
+  s.lineTo(openR, zCenter);
+  s.absarc(0, zCenter, openR, 0, Math.PI, true); // curve around back (-Z) of cylinder
+  s.lineTo(-openR, zFront);
+  s.lineTo(-hw, zFront);
+  s.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(s, { depth: height, curveSegments: 20, bevelEnabled: false });
+  geo.rotateX(Math.PI / 2);
+  geo.translate(0, height, 0); // spans y = [0 .. height]
+  return geo;
 }
 
 function tagPart(obj, partId, extra = {}) {
@@ -670,14 +920,14 @@ export function createIsometricBlueprintRenderer({
   container,
   getLiveState,
   onSelect,
+  onStateTick,
 }) {
   const width = container.clientWidth || 760;
-  const height = container.clientHeight || 480;
+  const height = container.clientHeight || 500;
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x1b1d22);
+  scene.background = new THREE.Color(0x181b21);
 
-  // Orthographic camera for authentic distortion-free CAD isometric projection
   const camera = new THREE.OrthographicCamera(-350, 350, 220, -220, -2000, 3000);
 
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -686,69 +936,76 @@ export function createIsometricBlueprintRenderer({
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.18;
+  renderer.toneMappingExposure = 1.2;
   renderer.domElement.className = 'mx-iso-webgl';
   container.innerHTML = '';
   container.appendChild(renderer.domElement);
 
-  // HTML overlay layer for crisp 3D-projected floating error / process callouts
   const overlayEl = document.createElement('div');
   overlayEl.className = 'mx-iso-overlay';
   container.appendChild(overlayEl);
 
-  // Studio 3-point lighting rig
-  scene.add(new THREE.HemisphereLight(0xf3f6ff, 0x262930, 1.1));
+  // Studio 3-point CAD lighting rig
+  scene.add(new THREE.HemisphereLight(0xf3f6ff, 0x262930, 1.18));
 
-  const keyLight = new THREE.DirectionalLight(0xfff8ee, 1.65);
-  keyLight.position.set(280, 560, 340);
+  const keyLight = new THREE.DirectionalLight(0xfff8ee, 1.7);
+  keyLight.position.set(280, 580, 380);
   keyLight.castShadow = true;
   keyLight.shadow.mapSize.set(2048, 2048);
-  keyLight.shadow.camera.left = -450;
-  keyLight.shadow.camera.right = 450;
-  keyLight.shadow.camera.top = 450;
-  keyLight.shadow.camera.bottom = -450;
-  keyLight.shadow.camera.near = 50;
+  keyLight.shadow.camera.left = -460;
+  keyLight.shadow.camera.right = 460;
+  keyLight.shadow.camera.top = 480;
+  keyLight.shadow.camera.bottom = -420;
+  keyLight.shadow.near = 50;
   keyLight.shadow.camera.far = 1400;
   keyLight.shadow.bias = -0.0005;
   scene.add(keyLight);
 
-  const rimLight = new THREE.DirectionalLight(0x93c5fd, 0.72);
-  rimLight.position.set(-360, 300, -260);
+  const rimLight = new THREE.DirectionalLight(0x93c5fd, 0.78);
+  rimLight.position.set(-360, 320, -280);
   scene.add(rimLight);
 
-  const fillLight = new THREE.DirectionalLight(0xffffff, 0.45);
-  fillLight.position.set(0, 160, 420);
+  const fillLight = new THREE.DirectionalLight(0xffffff, 0.5);
+  fillLight.position.set(0, 160, 440);
   scene.add(fillLight);
 
   // Studio Workbench surface + subtle mm architectural grid
-  const benchMat = new THREE.MeshStandardMaterial({ color: 0x22252b, roughness: 0.88, metalness: 0.05 });
-  const benchMesh = new THREE.Mesh(new THREE.BoxGeometry(1100, 14, 520), benchMat);
-  benchMesh.position.set(65, -7, 25);
+  const benchMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(1140, 14, 540),
+    new THREE.MeshStandardMaterial({ color: 0x21242b, roughness: 0.88, metalness: 0.05 })
+  );
+  benchMesh.position.set(60, -7, 25);
   benchMesh.receiveShadow = true;
   scene.add(benchMesh);
 
-  const grid = new THREE.GridHelper(960, 32, 0x383c47, 0x2a2d35);
-  grid.position.set(65, 0.2, 25);
+  const grid = new THREE.GridHelper(1020, 34, 0x383d49, 0x292d36);
+  grid.position.set(60, 0.2, 25);
   scene.add(grid);
 
-  // Shared PBR materials
+  // Shared PBR Materials
   const mats = {
-    alu: new THREE.MeshStandardMaterial({ color: 0xc2cbd6, metalness: 0.78, roughness: 0.30 }),
+    alu: new THREE.MeshStandardMaterial({ color: 0xc2cbd6, metalness: 0.78, roughness: 0.28 }),
     castAlu: new THREE.MeshStandardMaterial({ color: 0x9aa4b2, metalness: 0.65, roughness: 0.42 }),
     chrome: new THREE.MeshStandardMaterial({ color: 0xe6edf5, metalness: 0.94, roughness: 0.10 }),
-    steelDark: new THREE.MeshStandardMaterial({ color: 0x252830, metalness: 0.62, roughness: 0.40 }),
-    petg: new THREE.MeshStandardMaterial({ color: 0x353b46, metalness: 0.06, roughness: 0.54 }),
-    petgLight: new THREE.MeshStandardMaterial({ color: 0x4b5362, metalness: 0.08, roughness: 0.50 }),
-    brass: new THREE.MeshStandardMaterial({ color: 0xdca43b, metalness: 0.86, roughness: 0.22 }),
-    redSpider: new THREE.MeshStandardMaterial({ color: 0xe11d48, metalness: 0.05, roughness: 0.36 }),
+    steelDark: new THREE.MeshStandardMaterial({ color: 0x252830, metalness: 0.62, roughness: 0.38 }),
+    petg: new THREE.MeshStandardMaterial({ color: 0x353d4a, metalness: 0.06, roughness: 0.52 }),
+    petgLight: new THREE.MeshStandardMaterial({ color: 0x4b5563, metalness: 0.08, roughness: 0.48 }),
+    // Dedicated cutaway-capable clones so PETG housing turns translucent cleanly in X-Ray mode
+    petgCut: new THREE.MeshStandardMaterial({ color: 0x374151, metalness: 0.06, roughness: 0.50 }),
+    petgCutLight: new THREE.MeshStandardMaterial({ color: 0x525d70, metalness: 0.08, roughness: 0.46 }),
+    amberGate: new THREE.MeshStandardMaterial({ color: 0xd97706, metalness: 0.08, roughness: 0.36 }),
+    tealReducer: new THREE.MeshStandardMaterial({ color: 0x0d9488, metalness: 0.08, roughness: 0.36 }),
+    brass: new THREE.MeshStandardMaterial({ color: 0xe5b44c, metalness: 0.88, roughness: 0.20 }),
+    pomBlack: new THREE.MeshStandardMaterial({ color: 0x1e2228, metalness: 0.10, roughness: 0.42 }),
+    redSpider: new THREE.MeshStandardMaterial({ color: 0xe11d48, metalness: 0.05, roughness: 0.34 }),
     pcbRed: new THREE.MeshStandardMaterial({ color: 0xb91c1c, metalness: 0.15, roughness: 0.40 }),
     pcbMain: new THREE.MeshStandardMaterial({ map: makePcbTexture(), metalness: 0.18, roughness: 0.48 }),
     heatsinkBlue: new THREE.MeshStandardMaterial({ color: 0x2563eb, metalness: 0.76, roughness: 0.28 }),
     heatsinkBlack: new THREE.MeshStandardMaterial({ color: 0x1b1e24, metalness: 0.68, roughness: 0.34 }),
     rubberBlack: new THREE.MeshStandardMaterial({ color: 0x18191c, metalness: 0.02, roughness: 0.82 }),
-    plasticWhite: new THREE.MeshStandardMaterial({ color: 0xe8eaed, metalness: 0.02, roughness: 0.38 }),
+    plasticWhite: new THREE.MeshStandardMaterial({ color: 0xeef1f5, metalness: 0.02, roughness: 0.34 }),
     tipGreen: new THREE.MeshStandardMaterial({ color: 0x16a34a, metalness: 0.04, roughness: 0.32 }),
-    tipWhite: new THREE.MeshStandardMaterial({ color: 0xdedad0, metalness: 0.04, roughness: 0.32 }),
+    tipIvory: new THREE.MeshStandardMaterial({ color: 0xdedad0, metalness: 0.04, roughness: 0.32 }),
     capRed: new THREE.MeshStandardMaterial({ color: 0xe11d48, metalness: 0.05, roughness: 0.30 }),
     cableBlack: new THREE.MeshStandardMaterial({ color: 0x1f2229, metalness: 0.05, roughness: 0.72 }),
     wireRed: new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.45 }),
@@ -760,15 +1017,23 @@ export function createIsometricBlueprintRenderer({
   const machineRoot = new THREE.Group();
   scene.add(machineRoot);
 
-  // Track named 3D groups for raycasting, highlighting, explosion, and callout anchors
-  const partGroups = new Map(); // partId -> THREE.Object3D[]
-  const anchors = new Map(); // key -> THREE.Object3D
-
+  const partGroups = new Map();
+  const anchors = new Map();
   function registerPart(partId, obj) {
     if (!partGroups.has(partId)) partGroups.set(partId, []);
     partGroups.get(partId).push(obj);
     return obj;
   }
+
+  // Exact shared dual-plane CAD constants (1 unit = 1 mm)
+  const SYRINGE_Z = 26.0;       // Front syringe plane (4.0 mm clear PETG web from D22 brass nut!)
+  const DRIVE_OFFSET_Y = 12.0;  // Rear Block 2 drive deck sits +12 mm above thumb-pad bottom
+  const STEM_LEN_MM = 93.0;     // Stopper bottom -> thumb-pad bottom
+  const PAINT_BOT_Y = 99.0;     // Inside barrel above Luer taper
+  const TIP_Y = 56.0;           // Bottom of conical 14G/12G tips
+  const TRAY_TOP_Y = 51.0;      // Waiting palette top face (5.0 mm below tip!)
+  const REAR_Z = -38.0;         // Center of rear 2020 crossbars & uprights
+  const channelXs = [-162.5, -97.5, -32.5, 32.5, 97.5, 162.5];
 
   // =========================================================================
   // 1. 2020 T-SLOT ALUMINUM EXTRUSION GANTRY FRAME
@@ -777,90 +1042,99 @@ export function createIsometricBlueprintRenderer({
   machineRoot.add(frameGroup);
   registerPart('frame', frameGroup);
 
-  const footGeo = build2020Geometry(220);
-  const uprightGeo = build2020Geometry(315);
-  const crossbarGeo = build2020Geometry(460);
+  const footGeo = build2020Geometry(300);
+  const uprightGeo = build2020Geometry(300);
+  const crossbarGeo = build2020Geometry(450);
 
-  // Left & Right 2020 Stabilizer Feet (along Z)
-  [-210, 210].forEach((x) => {
+  [-215, 215].forEach((x) => {
     const foot = new THREE.Mesh(footGeo, mats.alu);
-    foot.position.set(x, 10, 10);
+    foot.position.set(x, 10, -10);
     foot.castShadow = true;
     foot.receiveShadow = true;
     frameGroup.add(foot);
 
-    // Rubber foot end-caps
-    [-111, 111].forEach((z) => {
+    [-161, 141].forEach((z) => {
       const cap = new THREE.Mesh(new THREE.BoxGeometry(20.4, 20.4, 2.5), mats.rubberBlack);
-      cap.position.set(x, 10, 10 + z);
+      cap.position.set(x, 10, z);
       frameGroup.add(cap);
     });
 
-    // Vertical 315 mm uprights
     const up = new THREE.Mesh(uprightGeo, mats.alu);
     up.rotation.x = Math.PI / 2;
-    up.position.set(x, 177.5, -45);
+    up.position.set(x, 170, REAR_Z); // y = 20..320 mm
     up.castShadow = true;
     frameGroup.add(up);
 
-    // Top black end-cap
     const topCap = new THREE.Mesh(new THREE.BoxGeometry(20.4, 2.5, 20.4), mats.rubberBlack);
-    topCap.position.set(x, 336, -45);
+    topCap.position.set(x, 321.2, REAR_Z);
     frameGroup.add(topCap);
 
-    // Cast 2020 L-brackets joining upright to base foot (front & rear)
     [-1, 1].forEach((dir) => {
       const br = new THREE.Mesh(new THREE.BoxGeometry(18, 22, 22), mats.castAlu);
-      br.position.set(x, 31, -45 + dir * 21);
+      br.position.set(x, 31, REAR_Z + dir * 21);
       frameGroup.add(br);
       const bolt = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.2, 4, 12), mats.chrome);
-      bolt.position.set(x, 22, -45 + dir * 24);
+      bolt.position.set(x, 22, REAR_Z + dir * 24);
       frameGroup.add(bolt);
     });
   });
 
-  // Lower & Upper Rear 500 mm Horizontal Crossbars (along X)
-  [105, 285].forEach((y) => {
+  // Base rear tie-bar (y=10) + Lower crossbar (y=178 -> Block 3) + Upper crossbar (y=310 -> Block 1)
+  [10, 178, 310].forEach((y) => {
     const bar = new THREE.Mesh(crossbarGeo, mats.alu);
     bar.rotation.y = Math.PI / 2;
-    bar.position.set(0, y, -45);
+    bar.position.set(0, y, REAR_Z);
     bar.castShadow = true;
+    bar.receiveShadow = true;
     frameGroup.add(bar);
 
-    // Cast L-brackets at each end
-    [-190, 190].forEach((x) => {
-      const br = new THREE.Mesh(new THREE.BoxGeometry(20, 20, 18), mats.castAlu);
-      br.position.set(x, y - 20, -45);
-      frameGroup.add(br);
-    });
+    if (y > 20) {
+      [-195, 195].forEach((x) => {
+        const br = new THREE.Mesh(new THREE.BoxGeometry(20, 20, 18), mats.castAlu);
+        br.position.set(x, y - 20, REAR_Z);
+        frameGroup.add(br);
+      });
+    }
   });
   tagPart(frameGroup, 'frame');
 
   // =========================================================================
-  // 2. SIX DETAILED MODULAR SYRINGE CASSETTES (CH1..CH6)
+  // 2. SIX 1:1 mm DUAL-PLANE MODULAR SYRINGE CASSETTES (CH1..CH6)
   // =========================================================================
   const cassettes = [];
-  const channelXs = [-155, -93, -31, 31, 93, 155];
   const motorGeo = buildChamferedSquareGeometry(42, 4.5, 40);
-  const motorEndGeo = buildChamferedSquareGeometry(42.2, 4.5, 7);
-  const leadscrewHelixGeo = buildHelixGeometry(4.0, 175, 28);
+  const motorEndGeo = buildChamferedSquareGeometry(42.2, 4.5, 6.5);
+  const leadscrewHelixGeo = buildHelixGeometry(3.9, 246, 82, 0.56);
+  const ovalFlange20 = buildOvalFlangeGeometry(36.0, 23.0, 2.8);
+  const ovalFlange10 = buildOvalFlangeGeometry(30.5, 18.6, 2.6);
+  const carriageForkGeo = buildUForkGeometry(34.0, 22.0, 0, 11.4, 3.0);
+  const carriageCeilGeo = buildUForkGeometry(34.0, 22.0, 0, 7.2, 6.8);
+  const cradleSlotTopGeo = buildUForkGeometry(44.0, 26.0, 0, 11.4, 4.1);
+  const cradleSlotMidGeo = buildUForkGeometry(44.0, 26.0, 0, 18.4, 3.0);
+  const cradleSlotBotGeo = buildUForkGeometry(44.0, 26.0, 0, 11.4, 12.9);
+  const noseUSeatGeo20 = buildUForkGeometry(28.0, 20.0, 0, 11.2, 12.0);
+  const noseUSeatGeo10 = buildUForkGeometry(24.0, 18.0, 0, 8.7, 12.0);
+  const reducerShimGeo = buildUForkGeometry(23.2, 19.0, 0, 8.9, 2.3);
 
   for (let i = 0; i < 6; i++) {
     const cx = channelXs[i];
     const chLabel = `CH${i + 1}`;
     const isWhiteCh = i === 0;
-    const barrelRadius = isWhiteCh ? 10.6 : 8.4;
+    const barrelOuterR = isWhiteCh ? 10.8 : 8.3;
+    const padRadius = isWhiteCh ? 11.0 : 8.6;
+    const padThick = isWhiteCh ? 2.6 : 2.4;
     const maxMl = isWhiteCh ? 20 : 10;
+    const maxStrokeMm = isWhiteCh ? 68.0 : 60.6;
 
     const cassetteGroup = new THREE.Group();
     cassetteGroup.position.set(cx, 0, 0);
     machineRoot.add(cassetteGroup);
 
-    // --- Twin 8 mm x 250 mm Hardened Chrome Steel Linear Rods ---
+    // --- Rear Plane z = 0: Twin 8 mm x 250 mm Hardened Chrome Steel Rods (y = 108..358) ---
     const rodsGroup = new THREE.Group();
     [-21, 21].forEach((rx) => {
-      const rod = new THREE.Mesh(new THREE.CylinderGeometry(4, 4, 200, 20), mats.chrome);
-      rod.position.set(rx, 195, 0);
+      const rod = new THREE.Mesh(new THREE.CylinderGeometry(4, 4, 250, 20), mats.chrome);
+      rod.position.set(rx, 233, 0);
       rod.castShadow = true;
       rodsGroup.add(rod);
     });
@@ -868,138 +1142,177 @@ export function createIsometricBlueprintRenderer({
     registerPart('rods', rodsGroup);
     cassetteGroup.add(rodsGroup);
 
-    // --- PETG Block 3: Bottom Syringe Collar Cradle ---
+    // --- Lower Barrel Nose Guide & Screw Radial Anti-Whip Bushing (y = 108..120 mm) ---
+    const noseGroup = new THREE.Group();
+    noseGroup.position.set(0, 114, 0);
+    const noseRear = new THREE.Mesh(new THREE.BoxGeometry(56, 12, 22), mats.petg);
+    noseRear.castShadow = true;
+    const noseWeb = new THREE.Mesh(new THREE.BoxGeometry(30, 12, 16), mats.petg);
+    noseWeb.position.set(0, 0, 11);
+    const noseBushing = new THREE.Mesh(new THREE.CylinderGeometry(6.8, 6.8, 12.6, 20), mats.pomBlack);
+    const noseFront = new THREE.Mesh(isWhiteCh ? noseUSeatGeo20 : noseUSeatGeo10, mats.petgLight);
+    noseFront.position.set(0, -6, SYRINGE_Z);
+    noseGroup.add(noseRear, noseWeb, noseBushing, noseFront);
+    [-21, 21].forEach((bx) => {
+      const slit = new THREE.Mesh(new THREE.BoxGeometry(7, 12.2, 1.2), mats.rubberBlack);
+      slit.position.set(bx > 0 ? bx + 4 : bx - 4, 0, 0);
+      const bolt = new THREE.Mesh(new THREE.CylinderGeometry(2.0, 2.0, 4, 10), mats.chrome);
+      bolt.rotation.x = Math.PI / 2;
+      bolt.position.set(bx > 0 ? 25 : -25, 0, 12);
+      noseGroup.add(slit, bolt);
+    });
+    tagPart(noseGroup, 'nose_guide', { chIdx: i });
+    registerPart('nose_guide', noseGroup);
+    cassetteGroup.add(noseGroup);
+
+    // --- PETG Block 3: TRUE Top Oval Barrel-Flange Cradle (y = 168..188 mm, bolts to y=178 rail!) ---
     const cradleGroup = new THREE.Group();
-    cradleGroup.position.set(0, 105, 0);
-    const cradleBody = new THREE.Mesh(new THREE.BoxGeometry(58, 16, 36), mats.petg);
-    cradleBody.castShadow = true;
-    cradleGroup.add(cradleBody);
-    // Rear mounting neck to lower 2020 bar
-    const cradleMount = new THREE.Mesh(new THREE.BoxGeometry(28, 18, 22), mats.petg);
-    cradleMount.position.set(0, 0, -25);
-    cradleGroup.add(cradleMount);
-    // Captive hex nuts & M4 pinch bolts on rod clamps
+    cradleGroup.position.set(0, 168, 0);
+    const cradleRear = new THREE.Mesh(new THREE.BoxGeometry(56, 20, 24), mats.petgCut);
+    cradleRear.position.set(0, 10, 0);
+    cradleRear.castShadow = true;
+    const cradleMount = new THREE.Mesh(new THREE.BoxGeometry(28, 20, 18), mats.petg);
+    cradleMount.position.set(0, 10, -20);
+    // Solid web connecting rear rail block to front top-flange U-saddle (stops flush at z = 13.0 -> zero Z-fighting!)
+    const cradleSideWebL = new THREE.Mesh(new THREE.BoxGeometry(9, 19.6, 5.0), mats.petgCut);
+    cradleSideWebL.position.set(-14, 9.8, 10.5);
+    const cradleSideWebR = new THREE.Mesh(new THREE.BoxGeometry(9, 19.6, 5.0), mats.petgCut);
+    cradleSideWebR.position.set(14, 9.8, 10.5);
+    // 3-tier U-saddle creates exact 3.0 mm horizontal flange slot at local y = 12.9..15.9 -> world y = 180.9..183.9 mm!
+    const crBot = new THREE.Mesh(cradleSlotBotGeo, mats.petgCutLight);
+    crBot.position.set(0, 0, SYRINGE_Z);
+    const crMid = new THREE.Mesh(cradleSlotMidGeo, mats.petgCut);
+    crMid.position.set(0, 12.9, SYRINGE_Z);
+    const crTop = new THREE.Mesh(cradleSlotTopGeo, mats.petgCutLight);
+    crTop.position.set(0, 15.9, SYRINGE_Z);
+    cradleGroup.add(cradleRear, cradleMount, cradleSideWebL, cradleSideWebR, crBot, crMid, crTop);
+
+    // Captive M4 hex nuts + pinch bolts on Block 3 rod clamps
     [-25, 25].forEach((bx) => {
       const nut = new THREE.Mesh(new THREE.CylinderGeometry(3.8, 3.8, 3.2, 6), mats.chrome);
       nut.rotation.x = Math.PI / 2;
-      nut.position.set(bx, 0, 18.5);
+      nut.position.set(bx, 10, 13.0);
       cradleGroup.add(nut);
     });
-    // Quick-release front barrel-flange keeper bar
-    const keeper = new THREE.Mesh(new THREE.BoxGeometry(28, 5, 6), mats.petgLight);
-    keeper.position.set(0, 8.5, 13);
-    cradleGroup.add(keeper);
+
+    // Hinged 110 deg Quick-Release Barrel Flange Keeper Gate (amber PETG accent!)
+    const barrelGatePivot = new THREE.Group();
+    barrelGatePivot.position.set(-17.5, 11, SYRINGE_Z + 13.2);
+    const bGatePin = new THREE.Mesh(new THREE.CylinderGeometry(2.0, 2.0, 18, 12), mats.chrome);
+    const bGateBar = new THREE.Mesh(new THREE.BoxGeometry(35, 9, 3.6), mats.amberGate);
+    bGateBar.position.set(17.5, 3, 0);
+    const bGateTab = new THREE.Mesh(new THREE.BoxGeometry(5, 9, 6), mats.amberGate);
+    bGateTab.position.set(35, 3, 2.5);
+    barrelGatePivot.add(bGatePin, bGateBar, bGateTab);
+    cradleGroup.add(barrelGatePivot);
+
     tagPart(cradleGroup, 'cradle', { chIdx: i });
     registerPart('cradle', cradleGroup);
     cassetteGroup.add(cradleGroup);
 
-    // --- PETG Block 1: Top Drive & Thrust Housing + Open-Front NEMA 17 Motor Cage ---
+    // --- PETG Block 1: Top Drive & Thrust Housing (y = 300..320 deck, open-front motor cage) ---
     const topBlockGroup = new THREE.Group();
-    topBlockGroup.position.set(0, 285, 0);
-    const topBody = new THREE.Mesh(new THREE.BoxGeometry(58, 18, 40), mats.petg);
+    topBlockGroup.position.set(0, 310, 0);
+    const topBody = new THREE.Mesh(new THREE.BoxGeometry(56, 20, 30), mats.petg);
     topBody.castShadow = true;
-    topBlockGroup.add(topBody);
-    const topMount = new THREE.Mesh(new THREE.BoxGeometry(28, 20, 22), mats.petg);
-    topMount.position.set(0, 0, -26);
-    topBlockGroup.add(topMount);
+    const topMount = new THREE.Mesh(new THREE.BoxGeometry(28, 20, 18), mats.petg);
+    topMount.position.set(0, 0, -21);
+    topBlockGroup.add(topBody, topMount);
     [-25, 25].forEach((bx) => {
       const nut = new THREE.Mesh(new THREE.CylinderGeometry(3.8, 3.8, 3.2, 6), mats.chrome);
       nut.rotation.x = Math.PI / 2;
-      nut.position.set(bx, 0, 20.5);
+      nut.position.set(bx, 0, 16.0);
       topBlockGroup.add(nut);
     });
-    // Twin side pillars + rear spine supporting the NEMA 17 faceplate (leaving front window open to inspect coupler!)
-    [-19, 19].forEach((px) => {
-      const pillar = new THREE.Mesh(new THREE.BoxGeometry(6.5, 42, 22), mats.petg);
-      pillar.position.set(px, 28, -5);
+    // Rear-offset twin side pillars supporting motor faceplate (y = 363..368) with 100% open front window!
+    [-21, 21].forEach((px) => {
+      const pillar = new THREE.Mesh(new THREE.BoxGeometry(9.0, 44, 14), mats.petg);
+      pillar.position.set(px, 31.5, -10.5);
       pillar.castShadow = true;
       topBlockGroup.add(pillar);
     });
-    const motorPlate = new THREE.Mesh(new THREE.BoxGeometry(45, 5, 44), mats.petgLight);
-    motorPlate.position.set(0, 48.5, 0);
+    const motorPlate = new THREE.Mesh(new THREE.BoxGeometry(48, 5, 44), mats.petgLight);
+    motorPlate.position.set(0, 55.5, 0); // world y = 363..368 mm!
     motorPlate.castShadow = true;
     topBlockGroup.add(motorPlate);
     tagPart(topBlockGroup, 'topblock', { chIdx: i });
     registerPart('topblock', topBlockGroup);
     cassetteGroup.add(topBlockGroup);
 
-    // --- Dual F8-16M Axial Thrust Bearing Sandwich + 8 mm Shaft Lock Collars ---
+    // --- Dual F8-16M Axial Thrust Bearing Sandwich + 8 mm Black-Oxide Lock Collars ---
     const thrustGroup = new THREE.Group();
-    thrustGroup.position.set(0, 285, 0);
+    thrustGroup.position.set(0, 310, 0);
     const buildThrustUnit = (yOff, collarDir) => {
       const g = new THREE.Group();
       g.position.y = yOff;
-      const race1 = new THREE.Mesh(new THREE.CylinderGeometry(8.2, 8.2, 1.4, 24), mats.chrome);
+      const race1 = new THREE.Mesh(new THREE.CylinderGeometry(8.2, 8.2, 1.4, 28), mats.chrome);
       race1.position.y = -1.8;
-      const race2 = new THREE.Mesh(new THREE.CylinderGeometry(8.2, 8.2, 1.4, 24), mats.chrome);
+      const race2 = new THREE.Mesh(new THREE.CylinderGeometry(8.2, 8.2, 1.4, 28), mats.chrome);
       race2.position.y = 1.8;
-      const cage = new THREE.Mesh(new THREE.CylinderGeometry(7.8, 7.8, 2.0, 24), mats.brass);
-      g.add(race1, race2, cage);
-      // 8 tiny visible steel thrust balls
-      for (let b = 0; b < 8; b++) {
-        const ang = (b / 8) * Math.PI * 2;
-        const ball = new THREE.Mesh(new THREE.SphereGeometry(1.3, 10, 10), mats.chrome);
+      const cageGroup = new THREE.Group();
+      const cage = new THREE.Mesh(new THREE.CylinderGeometry(7.8, 7.8, 1.8, 28), mats.brass);
+      cageGroup.add(cage);
+      for (let b = 0; b < 10; b++) {
+        const ang = (b / 10) * Math.PI * 2;
+        const ball = new THREE.Mesh(new THREE.SphereGeometry(1.25, 10, 10), mats.chrome);
         ball.position.set(Math.cos(ang) * 6.2, 0, Math.sin(ang) * 6.2);
-        g.add(ball);
+        cageGroup.add(ball);
       }
-      // 8 mm Set-Screw Shaft Locking Collar
-      const collar = new THREE.Mesh(new THREE.CylinderGeometry(7.6, 7.6, 6.0, 20), mats.steelDark);
-      collar.position.y = collarDir * 5.6;
-      const grub = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.5, 3, 8), mats.chrome);
+      g.add(race1, race2, cageGroup);
+      // Co-rotating 8 mm black-oxide collar + bright asymmetric radial chrome M3 grub screw
+      const collarGroup = new THREE.Group();
+      collarGroup.position.y = collarDir * 5.5;
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(7.8, 7.8, 6.0, 24), mats.steelDark);
+      const grub = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 1.6, 4.0, 10), mats.chrome);
       grub.rotation.z = Math.PI / 2;
-      grub.position.set(7.4, collarDir * 5.6, 0);
-      g.add(collar, grub);
-      return g;
+      grub.position.set(7.6, 0, 0);
+      collarGroup.add(collar, grub);
+      g.add(collarGroup);
+      return { group: g, cageGroup, collarGroup };
     };
-    const thrustLower = buildThrustUnit(-11.5, -1);
-    const thrustUpper = buildThrustUnit(11.5, 1);
-    thrustGroup.add(thrustLower, thrustUpper);
+    const thrustLower = buildThrustUnit(-12.5, -1); // world bearing 295..300, collar 289..295
+    const thrustUpper = buildThrustUnit(12.5, 1);   // world bearing 320..325, collar 325..331
+    thrustGroup.add(thrustLower.group, thrustUpper.group);
     tagPart(thrustGroup, 'thrust', { chIdx: i });
     registerPart('thrust', thrustGroup);
     cassetteGroup.add(thrustGroup);
 
-    // --- Red PCB Mechanical Endstop Switch (with Live Emissive LED) ---
+    // --- Red PCB Mechanical Top Homing Endstop Switch (x = -25, y = 285, z = +10) ---
     const endstopGroup = new THREE.Group();
-    endstopGroup.position.set(-22, 270, 17);
-    const esPcb = new THREE.Mesh(new THREE.BoxGeometry(16, 12, 2), mats.pcbRed);
+    endstopGroup.position.set(-25, 285, 10);
+    const esPcb = new THREE.Mesh(new THREE.BoxGeometry(16, 12, 2.2), mats.pcbRed);
     const esBody = new THREE.Mesh(new THREE.BoxGeometry(11, 6, 5), mats.rubberBlack);
     esBody.position.set(0, -2, 3);
     const esLever = new THREE.Mesh(new THREE.BoxGeometry(12, 1.2, 3), mats.chrome);
     esLever.position.set(2, -6, 3);
     esLever.rotation.z = -0.22;
     const esLedMat = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 0.25 });
-    const esLed = new THREE.Mesh(new THREE.SphereGeometry(1.6, 10, 10), esLedMat);
+    const esLed = new THREE.Mesh(new THREE.SphereGeometry(1.7, 10, 10), esLedMat);
     esLed.position.set(-5, 3, 2);
     endstopGroup.add(esPcb, esBody, esLever, esLed);
     tagPart(endstopGroup, 'endstop', { chIdx: i });
     registerPart('endstop', endstopGroup);
     cassetteGroup.add(endstopGroup);
 
-    // --- 5x8 mm Plum / Spider Jaw Coupler (Red Polyurethane Spider) ---
-    const couplerGroup = new THREE.Group();
-    couplerGroup.position.set(0, 316, 0);
-    const hubLow = new THREE.Mesh(new THREE.CylinderGeometry(10, 10, 8.5, 24), mats.alu);
-    hubLow.position.y = -7.5;
-    const spider = new THREE.Mesh(new THREE.CylinderGeometry(10.2, 10.2, 6.5, 6), mats.redSpider);
-    const hubHi = new THREE.Mesh(new THREE.CylinderGeometry(10, 10, 8.5, 24), mats.alu);
-    hubHi.position.y = 7.5;
-    couplerGroup.add(hubLow, spider, hubHi);
+    // --- Authentic 3-Jaw Interlocking 5x8 mm Plum Coupler (y = 335..360 mm) ---
+    const couplerGroup = buildPlumCouplerGroup(mats);
+    couplerGroup.position.set(0, 347.5, 0);
     tagPart(couplerGroup, 'coupler', { chIdx: i });
     registerPart('coupler', couplerGroup);
     cassetteGroup.add(couplerGroup);
 
-    // --- Authentic 3-Stack NEMA 17 Stepper Motor (42x42x40 mm) ---
+    // --- NEMA 17 Stepper Motor (42-40, y = 368..408 mm, 5 mm D-shaft y = 350..368 mm) ---
     const motorGroup = new THREE.Group();
-    motorGroup.position.set(0, 336, 0);
+    motorGroup.position.set(0, 368, 0);
     const motStack = new THREE.Mesh(motorGeo, mats.steelDark);
     motStack.castShadow = true;
     const motBotBell = new THREE.Mesh(motorEndGeo, mats.alu);
     const motTopBell = new THREE.Mesh(motorEndGeo, mats.alu);
-    motTopBell.position.y = 33.5;
-    const motPilot = new THREE.Mesh(new THREE.CylinderGeometry(11, 11, 2.5, 24), mats.alu);
-    motPilot.position.y = -1.2;
-    const motShaft = new THREE.Mesh(new THREE.CylinderGeometry(2.5, 2.5, 16, 16), mats.chrome);
-    motShaft.position.y = -8;
+    motTopBell.position.y = 34.0;
+    const motPilot = new THREE.Mesh(new THREE.CylinderGeometry(11, 11, 2.2, 24), mats.alu);
+    motPilot.position.y = -1.1;
+    const motShaft = new THREE.Mesh(new THREE.CylinderGeometry(2.5, 2.5, 18, 16), mats.chrome);
+    motShaft.position.y = -9.0;
     const motJst = new THREE.Mesh(new THREE.BoxGeometry(15, 7, 6), mats.plasticWhite);
     motJst.position.set(0, 10, -23);
     const motLabelBadge = new THREE.Mesh(
@@ -1010,7 +1323,6 @@ export function createIsometricBlueprintRenderer({
     motLabelBadge.position.set(0, 41.35, 0);
     motLabelBadge.userData._skipHighlight = true;
     motorGroup.add(motStack, motBotBell, motTopBell, motPilot, motShaft, motJst, motLabelBadge);
-    // 4 stainless corner M3 bolts
     [[-15.5, -15.5], [15.5, -15.5], [-15.5, 15.5], [15.5, 15.5]].forEach(([bx, bz]) => {
       const bolt = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.2, 3, 12), mats.chrome);
       bolt.position.set(bx, 41.2, bz);
@@ -1021,166 +1333,283 @@ export function createIsometricBlueprintRenderer({
     registerPart('motors', motorGroup);
     cassetteGroup.add(motorGroup);
 
-    // --- Single-Start TR8x2 Leadscrew (Spinning Helix) ---
+    // --- Single-Start TR8x2 Leadscrew (250 mm exact: y = 95..345 mm, z = 0) ---
     const screwGroup = new THREE.Group();
-    screwGroup.position.set(0, 130, 0);
-    const screwCore = new THREE.Mesh(new THREE.CylinderGeometry(3.3, 3.3, 178, 16), mats.chrome);
-    screwCore.position.y = 89;
+    screwGroup.position.set(0, 95, 0);
+    const screwCore = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.2, 250, 16), mats.chrome);
+    screwCore.position.y = 125;
     const screwHelix = new THREE.Mesh(leadscrewHelixGeo, mats.alu);
-    screwGroup.add(screwCore, screwHelix);
+    screwHelix.position.y = 2;
+    // Asymmetric painted key stripe on upper shank so exact rotations read visibly
+    const screwKey = new THREE.Mesh(new THREE.BoxGeometry(1.4, 18, 1.4), mats.capRed);
+    screwKey.position.set(3.2, 232, 0);
+    screwGroup.add(screwCore, screwHelix, screwKey);
     tagPart(screwGroup, 'leadscrew', { chIdx: i });
     registerPart('leadscrew', screwGroup);
     cassetteGroup.add(screwGroup);
 
-    // --- Moving Plunger Carriage (Block 2 + 2x LM8UU + Brass TR8x2 Nut + Captive Latch) ---
+    // --- Moving PETG Block 2: Stepped Plunger Carriage (rear driveY = padBottom + 12 mm!) ---
     const carriageGroup = new THREE.Group();
-    carriageGroup.position.set(0, 215, 0);
-    const carBody = new THREE.Mesh(new THREE.BoxGeometry(56, 20, 34), mats.petgLight);
-    carBody.castShadow = true;
-    carriageGroup.add(carBody);
+    carriageGroup.position.set(0, 220, 0);
 
-    // Gold-Brass TR8x2 Flange Nut bolted on top of carriage
-    const brassCollar = new THREE.Mesh(new THREE.CylinderGeometry(5.8, 5.8, 11, 20), mats.brass);
-    brassCollar.position.y = 14;
-    const brassFlange = new THREE.Mesh(new THREE.CylinderGeometry(11, 11, 3.5, 24), mats.brass);
-    brassFlange.position.y = 11.5;
-    carriageGroup.add(brassCollar, brassFlange);
+    // Rear drive bridge (spans local y = +1.0 .. +21.5 -> driveY = +12.0, LM8UU = 0.0 .. +24.0!)
+    const carRearDeck = new THREE.Mesh(new THREE.BoxGeometry(56, 20.5, 22), mats.petgCutLight);
+    carRearDeck.position.set(0, 11.25, 0);
+    carRearDeck.castShadow = true;
+    carriageGroup.add(carRearDeck);
 
-    // 2x LM8UU Linear Ball Bearings on twin rods
+    // Left top-homing striker flag (hits red PCB endstop lever at 100% full!)
+    const striker = new THREE.Mesh(new THREE.BoxGeometry(7, 4, 10), mats.petgLight);
+    striker.position.set(-25, 20.0, 10);
+    carriageGroup.add(striker);
+
+    // 4.0 mm solid structural web & stepped-down twin triangular side gussets linking z=0 -> z=+26
+    const carWeb = new THREE.Mesh(new THREE.BoxGeometry(34, 18, 4.0), mats.petgCut);
+    carWeb.position.set(0, 5.5, 13.0);
+    carriageGroup.add(carWeb);
+    [-13.5, 13.5].forEach((gx) => {
+      const gus = new THREE.Mesh(new THREE.BoxGeometry(5.5, 14, 12), mats.petgCut);
+      gus.position.set(gx, 9.0, 16.0);
+      gus.rotation.x = 0.35;
+      carriageGroup.add(gus);
+    });
+
+    // Forward bi-directional captive thumb-flange pocket centered at z = +26.0 mm:
+    // Lower U-fork retraction shelf (local y = -3.0 .. 0.0 -> touches thumb-pad bottom at y = 0!)
+    const lowerFork = new THREE.Mesh(carriageForkGeo, mats.petgCutLight);
+    lowerFork.position.set(0, -3.0, SYRINGE_Z);
+    // Transverse +-cruciform rib keyway shoulders gripping plunger shaft fins
+    [-1, 1].forEach((sx) => {
+      const rib = new THREE.Mesh(new THREE.BoxGeometry(3.2, 4.0, 4.2), mats.petgCut);
+      rib.position.set(sx * 4.5, -2.5, SYRINGE_Z + 5.8);
+      carriageGroup.add(rib);
+    });
+    // Solid upper thrust ceiling (nominal local y = +padThick+0.08 -> shifts +1.12 mm up in slopTest!)
+    const upperCeiling = new THREE.Mesh(carriageCeilGeo, mats.petgCutLight);
+    upperCeiling.position.set(0, padThick + 0.08, SYRINGE_Z);
+    // Side walls bridging lower U-fork to upper ceiling (solid behind, sight-window in front!)
+    [-14.5, 14.5].forEach((wx) => {
+      const sw = new THREE.Mesh(new THREE.BoxGeometry(5.0, 12.6, 22.0), mats.petgCut);
+      sw.position.set(wx, 3.3, SYRINGE_Z);
+      carriageGroup.add(sw);
+    });
+    carriageGroup.add(lowerFork, upperCeiling);
+
+    // Teal snap-in 10 mL step-reducer collar (CH2..CH6 adapt D22.0 pocket -> D17.2 thumb pad!)
+    if (!isWhiteCh) {
+      const reducer = new THREE.Mesh(reducerShimGeo, mats.tealReducer);
+      reducer.position.set(0, 0.05, SYRINGE_Z);
+      tagPart(reducer, 'reducer_10ml', { chIdx: i });
+      registerPart('reducer_10ml', reducer);
+      carriageGroup.add(reducer);
+    }
+
+    // Pivoting 110 deg amber quick-release front keeper gate on M3 shoulder bolt!
+    const plungerGatePivot = new THREE.Group();
+    plungerGatePivot.position.set(-15.0, 3.2, SYRINGE_Z + 11.4);
+    const pPin = new THREE.Mesh(new THREE.CylinderGeometry(1.9, 1.9, 14.5, 12), mats.chrome);
+    const pGate = new THREE.Mesh(new THREE.BoxGeometry(30.0, 9.6, 3.4), mats.amberGate);
+    pGate.position.set(15.0, 0, 0);
+    const pLip = new THREE.Mesh(new THREE.BoxGeometry(10.0, 3.0, 5.2), mats.amberGate);
+    pLip.position.set(15.0, -3.2, -2.5);
+    const pTab = new THREE.Mesh(new THREE.BoxGeometry(5.0, 9.6, 6.2), mats.amberGate);
+    pTab.position.set(30.0, 0, 2.2);
+    plungerGatePivot.add(pPin, pGate, pLip, pTab);
+    tagPart(plungerGatePivot, 'plunger_latch', { chIdx: i });
+    registerPart('plunger_latch', plungerGatePivot);
+    carriageGroup.add(plungerGatePivot);
+
+    // Top-Mounted Machined Brass TR8x2 T-Flange Nut (face compression + 4x M3 bolts + captive hex nuts!)
+    const nutGroup = new THREE.Group();
+    nutGroup.position.set(0, DRIVE_OFFSET_Y, 0);
+    const brassFlange = new THREE.Mesh(new THREE.CylinderGeometry(11.0, 11.0, 3.5, 28), mats.brass);
+    brassFlange.position.y = 11.25; // sits flush on rear deck top y = DRIVE_OFFSET_Y + 9.5 = 21.5!
+    const brassCollar = new THREE.Mesh(new THREE.CylinderGeometry(5.8, 5.8, 10.2, 22), mats.brass);
+    brassCollar.position.y = 4.6; // downward barrel recessed inside PETG Block 2!
+    nutGroup.add(brassFlange, brassCollar);
+    for (let b = 0; b < 4; b++) {
+      const ang = (b / 4) * Math.PI * 2 + Math.PI / 4;
+      const bx = Math.cos(ang) * 8.0;
+      const bz = Math.sin(ang) * 8.0;
+      const boltHead = new THREE.Mesh(new THREE.CylinderGeometry(1.9, 1.9, 2.8, 10), mats.chrome);
+      boltHead.position.set(bx, 14.3, bz);
+      const boltStem = new THREE.Mesh(new THREE.CylinderGeometry(1.3, 1.3, 24, 8), mats.chrome);
+      boltStem.position.set(bx, 1.5, bz);
+      const capHex = new THREE.Mesh(new THREE.CylinderGeometry(2.9, 2.9, 2.6, 6), mats.chrome);
+      capHex.position.set(bx, -11.4, bz); // underside captive M3 hex nut pocket!
+      nutGroup.add(boltHead, boltStem, capHex);
+    }
+    tagPart(nutGroup, 'brass_nut', { chIdx: i });
+    registerPart('brass_nut', nutGroup);
+    carriageGroup.add(nutGroup);
+
+    // Twin 24 mm LM8UU Linear Ball Bearings on rear rods (centered at y = DRIVE_OFFSET_Y = +12.0!)
     const lmGroup = new THREE.Group();
+    lmGroup.position.y = DRIVE_OFFSET_Y;
     [-21, 21].forEach((lx) => {
-      const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(7.6, 7.6, 25, 22), mats.alu);
+      const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(7.6, 7.6, 24.0, 24), mats.alu);
       sleeve.position.set(lx, 0, 0);
-      const sealTop = new THREE.Mesh(new THREE.CylinderGeometry(7.8, 7.8, 2.2, 22), mats.rubberBlack);
-      sealTop.position.set(lx, 12.2, 0);
-      const sealBot = new THREE.Mesh(new THREE.CylinderGeometry(7.8, 7.8, 2.2, 22), mats.rubberBlack);
-      sealBot.position.set(lx, -12.2, 0);
-      lmGroup.add(sleeve, sealTop, sealBot);
+      const sealTop = new THREE.Mesh(new THREE.CylinderGeometry(7.8, 7.8, 2.0, 24), mats.rubberBlack);
+      sealTop.position.set(lx, 11.4, 0);
+      const sealBot = new THREE.Mesh(new THREE.CylinderGeometry(7.8, 7.8, 2.0, 24), mats.rubberBlack);
+      sealBot.position.set(lx, -11.4, 0);
+      const clampBolt = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 1.8, 4.0, 6), mats.chrome);
+      clampBolt.rotation.x = Math.PI / 2;
+      clampBolt.position.set(lx > 0 ? lx + 5 : lx - 5, 0, 12.2);
+      lmGroup.add(sleeve, sealTop, sealBot, clampBolt);
     });
     tagPart(lmGroup, 'lm8uu', { chIdx: i });
     registerPart('lm8uu', lmGroup);
     carriageGroup.add(lmGroup);
 
-    // Front captive thumb-flange C-clamp gripping plunger disc cleanly
-    const latch = new THREE.Mesh(new THREE.BoxGeometry(26, 9, 12), mats.petg);
-    latch.position.set(0, 0, 14);
-    carriageGroup.add(latch);
     tagPart(carriageGroup, 'carriage', { chIdx: i });
+    // Restore granular raycast IDs on sub-assemblies inside carriageGroup
+    tagPart(nutGroup, 'brass_nut', { chIdx: i });
+    tagPart(lmGroup, 'lm8uu', { chIdx: i });
+    tagPart(plungerGatePivot, 'plunger_latch', { chIdx: i });
     registerPart('carriage', carriageGroup);
     cassetteGroup.add(carriageGroup);
 
-    // --- Refillable Translucent Luer-Lock Syringe + Dynamic Paint Column + Plunger ---
+    // --- Translucent Front-Plane Luer-Lock Syringe (z = +26.0 mm, barrel y = 97..181 mm!) ---
     const syringeGroup = new THREE.Group();
-    syringeGroup.position.set(0, 105, 0);
+    syringeGroup.position.set(0, 0, SYRINGE_Z);
 
-    // Oval polypropylene barrel finger-flanges locked into Block 3
-    const flange = new THREE.Mesh(new THREE.BoxGeometry(barrelRadius * 3.1, 3.2, barrelRadius * 2.0), mats.plasticWhite);
-    flange.position.y = 8.5;
+    // TRUE top oval finger-flange (sits in Block 3 slot at y = 181.0..183.8 mm!)
+    const flange = new THREE.Mesh(isWhiteCh ? ovalFlange20 : ovalFlange10, mats.plasticWhite);
+    flange.position.y = 181.0;
     syringeGroup.add(flange);
 
     // Threaded Luer-Lock bottom collar
-    const luerHub = new THREE.Mesh(new THREE.CylinderGeometry(4.8, 4.4, 8, 18), mats.plasticWhite);
-    luerHub.position.y = -11;
+    const luerHub = new THREE.Mesh(new THREE.CylinderGeometry(4.8, 4.4, 12, 20), mats.plasticWhite);
+    luerHub.position.y = 91.0;
     syringeGroup.add(luerHub);
 
-    // Translucent frosted polypropylene outer barrel (y = -7 .. +78 -> height 85 mm)
-    const barrelMat = new THREE.MeshPhysicalMaterial({
-      color: 0xf4f7fb,
-      roughness: 0.16,
-      metalness: 0.0,
-      transparent: true,
-      opacity: 0.34,
-      depthWrite: false,
-    });
-    const barrelMesh = new THREE.Mesh(new THREE.CylinderGeometry(barrelRadius, barrelRadius, 86, 28), barrelMat);
-    barrelMesh.position.y = 36;
+    // Frosted translucent polypropylene barrel
+    const barrelMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(barrelOuterR, barrelOuterR, 84, 32),
+      new THREE.MeshPhysicalMaterial({ color: 0xf4f7fb, roughness: 0.14, metalness: 0.0, transparent: true, opacity: 0.30, depthWrite: false })
+    );
+    barrelMesh.position.y = 139.0;
     syringeGroup.add(barrelMesh);
 
-    // Printed graduation markings wrap
-    const scaleWrapMat = new THREE.MeshBasicMaterial({
-      map: makeSyringeLabelTexture(chLabel, maxMl),
-      transparent: true,
-      opacity: 0.92,
-      depthWrite: false,
-    });
-    const scaleWrap = new THREE.Mesh(new THREE.CylinderGeometry(barrelRadius + 0.15, barrelRadius + 0.15, 76, 28, 1, true), scaleWrapMat);
-    scaleWrap.position.y = 38;
+    // Printed graduation scale wrap
+    const scaleWrap = new THREE.Mesh(
+      new THREE.CylinderGeometry(barrelOuterR + 0.15, barrelOuterR + 0.15, 72, 32, 1, true),
+      new THREE.MeshBasicMaterial({ map: makeSyringeLabelTexture(chLabel, maxMl), transparent: true, opacity: 0.9, depthWrite: false })
+    );
+    scaleWrap.position.y = 140.0;
     scaleWrap.rotation.y = -Math.PI * 0.22;
     syringeGroup.add(scaleWrap);
 
-    // Live glossy wet oil-paint column inside barrel (scales dynamically in Y!)
-    const paintMat = new THREE.MeshStandardMaterial({ color: 0xd49574, roughness: 0.16, metalness: 0.04 });
-    const paintCol = new THREE.Mesh(new THREE.CylinderGeometry(barrelRadius - 0.9, barrelRadius - 0.9, 1, 24), paintMat);
-    paintCol.position.y = -6;
+    // Dynamic glossy wet oil-paint column inside barrel (bottom = y 99.0 mm)
+    const paintMat = new THREE.MeshStandardMaterial({ color: 0xd49574, roughness: 0.15, metalness: 0.03 });
+    const paintCol = new THREE.Mesh(new THREE.CylinderGeometry(barrelOuterR - 0.9, barrelOuterR - 0.9, 1, 28), paintMat);
+    paintCol.position.y = PAINT_BOT_Y;
     paintCol.userData._skipHighlight = true;
     syringeGroup.add(paintCol);
 
-    // Twin-rib black rubber piston stopper + cruciform (+) white plunger shaft
+    // High-Def Twin-Rib Rubber Piston + Cruciform (+) Stem + Knurled Thumb-Pad!
     const stopperGroup = new THREE.Group();
-    const rib1 = new THREE.Mesh(new THREE.CylinderGeometry(barrelRadius - 0.6, barrelRadius - 0.6, 3.2, 24), mats.rubberBlack);
-    const rib2 = new THREE.Mesh(new THREE.CylinderGeometry(barrelRadius - 0.6, barrelRadius - 0.6, 3.2, 24), mats.rubberBlack);
-    rib2.position.y = 5.2;
-    const ribCore = new THREE.Mesh(new THREE.CylinderGeometry(barrelRadius - 1.6, barrelRadius - 1.6, 5.2, 20), mats.rubberBlack);
-    ribCore.position.y = 2.6;
-    // Cruciform + stem
-    const stemA = new THREE.Mesh(new THREE.BoxGeometry(barrelRadius * 1.1, 66, 2.2), mats.plasticWhite);
-    stemA.position.y = 39;
-    const stemB = new THREE.Mesh(new THREE.BoxGeometry(2.2, 66, barrelRadius * 1.1), mats.plasticWhite);
-    stemB.position.y = 39;
-    const thumbPad = new THREE.Mesh(new THREE.CylinderGeometry(barrelRadius * 1.05, barrelRadius * 1.05, 3.2, 24), mats.plasticWhite);
-    thumbPad.position.y = 72;
-    stopperGroup.add(rib1, rib2, ribCore, stemA, stemB, thumbPad);
+    const ribNose = new THREE.Mesh(new THREE.ConeGeometry(barrelOuterR - 1.2, 2.2, 24), mats.rubberBlack);
+    ribNose.rotation.x = Math.PI;
+    ribNose.position.y = 1.1;
+    const rib1 = new THREE.Mesh(new THREE.CylinderGeometry(barrelOuterR - 0.6, barrelOuterR - 0.6, 2.8, 28), mats.rubberBlack);
+    rib1.position.y = 2.8;
+    const ribCore = new THREE.Mesh(new THREE.CylinderGeometry(barrelOuterR - 1.8, barrelOuterR - 1.8, 3.8, 24), mats.rubberBlack);
+    ribCore.position.y = 5.0;
+    const rib2 = new THREE.Mesh(new THREE.CylinderGeometry(barrelOuterR - 0.6, barrelOuterR - 0.6, 2.8, 28), mats.rubberBlack);
+    rib2.position.y = 7.1;
+
+    // 4-fin +-cruciform white polypropylene stem (spans y = 8.5 .. 93.0 mm!)
+    const finW = barrelOuterR * 1.18;
+    const stemH = STEM_LEN_MM - 8.5;
+    const stemA = new THREE.Mesh(new THREE.BoxGeometry(finW, stemH, 2.0), mats.plasticWhite);
+    stemA.position.y = 8.5 + stemH / 2;
+    const stemB = new THREE.Mesh(new THREE.BoxGeometry(2.0, stemH, finW), mats.plasticWhite);
+    stemB.position.y = 8.5 + stemH / 2;
+    const stiffDisc1 = new THREE.Mesh(new THREE.CylinderGeometry(finW * 0.5, finW * 0.5, 1.4, 24), mats.plasticWhite);
+    stiffDisc1.position.y = 32;
+    const stiffDisc2 = new THREE.Mesh(new THREE.CylinderGeometry(finW * 0.5, finW * 0.5, 1.4, 24), mats.plasticWhite);
+    stiffDisc2.position.y = 66;
+    // Narrowed neck right under the thumb-pad so the lower U-fork seats snugly
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(Math.min(5.2, barrelOuterR * 0.56), Math.min(5.2, barrelOuterR * 0.56), 5.0, 20), mats.plasticWhite);
+    neck.position.y = STEM_LEN_MM - 2.5;
+
+    const thumbPadGroup = new THREE.Group();
+    thumbPadGroup.position.y = STEM_LEN_MM;
+    const thumbDisc = new THREE.Mesh(new THREE.CylinderGeometry(padRadius, padRadius, padThick, 32), mats.plasticWhite);
+    thumbDisc.position.y = padThick / 2;
+    // Crisp dark rim chamfer line so vertical gap/slop against Block 2 U-fork reads razor-sharp!
+    const thumbRim = new THREE.Mesh(new THREE.TorusGeometry(padRadius - 0.15, 0.25, 8, 32), mats.steelDark);
+    thumbRim.rotation.x = Math.PI / 2;
+    thumbRim.position.y = padThick;
+    thumbPadGroup.add(thumbDisc, thumbRim);
+
+    stopperGroup.add(ribNose, rib1, ribCore, rib2, stemA, stemB, stiffDisc1, stiffDisc2, neck, thumbPadGroup);
+    tagPart(stopperGroup, 'syringe', { chIdx: i });
+    tagPart(thumbPadGroup, 'plunger_head', { chIdx: i });
+    registerPart('plunger_head', thumbPadGroup);
     syringeGroup.add(stopperGroup);
 
     tagPart(syringeGroup, 'syringe', { chIdx: i });
+    tagPart(thumbPadGroup, 'plunger_head', { chIdx: i });
     registerPart('syringe', syringeGroup);
     registerPart('syringes', syringeGroup);
     cassetteGroup.add(syringeGroup);
 
-    // --- Conical Tapered 14G (Green) / 12G (Ivory) Nozzle + Twist-On Crimson Tip Cap ---
+    // --- Conical Tapered 12G (Ivory) / 14G (Green) Nozzle ending at EXACT y = 56.0 mm ---
     const nozzleGroup = new THREE.Group();
-    nozzleGroup.position.set(0, 90, 0);
-    const tipMat = isWhiteCh ? mats.tipWhite : mats.tipGreen;
-    const tipCollar = new THREE.Mesh(new THREE.CylinderGeometry(4.8, 4.4, 7, 18), tipMat);
-    tipCollar.position.y = -3.5;
-    const tipCone = new THREE.Mesh(new THREE.CylinderGeometry(3.6, 1.1, 24, 20), tipMat);
-    tipCone.position.y = -19;
+    nozzleGroup.position.set(0, 0, SYRINGE_Z);
+    const tipMat = isWhiteCh ? mats.tipIvory : mats.tipGreen;
+    const tipCollar = new THREE.Mesh(new THREE.CylinderGeometry(4.8, 4.3, 6.5, 20), tipMat);
+    tipCollar.position.y = 82.0;
+    const tipCone = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 1.1, 23.0, 22), tipMat);
+    tipCone.position.y = 67.5; // ends at y = 56.0 mm!
     nozzleGroup.add(tipCollar, tipCone);
 
-    // Crimson Luer-Lock Sealing Cap (visible when cap_installed === true)
+    // Stubby crimson twist-on sealing cap (clears tray y=51 by 1.0 mm!)
     const capGroup = new THREE.Group();
-    capGroup.position.y = -30;
+    capGroup.position.y = 59.0; // bottom = y 52.0 mm!
     const capBody = new THREE.Mesh(new THREE.CylinderGeometry(4.4, 3.6, 14, 16), mats.capRed);
     const capGrip = new THREE.Mesh(new THREE.CylinderGeometry(5.2, 5.2, 4, 8), mats.capRed);
-    capGrip.position.y = -5;
+    capGrip.position.y = -4.5;
     capGroup.add(capBody, capGrip);
     capGroup.visible = false;
     nozzleGroup.add(capGroup);
 
-    // Live glossy extruded paste ribbon touching down neatly onto waiting palette mound
+    // Live extruded paste ribbon connecting tip (56) -> waiting mound (51)
     const ribbonMat = new THREE.MeshStandardMaterial({ color: 0xd49574, roughness: 0.14, metalness: 0.02 });
-    const ribbonMesh = new THREE.Mesh(new THREE.CylinderGeometry(1.3, 1.8, 13.5, 14), ribbonMat);
-    ribbonMesh.position.y = -36.5;
+    const ribbonMesh = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.7, 7.0, 14), ribbonMat);
+    ribbonMesh.position.y = 53.0;
     ribbonMesh.visible = false;
     ribbonMesh.userData._skipHighlight = true;
+    ribbonMesh.userData._ignoreBounds = true;
     nozzleGroup.add(ribbonMesh);
+
+    // Residual ooze droplet (shown when testing 1.2 mm latch slop!)
+    const oozeDropMesh = new THREE.Mesh(new THREE.SphereGeometry(2.8, 14, 12), ribbonMat);
+    oozeDropMesh.position.y = 53.8;
+    oozeDropMesh.visible = false;
+    oozeDropMesh.userData._skipHighlight = true;
+    oozeDropMesh.userData._ignoreBounds = true;
+    nozzleGroup.add(oozeDropMesh);
 
     tagPart(nozzleGroup, 'nozzle', { chIdx: i });
     registerPart('nozzle', nozzleGroup);
     registerPart('nozzles', nozzleGroup);
     cassetteGroup.add(nozzleGroup);
 
-    // Stepper harness cable routed neatly along upper rear 2020 rail & right upright into its TMC2209 socket
-    const drvWorldX = 310 + (-56 + i * 16);
+    // Stepper harness cable routed neatly along upper rear 2020 rail -> TMC2209 socket
+    const drvWorldX = 320 + (-56 + i * 16);
     const cableCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(cx, 346, -24),
-      new THREE.Vector3(cx, 336, -54 - i * 1.2),
-      new THREE.Vector3(cx + 18, 288, -58 - i * 1.2),
-      new THREE.Vector3(222, 282, -56 - i * 1.1),
-      new THREE.Vector3(228, 145, -52 - i * 1.1),
-      new THREE.Vector3(drvWorldX, 58, -44),
+      new THREE.Vector3(cx, 378, -24),
+      new THREE.Vector3(cx, 360, -48 - i * 1.2),
+      new THREE.Vector3(cx + 18, 308, -52 - i * 1.2),
+      new THREE.Vector3(228, 302, -50 - i * 1.1),
+      new THREE.Vector3(234, 150, -46 - i * 1.1),
+      new THREE.Vector3(drvWorldX, 58, -42),
     ]);
-    const cableMesh = new THREE.Mesh(new THREE.TubeGeometry(cableCurve, 28, 1.6, 8, false), mats.cableBlack);
+    const cableMesh = new THREE.Mesh(new THREE.TubeGeometry(cableCurve, 28, 1.5, 8, false), mats.cableBlack);
     tagPart(cableMesh, 'cables', { chIdx: i });
     registerPart('cables', cableMesh);
     machineRoot.add(cableMesh);
@@ -1188,11 +1617,15 @@ export function createIsometricBlueprintRenderer({
     cassettes.push({
       index: i,
       label: chLabel,
+      maxMl,
+      maxStrokeMm,
+      padThick,
       group: cassetteGroup,
       rodsGroup,
+      noseGroup,
       cradleGroup,
+      barrelGatePivot,
       topBlockGroup,
-      thrustGroup,
       thrustLower,
       thrustUpper,
       endstopGroup,
@@ -1201,6 +1634,8 @@ export function createIsometricBlueprintRenderer({
       motorGroup,
       screwGroup,
       carriageGroup,
+      upperCeiling,
+      plungerGatePivot,
       syringeGroup,
       paintCol,
       paintMat,
@@ -1209,48 +1644,87 @@ export function createIsometricBlueprintRenderer({
       capGroup,
       ribbonMesh,
       ribbonMat,
+      oozeDropMesh,
       cableCurve,
+      nominalCarriageY: 220,
     });
   }
 
+  // --- Toggleable Bambu A1 mini 180x180 mm Flat Build-Plate Preview (1 Cassette Set) ---
+  const a1MiniPlateGroup = new THREE.Group();
+  a1MiniPlateGroup.position.set(channelXs[0], 51.8, 18);
+  const pPlane = new THREE.Mesh(
+    new THREE.PlaneGeometry(180, 180),
+    new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.14, side: THREE.DoubleSide })
+  );
+  pPlane.rotation.x = -Math.PI / 2;
+  a1MiniPlateGroup.add(pPlane);
+  const bMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
+  [[-90, 0, 2, 182], [90, 0, 2, 182], [0, -90, 182, 2], [0, 90, 182, 2]].forEach(([bx, bz, bw, bd]) => {
+    const edge = new THREE.Mesh(new THREE.BoxGeometry(bw, 1.5, bd), bMat);
+    edge.position.set(bx, 0.6, bz);
+    a1MiniPlateGroup.add(edge);
+  });
+  // Ghost footprints of all 4 PETG printed parts nested flat on one A1 mini plate (~156x148 mm!)
+  const ghostMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.28, side: THREE.DoubleSide });
+  [
+    { x: -38, z: -36, w: 62, d: 72, tag: 'BLOCK 1' },
+    { x: 38, z: -36, w: 58, d: 52, tag: 'BLOCK 2' },
+    { x: -38, z: 36, w: 58, d: 56, tag: 'BLOCK 3' },
+    { x: 38, z: 36, w: 56, d: 38, tag: 'NOSE GUIDE' },
+  ].forEach((gp) => {
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(gp.w, 2.0, gp.d), ghostMat);
+    pad.position.set(gp.x, 1.5, gp.z);
+    const lbl = new THREE.Mesh(
+      new THREE.PlaneGeometry(54, 14),
+      new THREE.MeshBasicMaterial({ map: makeSmallTagTexture(gp.tag, '#bae6fd'), transparent: true })
+    );
+    lbl.rotation.x = -Math.PI / 2;
+    lbl.position.set(gp.x, 2.8, gp.z);
+    a1MiniPlateGroup.add(pad, lbl);
+  });
+  const plateLabel = new THREE.Mesh(
+    new THREE.PlaneGeometry(184, 22),
+    new THREE.MeshBasicMaterial({ map: makePlateLabelTexture(), transparent: true, side: THREE.DoubleSide })
+  );
+  plateLabel.rotation.x = -Math.PI / 2;
+  plateLabel.position.set(0, 1.6, 102);
+  a1MiniPlateGroup.add(plateLabel);
+  a1MiniPlateGroup.userData._ignoreBounds = true;
+  a1MiniPlateGroup.visible = false;
+  machineRoot.add(a1MiniPlateGroup);
+
   // =========================================================================
-  // 3. CLIP-IN 4–6 mm WAITING PALETTE TRAY + LIVE 3D GLOSSY PAINT MOUNDS
+  // 3. CLIP-IN 5 mm WAITING PALETTE TRAY (ALIGNED UNDER z = +26 mm TIPS!)
   // =========================================================================
   const trayGroup = new THREE.Group();
-  trayGroup.position.set(0, 0, 12);
+  trayGroup.position.set(0, 0, SYRINGE_Z);
   machineRoot.add(trayGroup);
 
-  const trayBase = new THREE.Mesh(new THREE.BoxGeometry(395, 44, 96), mats.petg);
-  trayBase.position.set(0, 22, 0);
+  const trayBase = new THREE.Mesh(new THREE.BoxGeometry(426, 47.5, 92), mats.petg);
+  trayBase.position.set(0, 23.75, 0);
   trayBase.castShadow = true;
   trayBase.receiveShadow = true;
-  trayGroup.add(trayBase);
-
-  // Front ergonomic finger pull handle
-  const trayHandle = new THREE.Mesh(new THREE.BoxGeometry(88, 10, 12), mats.petgLight);
-  trayHandle.position.set(0, 24, 52);
-  trayGroup.add(trayHandle);
-
-  // Neutral mid-grey (#777777) glass/paper palette plate sitting 5 mm below the nozzle tips (y=46..48, tips at y=59!)
-  const palettePlate = new THREE.Mesh(new THREE.BoxGeometry(378, 3.5, 84), mats.paletteMidGrey);
-  palettePlate.position.set(0, 45.8, 0);
+  const trayHandle = new THREE.Mesh(new THREE.BoxGeometry(92, 10, 12), mats.petgLight);
+  trayHandle.position.set(0, 24, 51);
+  // Neutral mid-grey (#777777) glass/paper plate top surface at EXACT y = 51.0 mm (5.0 mm below y=56 tip!)
+  const palettePlate = new THREE.Mesh(new THREE.BoxGeometry(408, 3.5, 80), mats.paletteMidGrey);
+  palettePlate.position.set(0, 49.25, 0);
   palettePlate.receiveShadow = true;
-  trayGroup.add(palettePlate);
+  trayGroup.add(trayBase, trayHandle, palettePlate);
 
-  // 4 stainless corner retainer clips
-  [[-184, -38], [184, -38], [-184, 38], [184, 38]].forEach(([px, pz]) => {
+  [[-198, -36], [198, -36], [-198, 36], [198, 36]].forEach(([px, pz]) => {
     const clip = new THREE.Mesh(new THREE.BoxGeometry(10, 4, 8), mats.chrome);
-    clip.position.set(px, 47.6, pz);
+    clip.position.set(px, 51.0, pz);
     trayGroup.add(clip);
   });
 
-  // 6 dynamic 3D glossy oil-paint mounds (one per nozzle position, scaled by deposited volume!)
   const trayBlobs = [];
   for (let i = 0; i < 6; i++) {
     const bMat = new THREE.MeshStandardMaterial({ color: 0xd49574, roughness: 0.14, metalness: 0.03 });
     const bMesh = new THREE.Mesh(new THREE.SphereGeometry(12, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.55), bMat);
-    bMesh.scale.set(1, 0.52, 1);
-    bMesh.position.set(channelXs[i], 47.4, -12);
+    bMesh.scale.set(1, 0.45, 1);
+    bMesh.position.set(channelXs[i], 50.8, 0);
     bMesh.castShadow = true;
     bMesh.visible = false;
     bMesh.userData._skipHighlight = true;
@@ -1262,49 +1736,34 @@ export function createIsometricBlueprintRenderer({
   anchors.set('tray', palettePlate);
 
   // =========================================================================
-  // 4. DIGITAL 0.01 g POCKET CALIBRATION SCALE (Front-Left Studio Bench)
+  // 4. DIGITAL 0.01 g POCKET CALIBRATION SCALE & STOP6 ARM BUTTON
   // =========================================================================
   const scaleGroup = new THREE.Group();
-  scaleGroup.position.set(-285, 0, 55);
+  scaleGroup.position.set(-290, 0, 58);
   machineRoot.add(scaleGroup);
-
   const scaleBody = new THREE.Mesh(new THREE.BoxGeometry(74, 16, 108), mats.steelDark);
   scaleBody.position.y = 8;
   scaleBody.castShadow = true;
-  scaleGroup.add(scaleBody);
-
   const scalePan = new THREE.Mesh(new THREE.BoxGeometry(62, 3, 62), mats.alu);
   scalePan.position.set(0, 17.5, -14);
-  scaleGroup.add(scalePan);
-
   let lastScaleLcdKey = '';
   const scaleLcdMat = new THREE.MeshBasicMaterial({ map: makeScaleLcdTexture('0.00 g', '0.01g TARE') });
   const scaleLcd = new THREE.Mesh(new THREE.PlaneGeometry(54, 24), scaleLcdMat);
   scaleLcd.rotation.x = -Math.PI / 2;
   scaleLcd.position.set(0, 16.3, 35);
-  scaleGroup.add(scaleLcd);
-
+  scaleGroup.add(scaleBody, scalePan, scaleLcd);
   tagPart(scaleGroup, 'scale');
   registerPart('scale', scaleGroup);
   anchors.set('scale', scalePan);
 
-  // =========================================================================
-  // 5. PHYSICAL STOP6 ILLUMINATED ARM BUTTON (Front-Right Frame Foot)
-  // =========================================================================
   const stop6Group = new THREE.Group();
-  stop6Group.position.set(210, 20, 92);
+  stop6Group.position.set(215, 20, 118);
   machineRoot.add(stop6Group);
-
   const pod = new THREE.Mesh(new THREE.BoxGeometry(28, 16, 28), mats.petg);
   pod.position.y = 8;
   const bezel = new THREE.Mesh(new THREE.CylinderGeometry(10.5, 11.5, 4, 24), mats.chrome);
   bezel.position.y = 17;
-  const stop6LedMat = new THREE.MeshStandardMaterial({
-    color: 0x10b981,
-    emissive: 0x10b981,
-    emissiveIntensity: 0.9,
-    roughness: 0.25,
-  });
+  const stop6LedMat = new THREE.MeshStandardMaterial({ color: 0x10b981, emissive: 0x10b981, emissiveIntensity: 0.9, roughness: 0.25 });
   const stop6Cap = new THREE.Mesh(new THREE.CylinderGeometry(8.5, 8.5, 5, 24), stop6LedMat);
   stop6Cap.position.y = 20;
   stop6Group.add(pod, bezel, stop6Cap);
@@ -1313,28 +1772,23 @@ export function createIsometricBlueprintRenderer({
   anchors.set('stop6', stop6Cap);
 
   // =========================================================================
-  // 6. ANGLED ELECTRONICS BAY: BIGTREETECH MANTA M8P + CB1 + WI-FI WHIP + 24V BRICK
+  // 5. RIGHT-SIDE ELECTRONICS BAY: MANTA M8P + CB1 + 24V BRICK
   // =========================================================================
   const electronicsRoot = new THREE.Group();
-  electronicsRoot.position.set(310, 0, -15);
+  electronicsRoot.position.set(320, 0, -12);
   machineRoot.add(electronicsRoot);
 
-  // Angled PETG mounting cradle + Manta M8P PCB
   const boardGroup = new THREE.Group();
   boardGroup.position.set(0, 46, 0);
-  boardGroup.rotation.x = 0.34; // tilted cleanly toward the viewer!
+  boardGroup.rotation.x = 0.34;
   electronicsRoot.add(boardGroup);
-
   const boardStand = new THREE.Mesh(new THREE.BoxGeometry(156, 12, 98), mats.petg);
   boardStand.position.y = -8;
   boardStand.castShadow = true;
-  boardGroup.add(boardStand);
-
   const pcbMesh = new THREE.Mesh(new THREE.BoxGeometry(150, 2.5, 92), mats.pcbMain);
   pcbMesh.castShadow = true;
-  boardGroup.add(pcbMesh);
+  boardGroup.add(boardStand, pcbMesh);
 
-  // 6x Plug-In TMC2209 Stepper Drivers with Finned Blue Aluminum Heatsinks (plus 2 spare v2 sockets!)
   const driverHeatsinks = [];
   for (let d = 0; d < 8; d++) {
     const dx = -56 + d * 16;
@@ -1345,8 +1799,7 @@ export function createIsometricBlueprintRenderer({
       const hsGroup = new THREE.Group();
       hsGroup.position.set(dx, 7.5, -24);
       const hsMat = mats.heatsinkBlue.clone();
-      const base = new THREE.Mesh(new THREE.BoxGeometry(10.5, 3, 14), hsMat);
-      hsGroup.add(base);
+      hsGroup.add(new THREE.Mesh(new THREE.BoxGeometry(10.5, 3, 14), hsMat));
       for (let f = -4; f <= 4; f += 2.6) {
         const fin = new THREE.Mesh(new THREE.BoxGeometry(10.5, 7, 1.1), hsMat);
         fin.position.set(0, 4, f);
@@ -1358,35 +1811,32 @@ export function createIsometricBlueprintRenderer({
     }
   }
 
-  // Snap-On CB1 Wi-Fi Linux Module + Finned Black Heatsink
   const cb1Pcb = new THREE.Mesh(new THREE.BoxGeometry(56, 3, 40), mats.steelDark);
   cb1Pcb.position.set(32, 6, 16);
-  boardGroup.add(cb1Pcb);
   const cb1HsBase = new THREE.Mesh(new THREE.BoxGeometry(46, 3, 32), mats.heatsinkBlack);
   cb1HsBase.position.set(32, 9, 16);
-  boardGroup.add(cb1HsBase);
+  boardGroup.add(cb1Pcb, cb1HsBase);
   for (let f = -18; f <= 18; f += 5) {
     const fin = new THREE.Mesh(new THREE.BoxGeometry(2.2, 9, 32), mats.heatsinkBlack);
     fin.position.set(32 + f, 14, 16);
     boardGroup.add(fin);
   }
 
-  // Green DCIN (+ / -) Screw Terminal + Yellow 15A Automotive Blade Fuse + Status LEDs
   const dcinTerm = new THREE.Mesh(new THREE.BoxGeometry(18, 10, 12), mats.termGreen);
   dcinTerm.position.set(-56, 6, 32);
   const bladeFuse = new THREE.Mesh(new THREE.BoxGeometry(15, 11, 4.5), mats.fuseYellow);
   bladeFuse.position.set(-34, 7, 32);
-  const pwrLedMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x22c55e, emissiveIntensity: 1.4 });
-  const pwrLed = new THREE.Mesh(new THREE.SphereGeometry(2.2, 10, 10), pwrLedMat);
+  const pwrLed = new THREE.Mesh(
+    new THREE.SphereGeometry(2.2, 10, 10),
+    new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x22c55e, emissiveIntensity: 1.4 })
+  );
   pwrLed.position.set(-16, 4, 34);
   pwrLed.userData._skipBoardHighlight = true;
   boardGroup.add(dcinTerm, bladeFuse, pwrLed);
-
   tagPart(boardGroup, 'board');
   registerPart('board', boardGroup);
   anchors.set('board', pcbMesh);
 
-  // External 2.4 GHz Whip Wi-Fi Antenna rising vertically from CB1 SMA jack
   const antennaGroup = new THREE.Group();
   antennaGroup.position.set(68, 62, -2);
   electronicsRoot.add(antennaGroup);
@@ -1399,7 +1849,6 @@ export function createIsometricBlueprintRenderer({
   antTip.position.y = 101;
   antennaGroup.add(smaNut, antHinge, antWhip, antTip);
 
-  // Animated 3D Wi-Fi Signal Rings around antenna tip (excluded from auto-fit bounds so camera never wobbles)
   const wifiRings = [];
   for (let r = 0; r < 3; r++) {
     const rMat = new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.7, side: THREE.DoubleSide });
@@ -1414,18 +1863,18 @@ export function createIsometricBlueprintRenderer({
   registerPart('antenna', antennaGroup);
   anchors.set('antenna', antTip);
 
-  // Sealed 24V 5A UK Laptop Power Brick + Female Barrel-to-Screw Adapter
   const psuGroup = new THREE.Group();
   psuGroup.position.set(-10, 0, 114);
   electronicsRoot.add(psuGroup);
-
   const brick = new THREE.Mesh(new THREE.BoxGeometry(106, 26, 48), mats.rubberBlack);
   brick.position.y = 13;
   brick.castShadow = true;
   const brickBand = new THREE.Mesh(new THREE.BoxGeometry(107, 3, 49), mats.steelDark);
   brickBand.position.y = 13;
-  const brickLedMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x22c55e, emissiveIntensity: 1.5 });
-  const brickLed = new THREE.Mesh(new THREE.SphereGeometry(2.0, 10, 10), brickLedMat);
+  const brickLed = new THREE.Mesh(
+    new THREE.SphereGeometry(2.0, 10, 10),
+    new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x22c55e, emissiveIntensity: 1.5 })
+  );
   brickLed.position.set(-34, 26.5, 10);
   brickLed.userData._skipHighlight = true;
   psuGroup.add(brick, brickBand, brickLed);
@@ -1433,7 +1882,6 @@ export function createIsometricBlueprintRenderer({
   registerPart('psu', psuGroup);
   anchors.set('psu', brick);
 
-  // Female 5.5x2.1 mm Barrel-to-Screw Adapter + Clearly Visible Red (+24V) / Black (GND) 16AWG Wires
   const barrelGroup = new THREE.Group();
   barrelGroup.position.set(-56, 12, 72);
   electronicsRoot.add(barrelGroup);
@@ -1443,26 +1891,17 @@ export function createIsometricBlueprintRenderer({
   barrelTerm.position.z = -12;
   barrelGroup.add(barrelPlug, barrelTerm);
 
-  const dcLeadCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-48, 13, 92),
-    new THREE.Vector3(-56, 12, 82),
-  ]);
-  electronicsRoot.add(new THREE.Mesh(new THREE.TubeGeometry(dcLeadCurve, 10, 2.4, 8, false), mats.cableBlack));
-
-  const redWireCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-52, 13, 56),
-    new THREE.Vector3(-52, 34, 52),
-    new THREE.Vector3(-52, 46, 38),
-    new THREE.Vector3(-52, 42, 31),
-  ]);
-  const blkWireCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-60, 13, 56),
-    new THREE.Vector3(-60, 32, 52),
-    new THREE.Vector3(-60, 44, 38),
-    new THREE.Vector3(-60, 42, 31),
-  ]);
-  const redWire = new THREE.Mesh(new THREE.TubeGeometry(redWireCurve, 18, 1.8, 8, false), mats.wireRed);
-  const blkWire = new THREE.Mesh(new THREE.TubeGeometry(blkWireCurve, 18, 1.8, 8, false), mats.cableBlack);
+  electronicsRoot.add(
+    new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([new THREE.Vector3(-48, 13, 92), new THREE.Vector3(-56, 12, 82)]), 10, 2.4, 8, false), mats.cableBlack)
+  );
+  const redWire = new THREE.Mesh(
+    new THREE.TubeGeometry(new THREE.CatmullRomCurve3([new THREE.Vector3(-52, 13, 56), new THREE.Vector3(-52, 34, 52), new THREE.Vector3(-52, 46, 38), new THREE.Vector3(-52, 42, 31)]), 18, 1.8, 8, false),
+    mats.wireRed
+  );
+  const blkWire = new THREE.Mesh(
+    new THREE.TubeGeometry(new THREE.CatmullRomCurve3([new THREE.Vector3(-60, 13, 56), new THREE.Vector3(-60, 32, 52), new THREE.Vector3(-60, 44, 38), new THREE.Vector3(-60, 42, 31)]), 18, 1.8, 8, false),
+    mats.cableBlack
+  );
   redWire.userData._skipHighlight = true;
   blkWire.userData._skipHighlight = true;
   electronicsRoot.add(redWire, blkWire);
@@ -1470,7 +1909,6 @@ export function createIsometricBlueprintRenderer({
   registerPart('barrel', barrelGroup);
   anchors.set('barrel', barrelTerm);
 
-  // Glowing 3D Energy / Data Pulse Spheres (travel along cables during power/dispense!)
   const pulseSpheres = [];
   for (let p = 0; p < 4; p++) {
     const pMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
@@ -1482,26 +1920,36 @@ export function createIsometricBlueprintRenderer({
   }
 
   // =========================================================================
-  // INTERACTIVE CAMERA (AUTO-FIT BOUNDING BOX — NEVER CUTS OFF!)
+  // INTERACTIVE STATE, MACRO CAMERA AUTO-FIT & KINEMATICS ENGINE
   // =========================================================================
   const viewState = {
-    mode: 'bench', // 'bench' | 'assembly' | 'troubleshoot'
-    cameraPreset: 'whole', // 'whole' | 'cassette' | 'electronics'
-    stageId: null, // active bench/step stage ('wifi','power','priming','extruding','dwelling','retracting','waiting')
+    mode: 'bench',         // 'bench' | 'design' | 'assembly' | 'troubleshoot'
+    cameraPreset: 'whole', // 'whole' | 'plunger' | 'thrust' | 'nozzle' | 'cassette' | 'electronics'
+    stageId: null,
     activeChannelIdx: 0,
+    designCheckId: 'offset_moment',
     assemblyStepIdx: 0,
     explode: 0.0,
     faultId: 'forgotten_cap',
     selectedPart: null,
-    yaw: Math.PI * 0.22, // Classic 40° isometric azimuth
-    pitch: Math.PI * 0.175, // Classic ~31.5° isometric elevation
+    // Interactive CAD & Plunger-Drive Lab states
+    cutaway: false,
+    latchesOpen: false,
+    slopTest: false,
+    showA1Plate: false,
+    cyclePlaying: false,
+    cycleStageIdx: 0,
+    cycleProgress: 0,
+    manualStrokeMm: null, // null = live channel remaining_pct
+    // Orbit
+    yaw: Math.PI * 0.22,
+    pitch: Math.PI * 0.165,
     zoom: 1.0,
   };
 
-  // Smooth interpolated camera state
   const camAnim = {
-    target: new THREE.Vector3(60, 165, 10),
-    desiredTarget: new THREE.Vector3(60, 165, 10),
+    target: new THREE.Vector3(55, 195, 10),
+    desiredTarget: new THREE.Vector3(55, 195, 10),
     halfW: 440,
     desiredHalfW: 440,
     yaw: viewState.yaw,
@@ -1509,14 +1957,50 @@ export function createIsometricBlueprintRenderer({
     zoom: 1.0,
   };
 
-  function getFocusObject() {
+  function getActiveNominalCarriageY() {
+    const c = cassettes[viewState.activeChannelIdx] || cassettes[0];
+    const live = getLiveState ? getLiveState() : {};
+    const ch = (live.channels || [])[viewState.activeChannelIdx] || { remaining_pct: 65 };
+    const fillFrac = Math.max(0.08, Math.min(0.96, (ch.remaining_pct ?? 65) / 100));
+    const baseStroke = viewState.manualStrokeMm !== null
+      ? Math.max(0, Math.min(c.maxStrokeMm, viewState.manualStrokeMm))
+      : c.maxStrokeMm * (1 - fillFrac);
+    const paintH = c.maxStrokeMm - baseStroke;
+    return PAINT_BOT_Y + paintH + STEM_LEN_MM;
+  }
+
+  function getFocusBounds() {
+    const cx = channelXs[viewState.activeChannelIdx] ?? channelXs[0];
+    if (viewState.cameraPreset === 'plunger') {
+      // Anchor macro Y window strictly to nominal base stroke so -0.8 mm retract moves cleanly inside a stationary frame!
+      const ny = getActiveNominalCarriageY();
+      return new THREE.Box3(
+        new THREE.Vector3(cx - 42, ny - 26, -18),
+        new THREE.Vector3(cx + 42, ny + 38, 52)
+      );
+    }
+    if (viewState.cameraPreset === 'thrust') {
+      return new THREE.Box3(
+        new THREE.Vector3(cx - 42, 274, -26),
+        new THREE.Vector3(cx + 42, 384, 36)
+      );
+    }
+    if (viewState.cameraPreset === 'nozzle') {
+      return new THREE.Box3(
+        new THREE.Vector3(cx - 44, 44, -22),
+        new THREE.Vector3(cx + 44, 198, 52)
+      );
+    }
     if (viewState.cameraPreset === 'cassette') {
-      return cassettes[viewState.activeChannelIdx]?.group || cassettes[0].group;
+      return new THREE.Box3(
+        new THREE.Vector3(cx - 44, 46, -48),
+        new THREE.Vector3(cx + 44, 412, 54)
+      );
     }
     if (viewState.cameraPreset === 'electronics') {
-      return electronicsRoot;
+      return computeStaticBounds(electronicsRoot);
     }
-    return machineRoot;
+    return computeStaticBounds(machineRoot);
   }
 
   function computeStaticBounds(root) {
@@ -1525,7 +2009,12 @@ export function createIsometricBlueprintRenderer({
     root.updateMatrixWorld(true);
     root.traverse((obj) => {
       if (obj.userData?._ignoreBounds) return;
-      if (!obj.isMesh || !obj.geometry) return;
+      if (!obj.isMesh || !obj.geometry || !obj.visible) return;
+      let p = obj.parent;
+      while (p) {
+        if (!p.visible || p.userData?._ignoreBounds) return;
+        p = p.parent;
+      }
       if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox();
       meshBox.copy(obj.geometry.boundingBox).applyMatrix4(obj.matrixWorld);
       box.union(meshBox);
@@ -1534,109 +2023,75 @@ export function createIsometricBlueprintRenderer({
   }
 
   const fitProbe = new THREE.OrthographicCamera(-1, 1, 1, -1, -2000, 3000);
-
   function computeAutoFit() {
-    const targetObj = getFocusObject();
-    const box = computeStaticBounds(targetObj);
+    const box = getFocusBounds();
     if (box.isEmpty()) return;
     const center = box.getCenter(new THREE.Vector3());
-
-    // Measure exact projected extents from an isolated probe camera (never mutating live camera!)
-    const dist = 900;
     const dir = new THREE.Vector3(
       Math.cos(viewState.pitch) * Math.sin(viewState.yaw),
       Math.sin(viewState.pitch),
       Math.cos(viewState.pitch) * Math.cos(viewState.yaw)
     );
-    fitProbe.position.copy(center).addScaledVector(dir, dist);
+    fitProbe.position.copy(center).addScaledVector(dir, 900);
     fitProbe.lookAt(center);
     fitProbe.updateMatrixWorld(true);
-
     const inv = fitProbe.matrixWorldInverse;
     const corners = [
-      new THREE.Vector3(box.min.x, box.min.y, box.min.z),
-      new THREE.Vector3(box.min.x, box.min.y, box.max.z),
-      new THREE.Vector3(box.min.x, box.max.y, box.min.z),
-      new THREE.Vector3(box.min.x, box.max.y, box.max.z),
-      new THREE.Vector3(box.max.x, box.min.y, box.min.z),
-      new THREE.Vector3(box.max.x, box.min.y, box.max.z),
-      new THREE.Vector3(box.max.x, box.max.y, box.min.z),
-      new THREE.Vector3(box.max.x, box.max.y, box.max.z),
+      new THREE.Vector3(box.min.x, box.min.y, box.min.z), new THREE.Vector3(box.min.x, box.min.y, box.max.z),
+      new THREE.Vector3(box.min.x, box.max.y, box.min.z), new THREE.Vector3(box.min.x, box.max.y, box.max.z),
+      new THREE.Vector3(box.max.x, box.min.y, box.min.z), new THREE.Vector3(box.max.x, box.min.y, box.max.z),
+      new THREE.Vector3(box.max.x, box.max.y, box.min.z), new THREE.Vector3(box.max.x, box.max.y, box.max.z),
     ];
-
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
     corners.forEach((pt) => {
       pt.applyMatrix4(inv);
-      if (pt.x < minX) minX = pt.x;
-      if (pt.x > maxX) maxX = pt.x;
-      if (pt.y < minY) minY = pt.y;
-      if (pt.y > maxY) maxY = pt.y;
+      if (pt.x < minX) minX = pt.x; if (pt.x > maxX) maxX = pt.x;
+      if (pt.y < minY) minY = pt.y; if (pt.y > maxY) maxY = pt.y;
     });
-
     const cw = container.clientWidth || 760;
-    const ch = container.clientHeight || 480;
+    const ch = container.clientHeight || 500;
     const aspect = cw / Math.max(ch, 1);
-    const pad = 1.12; // Guaranteed breathing room on all 4 sides including Wi-Fi rings
-    const needHalfW = ((maxX - minX) * 0.5) * pad;
-    const needHalfH = ((maxY - minY) * 0.5) * pad;
-
+    const pad = viewState.cameraPreset === 'plunger' ? 1.08 : 1.12;
     camAnim.desiredTarget.copy(center);
-    camAnim.desiredHalfW = Math.max(needHalfW, needHalfH * aspect);
+    camAnim.desiredHalfW = Math.max((maxX - minX) * 0.5 * pad, (maxY - minY) * 0.5 * pad * aspect);
   }
 
-  // Drag-to-orbit + scroll-to-zoom + click raycast part inspector
-  let dragging = false;
-  let movedPx = 0;
-  let lastX = 0;
-  let lastY = 0;
+  // Orbit + Zoom + Click Part Inspector
+  let dragging = false, movedPx = 0, lastX = 0, lastY = 0;
   const raycaster = new THREE.Raycaster();
   const pointerNdc = new THREE.Vector2();
 
   const onPointerDown = (e) => {
-    dragging = true;
-    movedPx = 0;
-    lastX = e.clientX;
-    lastY = e.clientY;
+    dragging = true; movedPx = 0; lastX = e.clientX; lastY = e.clientY;
     renderer.domElement.style.cursor = 'grabbing';
   };
-
   const onPointerMove = (e) => {
-    if (dragging) {
-      const dx = e.clientX - lastX;
-      const dy = e.clientY - lastY;
-      movedPx += Math.hypot(dx, dy);
-      lastX = e.clientX;
-      lastY = e.clientY;
-      viewState.yaw -= dx * 0.007;
-      viewState.pitch = Math.max(0.08, Math.min(1.25, viewState.pitch + dy * 0.006));
-      computeAutoFit();
-    }
+    if (!dragging) return;
+    const dx = e.clientX - lastX; const dy = e.clientY - lastY;
+    movedPx += Math.hypot(dx, dy); lastX = e.clientX; lastY = e.clientY;
+    viewState.yaw -= dx * 0.007;
+    viewState.pitch = Math.max(0.06, Math.min(1.25, viewState.pitch + dy * 0.006));
+    computeAutoFit();
   };
-
   const onPointerUp = (e) => {
     if (!dragging) return;
-    dragging = false;
-    renderer.domElement.style.cursor = 'grab';
+    dragging = false; renderer.domElement.style.cursor = 'grab';
     if (movedPx < 6) {
       const rect = renderer.domElement.getBoundingClientRect();
       pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(pointerNdc, camera);
-      const hits = raycaster.intersectObjects(machineRoot.children, true);
-      const hit = hits.find((h) => h.object.userData?.partId);
+      const hit = raycaster.intersectObjects(machineRoot.children, true).find((h) => h.object.userData?.partId && h.object.visible);
       if (hit) {
         viewState.selectedPart = hit.object.userData.partId;
-        if (hit.object.userData.chIdx != null) {
-          viewState.activeChannelIdx = hit.object.userData.chIdx;
-        }
+        if (hit.object.userData.chIdx != null) viewState.activeChannelIdx = hit.object.userData.chIdx;
         if (onSelect) onSelect({ partId: viewState.selectedPart, chIdx: hit.object.userData.chIdx });
       }
     }
   };
-
   const onWheel = (e) => {
     e.preventDefault();
-    viewState.zoom = Math.max(0.7, Math.min(2.8, viewState.zoom * (e.deltaY > 0 ? 0.92 : 1.09)));
+    viewState.zoom = Math.max(0.65, Math.min(3.2, viewState.zoom * (e.deltaY > 0 ? 0.92 : 1.09)));
   };
 
   renderer.domElement.style.cursor = 'grab';
@@ -1645,7 +2100,29 @@ export function createIsometricBlueprintRenderer({
   window.addEventListener('pointerup', onPointerUp);
   renderer.domElement.addEventListener('wheel', onWheel, { passive: false });
 
-  // Emissive highlight tracking
+  // Cutaway X-Ray Material Tracking
+  let lastCutaway = null;
+  function syncCutawayMaterials(enableCut) {
+    if (enableCut === lastCutaway) return;
+    lastCutaway = enableCut;
+    const targets = [mats.petgCut, mats.petgCutLight];
+    targets.forEach((m) => {
+      m.transparent = enableCut;
+      m.opacity = enableCut ? 0.25 : 1.0;
+      m.depthWrite = !enableCut;
+      m.needsUpdate = true;
+    });
+    // Also update any cloned per-mesh cutaway materials
+    machineRoot.traverse((obj) => {
+      if (obj.isMesh && obj.userData._ownMat && obj.userData._isCutMat) {
+        obj.material.transparent = enableCut;
+        obj.material.opacity = enableCut ? 0.25 : 1.0;
+        obj.material.depthWrite = !enableCut;
+        obj.material.needsUpdate = true;
+      }
+    });
+  }
+
   const highlightedMeshes = [];
   function clearHighlights() {
     while (highlightedMeshes.length) {
@@ -1654,17 +2131,16 @@ export function createIsometricBlueprintRenderer({
       mat.emissiveIntensity = origIntensity;
     }
   }
-
   function applyHighlightToPart(partId, hexColor, intensity, onlyChIdx = null) {
-    const objs = partGroups.get(partId) || [];
-    objs.forEach((root) => {
+    (partGroups.get(partId) || []).forEach((root) => {
       root.traverse((child) => {
-        if (!child.isMesh || !child.material || !child.material.emissive) return;
-        if (child.userData._skipHighlight) return;
+        if (!child.isMesh || !child.material?.emissive || child.userData._skipHighlight) return;
         if (onlyChIdx != null && child.userData.chIdx != null && child.userData.chIdx !== onlyChIdx) return;
         if (partId === 'board' && child.userData._skipBoardHighlight) return;
-        // Clone shared materials lazily once per mesh when highlighting if needed
         if (!child.userData._ownMat) {
+          if (child.material === mats.petgCut || child.material === mats.petgCutLight) {
+            child.userData._isCutMat = true;
+          }
           child.material = child.material.clone();
           child.userData._ownMat = true;
         }
@@ -1682,17 +2158,23 @@ export function createIsometricBlueprintRenderer({
   function projectToScreen(worldPos) {
     const v = worldPos.clone().project(camera);
     const w = container.clientWidth || 760;
-    const h = container.clientHeight || 480;
-    return {
-      x: (v.x * 0.5 + 0.5) * w,
-      y: (-v.y * 0.5 + 0.5) * h,
-      visible: v.z >= -1 && v.z <= 1,
-    };
+    const h = container.clientHeight || 500;
+    return { x: (v.x * 0.5 + 0.5) * w, y: (-v.y * 0.5 + 0.5) * h, visible: v.z >= -1 && v.z <= 1 };
   }
 
   function renderCallouts(callouts) {
+    // Suppress floating HTML pills in macro inspection cameras or design checks so geometry is 100% unobstructed!
+    if (
+      viewState.mode === 'design' ||
+      viewState.cameraPreset === 'plunger' ||
+      viewState.cameraPreset === 'thrust' ||
+      viewState.cameraPreset === 'nozzle'
+    ) {
+      overlayEl.innerHTML = '';
+      return;
+    }
     const w = container.clientWidth || 760;
-    const h = container.clientHeight || 480;
+    const h = container.clientHeight || 500;
     overlayEl.innerHTML = callouts
       .map((c) => {
         const pt = projectToScreen(c.worldPos);
@@ -1706,74 +2188,123 @@ export function createIsometricBlueprintRenderer({
       .join('');
   }
 
-  // Main 60fps animation loop
-  let running = false;
-  let rafId = null;
-  let t0 = performance.now();
-  let lastOverlayUpdate = 0;
-  let lastCw = width;
-  let lastCh = height;
+  function easeInOut(f) {
+    return f < 0.5 ? 2 * f * f : 1 - Math.pow(-2 * f + 2, 2) / 2;
+  }
+
+  // Main 60 fps kinematics & render loop
+  let running = false, rafId = null, t0 = performance.now(), lastNow = performance.now();
+  let lastOverlayUpdate = 0, lastUiTick = 0, lastCw = width, lastCh = height;
+  let lastCutKey = false;
+  let lastPresetForFit = 'whole';
 
   function tick(now) {
     if (!running) return;
+    const dt = Math.min(0.08, (now - lastNow) / 1000);
+    lastNow = now;
     const t = (now - t0) / 1000;
     const live = getLiveState ? getLiveState() : {};
     const channels = live.channels || [];
     const cfg = live.config || {};
     const ex = viewState.mode === 'assembly' ? viewState.explode : 0;
 
-    // Resize ONLY when integer container dimensions actually change (avoids fractional-DPR resize loops!)
+    // Integer resize guard (avoids fractional-DPR camera wobble)
     const cw = container.clientWidth || 760;
-    const ch = container.clientHeight || 480;
+    const ch = container.clientHeight || 500;
     if (cw !== lastCw || ch !== lastCh) {
-      lastCw = cw;
-      lastCh = ch;
+      lastCw = cw; lastCh = ch;
       renderer.setSize(cw, ch, false);
       computeAutoFit();
     }
 
-    // Smoothly interpolate camera framing
+    syncCutawayMaterials(Boolean(viewState.cutaway));
+    a1MiniPlateGroup.visible = Boolean(viewState.showA1Plate);
+
+    // Advance 4-phase Plunger Cycle micro-kinematics when playing
+    const cycStage = V1_PLUNGER_CYCLE_STAGES[viewState.cycleStageIdx] || V1_PLUNGER_CYCLE_STAGES[0];
+    if (viewState.cyclePlaying && viewState.mode !== 'assembly') {
+      viewState.cycleProgress += dt / cycStage.duration;
+      if (viewState.cycleProgress >= 1.0) {
+        viewState.cycleProgress = 0;
+        viewState.cycleStageIdx = (viewState.cycleStageIdx + 1) % V1_PLUNGER_CYCLE_STAGES.length;
+      }
+    }
+
+    // Compute exact relative deltas for the active channel's 4-phase cycle
+    const curStage = V1_PLUNGER_CYCLE_STAGES[viewState.cycleStageIdx] || V1_PLUNGER_CYCLE_STAGES[0];
+    const cp = easeInOut(Math.max(0, Math.min(1, viewState.cycleProgress)));
+    let cycleCarriageDeltaMm = 0; // +downward stroke
+    let cyclePlungerDeltaMm = 0;
+    let cycleOozeAmt = 0;
+    let cycleExtruding = false;
+    if (viewState.cyclePlaying || viewState.cycleStageIdx > 0 || viewState.cycleProgress > 0.01) {
+      if (curStage.id === 'prime') {
+        cycleCarriageDeltaMm = 0.8 * cp;
+        cyclePlungerDeltaMm = 0.8 * cp;
+      } else if (curStage.id === 'extrude') {
+        cycleExtruding = true;
+        cycleCarriageDeltaMm = 0.8 + 2.4 * cp;
+        cyclePlungerDeltaMm = 0.8 + 2.4 * cp;
+      } else if (curStage.id === 'dwell') {
+        cycleCarriageDeltaMm = 3.2;
+        cyclePlungerDeltaMm = 3.2;
+      } else if (curStage.id === 'retract') {
+        cycleCarriageDeltaMm = 3.2 - 0.8 * cp; // pulls upward -0.80 mm!
+        if (viewState.slopTest) {
+          // 1.2 mm latch slop swallows the entire -0.8 mm retraction move!
+          cyclePlungerDeltaMm = 3.2;
+          cycleOozeAmt = 0.65 + 0.55 * cp;
+        } else {
+          // Captive 0.08 mm lock retracts plunger in rigid lockstep!
+          cyclePlungerDeltaMm = 3.2 - 0.8 * cp;
+          cycleOozeAmt = 0;
+        }
+      }
+    }
+
+    // Smooth camera framing
+    if (lastPresetForFit !== viewState.cameraPreset) {
+      lastPresetForFit = viewState.cameraPreset;
+      computeAutoFit();
+    }
     camAnim.target.lerp(camAnim.desiredTarget, 0.14);
     camAnim.halfW += (camAnim.desiredHalfW - camAnim.halfW) * 0.14;
     camAnim.yaw += (viewState.yaw - camAnim.yaw) * 0.18;
     camAnim.pitch += (viewState.pitch - camAnim.pitch) * 0.18;
     camAnim.zoom += (viewState.zoom - camAnim.zoom) * 0.18;
-
     const aspect = cw / Math.max(ch, 1);
     const hw = camAnim.halfW / camAnim.zoom;
     const hh = hw / aspect;
-    camera.left = -hw;
-    camera.right = hw;
-    camera.top = hh;
-    camera.bottom = -hh;
+    camera.left = -hw; camera.right = hw; camera.top = hh; camera.bottom = -hh;
     camera.updateProjectionMatrix();
-
-    const dir = new THREE.Vector3(
+    const camDir = new THREE.Vector3(
       Math.cos(camAnim.pitch) * Math.sin(camAnim.yaw),
       Math.sin(camAnim.pitch),
       Math.cos(camAnim.pitch) * Math.cos(camAnim.yaw)
     );
-    camera.position.copy(camAnim.target).addScaledVector(dir, 900);
+    camera.position.copy(camAnim.target).addScaledVector(camDir, 900);
     camera.lookAt(camAnim.target);
 
-    // Update live 0.01 g pocket scale LCD texture if reading changed
+    // Live 0.01 g pocket scale LCD
     const scaleKey = `${cfg.last_scale_reading_g ?? '0.00'}|${cfg.last_scale_channel_label ?? ''}`;
     if (scaleKey !== lastScaleLcdKey) {
       lastScaleLcdKey = scaleKey;
-      const gTxt = cfg.last_scale_reading_g != null ? `${Number(cfg.last_scale_reading_g).toFixed(2)} g` : '0.00 g';
       scaleLcdMat.map?.dispose();
-      scaleLcdMat.map = makeScaleLcdTexture(gTxt, cfg.last_scale_channel_label ? `SHOT: ${cfg.last_scale_channel_label}` : '0.01g TARE');
+      scaleLcdMat.map = makeScaleLcdTexture(
+        cfg.last_scale_reading_g != null ? `${Number(cfg.last_scale_reading_g).toFixed(2)} g` : '0.00 g',
+        cfg.last_scale_channel_label ? `SHOT: ${cfg.last_scale_channel_label}` : '0.01g TARE'
+      );
       scaleLcdMat.needsUpdate = true;
     }
 
-    // Update STOP6 Arm push-button glow & physical depression
+    // STOP6 illuminated push button
     const isArmed = cfg.shed_armed_state === 'armed';
     stop6Cap.position.y = isArmed ? 18.6 : 20.5;
     stop6LedMat.color.setHex(isArmed ? 0x10b981 : cfg.shed_armed_state === 'fault' ? 0xf43f5e : 0x52525b);
     stop6LedMat.emissive.setHex(isArmed ? 0x10b981 : cfg.shed_armed_state === 'fault' ? 0xf43f5e : 0x000000);
     stop6LedMat.emissiveIntensity = isArmed ? 1.1 : cfg.shed_armed_state === 'fault' ? 1.2 : 0.0;
 
-    // Update Wi-Fi antenna rings
+    // Wi-Fi antenna rings
     const wifiUp = cfg.wifi_online !== false;
     wifiRings.forEach((wr, idx) => {
       const f = (t * 0.9 + idx / 3) % 1;
@@ -1784,162 +2315,172 @@ export function createIsometricBlueprintRenderer({
       wr.mat.opacity = wifiUp ? (1 - f) * 0.78 : (Math.sin(t * 9) > 0 ? 0.75 : 0.1);
     });
 
-    // Waiting Palette Tray position (slides gently forward when collecting or exploded)
     const traySlide = viewState.stageId === 'waiting' ? 14 * Math.sin(t * 2) + 16 : ex * 45;
-    trayGroup.position.z = 12 + traySlide;
+    trayGroup.position.z = SYRINGE_Z + traySlide;
 
-    // Update each of the 6 Syringe Cassettes from live state + exploded offsets + active process stage!
     const blobs = cfg.palette_blobs || [];
     const callouts = [];
+    let activeTel = { strokeMm: 0, maxStrokeMm: 68, remainingMl: 20, screwTurns: 0 };
 
     cassettes.forEach((c, i) => {
-      const ch = channels[i] || { remaining_pct: 80, phase: 'idle', cap_installed: false, homed: true, pigment: { display_hex: '#d49574' } };
+      const ch = channels[i] || { remaining_pct: 65, phase: 'idle', cap_installed: false, homed: true, pigment: { display_hex: '#d49574' } };
       const hex = ch.pigment?.display_hex || '#d49574';
-      const isActiveBenchCh = i === viewState.activeChannelIdx && viewState.stageId;
-      const effectivePhase = ch.phase && ch.phase !== 'idle' ? ch.phase : (isActiveBenchCh ? viewState.stageId : 'idle');
+      const isActive = i === viewState.activeChannelIdx;
+      const effectivePhase = ch.phase && ch.phase !== 'idle' ? ch.phase : (isActive && viewState.stageId ? viewState.stageId : 'idle');
 
-      // Exploded-view smooth mechanical separation along true assembly axes
-      c.motorGroup.position.y = 336 + ex * 68;
-      c.couplerGroup.position.y = 316 + ex * 22;
-      c.thrustUpper.position.y = 11.5 + ex * 15;
-      c.thrustLower.position.y = -11.5 - ex * 13;
-      c.topBlockGroup.position.y = 285 + ex * 6;
-      c.nozzleGroup.position.y = 90 - ex * 22;
-      c.cradleGroup.position.z = ex * 16;
-      c.syringeGroup.position.z = ex * 16;
-      c.nozzleGroup.position.z = ex * 16;
+      // Exploded mechanical offsets
+      c.motorGroup.position.y = 368 + ex * 52;
+      c.couplerGroup.position.y = 347.5 + ex * 22;
+      c.thrustUpper.group.position.y = 12.5 + ex * 15;
+      c.thrustLower.group.position.y = -12.5 - ex * 13;
+      c.topBlockGroup.position.y = 310 + ex * 5;
+      c.noseGroup.position.y = 114 - ex * 16;
+      c.nozzleGroup.position.y = -ex * 18;
 
-      // Paint fill level & stopper/carriage travel
-      const baseFill = Math.max(0.08, Math.min(0.95, (ch.remaining_pct ?? 80) / 100));
-      const animDrop = effectivePhase === 'extruding' ? 0.12 * ((Math.sin(t * 3.0) + 1) / 2) : 0;
-      const retractLift = effectivePhase === 'retracting' ? 0.045 * ((Math.sin(t * 5.0) + 1) / 2) : 0;
-      const fillFrac = Math.max(0.08, Math.min(0.96, baseFill - animDrop + retractLift));
-      const paintHeight = 76 * fillFrac;
+      // Quick-release swap animation: pivot BOTH 110 deg amber gates open and pull active syringe forward +16 mm!
+      const openActive = isActive && viewState.latchesOpen;
+      const gateAngle = openActive ? -1.92 : 0; // -110 deg swing!
+      c.plungerGatePivot.rotation.y += (gateAngle - c.plungerGatePivot.rotation.y) * 0.2;
+      c.barrelGatePivot.rotation.y += (gateAngle - c.barrelGatePivot.rotation.y) * 0.2;
+      const targetSyrZ = SYRINGE_Z + (openActive ? 18 : 0) + ex * 16;
+      c.syringeGroup.position.z += (targetSyrZ - c.syringeGroup.position.z) * 0.18;
+      c.nozzleGroup.position.z = c.syringeGroup.position.z;
+      c.cradleGroup.position.z = ex * 10;
 
+      // Compute exact stroke / carriage / plunger heights (0 mm = 100% full home, maxStroke = 0% empty)
+      const baseFill = Math.max(0.08, Math.min(0.96, (ch.remaining_pct ?? 65) / 100));
+      let baseStroke = isActive && viewState.manualStrokeMm !== null
+        ? Math.max(0, Math.min(c.maxStrokeMm, viewState.manualStrokeMm))
+        : c.maxStrokeMm * (1 - baseFill);
+
+      // Gentle bench-phase motion when running bench step-through
+      const benchDrop = effectivePhase === 'extruding' ? 2.5 * ((Math.sin(t * 3.0) + 1) / 2) : 0;
+      const benchLift = effectivePhase === 'retracting' ? -0.8 * ((Math.sin(t * 5.0) + 1) / 2) : 0;
+
+      const carriageStrokeMm = Math.max(
+        0,
+        Math.min(c.maxStrokeMm, baseStroke + (isActive ? cycleCarriageDeltaMm : 0) + benchDrop + benchLift)
+      );
+      const plungerStrokeMm = Math.max(
+        0,
+        Math.min(c.maxStrokeMm, baseStroke + (isActive ? cyclePlungerDeltaMm : 0) + benchDrop + (viewState.slopTest && isActive ? 0 : benchLift))
+      );
+
+      const paintHeight = Math.max(0.5, c.maxStrokeMm - plungerStrokeMm);
+      const stopperBottomY = PAINT_BOT_Y + paintHeight;
+      const carriagePadBottomY = PAINT_BOT_Y + (c.maxStrokeMm - carriageStrokeMm) + STEM_LEN_MM;
+
+      c.nominalCarriageY = PAINT_BOT_Y + (c.maxStrokeMm - baseStroke) + STEM_LEN_MM;
       c.paintMat.color.set(hex);
       c.paintCol.scale.y = paintHeight;
-      c.paintCol.position.y = -6 + paintHeight / 2;
-      c.stopperGroup.position.y = -6 + paintHeight;
-      c.carriageGroup.position.y = 105 + (-6 + paintHeight + 72) + ex * 12;
+      c.paintCol.position.y = PAINT_BOT_Y + paintHeight / 2;
+      c.stopperGroup.position.y = stopperBottomY;
+      c.carriageGroup.position.y = carriagePadBottomY + ex * 10;
 
-      // Spin leadscrew & plum coupler during active motor phases
-      if (effectivePhase === 'priming' || effectivePhase === 'extruding') {
-        c.screwGroup.rotation.y = t * 5.5;
-        c.couplerGroup.rotation.y = t * 5.5;
-      } else if (effectivePhase === 'retracting') {
-        c.screwGroup.rotation.y = -t * 8.5;
-        c.couplerGroup.rotation.y = -t * 8.5;
-      }
+      // Upper pocket ceiling gap visibly widens from 0.08 mm to 1.20 mm when Slop Test is active!
+      c.upperCeiling.position.y = c.padThick + (isActive && viewState.slopTest ? 1.20 : 0.08);
 
-      // Red endstop LED glows bright when homed or near top
-      c.esLedMat.emissiveIntensity = ch.homed || fillFrac > 0.9 ? 1.5 : 0.15;
+      // Exact TR8x2 kinematic lockstep: 1.00 full revolution = 2.00 mm travel!
+      const screwAngle = (carriageStrokeMm / 2.0) * Math.PI * 2;
+      c.screwGroup.rotation.y = screwAngle;
+      c.couplerGroup.rotation.y = screwAngle;
+      c.thrustLower.collarGroup.rotation.y = screwAngle;
+      c.thrustUpper.collarGroup.rotation.y = screwAngle;
+      c.thrustLower.cageGroup.rotation.y = screwAngle * 0.5;
+      c.thrustUpper.cageGroup.rotation.y = screwAngle * 0.5;
 
-      // Red twist-on sealing cap visibility
-      const showCap = Boolean(ch.cap_installed) || (viewState.mode === 'troubleshoot' && viewState.faultId === 'forgotten_cap' && i === viewState.activeChannelIdx);
+      // Red homing endstop LED lights when carriage is near top (0..2.5 mm stroke)
+      c.esLedMat.emissiveIntensity = carriageStrokeMm < 2.5 ? 1.6 : 0.15;
+
+      // Crimson cap visibility & active ooze droplet
+      const showCap = Boolean(ch.cap_installed) || (viewState.mode === 'troubleshoot' && viewState.faultId === 'forgotten_cap' && isActive);
       c.capGroup.visible = showCap;
-      if (showCap) {
-        c.capGroup.rotation.y = t * 0.6;
+      if (showCap) c.capGroup.rotation.y = t * 0.6;
+
+      c.ribbonMat.color.set(hex);
+      const showRibbon = ((isActive && cycleExtruding) || effectivePhase === 'extruding') && !showCap && !openActive;
+      c.ribbonMesh.visible = showRibbon;
+
+      const showOoze = isActive && viewState.slopTest && cycleOozeAmt > 0.01 && !showCap;
+      c.oozeDropMesh.visible = showOoze;
+      if (showOoze) {
+        c.oozeDropMesh.scale.setScalar(0.55 + cycleOozeAmt * 0.65);
+        c.oozeDropMesh.position.y = 54.4 - cycleOozeAmt * 1.4;
       }
 
-      // Live extruded ribbon & 3D glossy oil-paint mound on waiting tray
-      c.ribbonMat.color.set(hex);
-      c.ribbonMesh.visible = effectivePhase === 'extruding' && !showCap;
+      if (isActive) {
+        activeTel = {
+          strokeMm: Number(carriageStrokeMm.toFixed(2)),
+          maxStrokeMm: c.maxStrokeMm,
+          remainingMl: Number(((c.maxStrokeMm - plungerStrokeMm) / c.maxStrokeMm * c.maxMl).toFixed(2)),
+          screwTurns: Number((carriageStrokeMm / 2.0).toFixed(2)),
+        };
+      }
 
+      // Live glossy paint mounds on waiting palette tray
       const chBlobs = blobs.filter((b) => Number(b.position) === i + 1);
       const blobEntry = trayBlobs[i];
-      if (chBlobs.length > 0 || (effectivePhase === 'extruding' && !showCap)) {
+      if (chBlobs.length > 0 || showRibbon) {
         const vol = chBlobs.reduce((acc, b) => acc + Number(b.volume_ml || 0), 0) || 0.35;
         const sc = Math.max(0.55, Math.min(1.65, 0.55 + vol * 0.7));
         blobEntry.mat.color.set(hex);
-        blobEntry.mesh.scale.set(sc, sc * 0.52, sc);
+        blobEntry.mesh.scale.set(sc, sc * 0.45, sc);
         blobEntry.mesh.visible = true;
       } else {
         blobEntry.mesh.visible = false;
       }
 
-      // TMC2209 driver heatsink colour reflects active / faulted channel right on the Manta M8P!
+      // TMC2209 heatsink status colour
       const drv = driverHeatsinks[i];
       if (drv) {
         if (ch.phase === 'fault' || (showCap && ch.phase !== 'idle')) {
-          drv.mat.color.setHex(0xe11d48);
-          drv.mat.emissive.setHex(0xe11d48);
-          drv.mat.emissiveIntensity = 0.5 + 0.5 * Math.sin(t * 9);
+          drv.mat.color.setHex(0xe11d48); drv.mat.emissive.setHex(0xe11d48); drv.mat.emissiveIntensity = 0.5 + 0.5 * Math.sin(t * 9);
         } else if (effectivePhase !== 'idle' && effectivePhase !== 'waiting') {
-          drv.mat.color.setHex(0x38bdf8);
-          drv.mat.emissive.setHex(0x0ea5e9);
-          drv.mat.emissiveIntensity = 0.7;
+          drv.mat.color.setHex(0x38bdf8); drv.mat.emissive.setHex(0x0ea5e9); drv.mat.emissiveIntensity = 0.7;
         } else {
-          drv.mat.color.setHex(0x2563eb);
-          drv.mat.emissive.setHex(0x000000);
-          drv.mat.emissiveIntensity = 0;
+          drv.mat.color.setHex(0x2563eb); drv.mat.emissive.setHex(0x000000); drv.mat.emissiveIntensity = 0;
         }
       }
 
-      // Live cap / fault callouts directly on the physical nozzle!
+      // Floating pins (only shown in wide bench/troubleshoot cameras)
       if (ch.phase === 'fault') {
-        const wp = new THREE.Vector3();
-        c.nozzleGroup.getWorldPosition(wp);
-        wp.y -= 24;
-        callouts.push({ worldPos: wp, kind: 'err', label: `${c.label}: StallGuard Cap/Clog Fault` });
+        const wp = new THREE.Vector3(); c.nozzleGroup.getWorldPosition(wp); wp.y += 58;
+        callouts.push({ worldPos: wp, kind: 'err', label: `${c.label}: StallGuard Cap/Clog` });
       } else if (ch.cap_installed && viewState.mode !== 'assembly') {
-        const wp = new THREE.Vector3();
-        c.nozzleGroup.getWorldPosition(wp);
-        wp.y -= 26;
+        const wp = new THREE.Vector3(); c.nozzleGroup.getWorldPosition(wp); wp.y += 58;
         callouts.push({ worldPos: wp, kind: 'warn', label: `${c.label}: Cap On` });
-      } else if (
-        viewState.mode !== 'assembly' &&
-        (effectivePhase === 'priming' || effectivePhase === 'extruding' || effectivePhase === 'dwelling' || effectivePhase === 'retracting')
-      ) {
-        const wp = new THREE.Vector3();
-        c.carriageGroup.getWorldPosition(wp);
-        const tagText = {
-          priming: `${c.label}: Priming (+0.8 mm)`,
-          extruding: `${c.label}: Extruding onto Tray`,
-          dwelling: `${c.label}: Viscous Dwell`,
-          retracting: `${c.label}: Anti-Ooze Retract (−0.8 mm)`,
-        }[effectivePhase];
-        callouts.push({ worldPos: wp, kind: 'info', label: tagText });
       }
     });
 
-    // Animated power / signal pulses along the 3D cable loom
+    // Cable power/data pulse spheres
     const showPulse = viewState.stageId === 'power' || viewState.stageId === 'priming' || viewState.stageId === 'extruding' || cfg.shed_armed_state === 'dispensing';
     const activeCurve = cassettes[viewState.activeChannelIdx]?.cableCurve || cassettes[0].cableCurve;
     pulseSpheres.forEach((ps, idx) => {
       ps.mesh.visible = showPulse;
       if (showPulse) {
-        const f = 1.0 - ((t * 0.75 + idx / pulseSpheres.length) % 1); // flows from Manta M8P up to NEMA 17!
+        const f = 1.0 - ((t * 0.75 + idx / pulseSpheres.length) % 1);
         ps.mesh.position.copy(activeCurve.getPointAt(f));
         ps.mat.color.setHex(viewState.stageId === 'power' ? 0xf59e0b : 0x38bdf8);
       }
     });
 
-    // Part Emissive Highlighting (Step Focus / Assembly / Troubleshooting / Selected Part)
+    // Emissive Part Highlights
     clearHighlights();
-    const pulseAmt = 0.45 + 0.35 * Math.sin(t * 7);
+    const pulseAmt = 0.42 + 0.30 * Math.sin(t * 7);
+    const activeOnly = (viewState.cameraPreset === 'whole' || viewState.cameraPreset === 'electronics') ? null : viewState.activeChannelIdx;
 
     if (viewState.mode === 'assembly') {
       const st = ASSEMBLY_STEPS[viewState.assemblyStepIdx];
-      const filterCh = viewState.cameraPreset === 'cassette' ? viewState.activeChannelIdx : null;
-      (st?.highlight || []).forEach((pid) => applyHighlightToPart(pid, 0xd49574, 0.42, filterCh));
+      (st?.highlight || []).forEach((pid) => applyHighlightToPart(pid, 0xd49574, 0.38, activeOnly));
+    } else if (viewState.mode === 'design') {
+      const dc = V1_DESIGN_CHECKS.find((d) => d.id === viewState.designCheckId);
+      (dc?.highlight || []).forEach((pid) => applyHighlightToPart(pid, 0x38bdf8, 0.24, viewState.activeChannelIdx));
     } else if (viewState.mode === 'troubleshoot') {
       const f = FAULT_SCENARIOS.find((x) => x.id === viewState.faultId);
       if (f) {
         const cHex = f.severity === 'error' ? 0xf43f5e : 0xf59e0b;
         const list = viewState.cameraPreset === 'whole' ? f.wholeParts : f.parts;
         list.forEach((pid) => applyHighlightToPart(pid, cHex, pulseAmt, viewState.activeChannelIdx));
-        // Add crisp fault callout on primary faulty component (skip if live per-channel fault pin already shown)
-        const hasLiveFaultPin = callouts.some((c) => c.kind === 'err');
-        if (!hasLiveFaultPin) {
-          const primary = list[0];
-          const partsList = partGroups.get(primary) || [];
-          const anchorObj = anchors.get(primary) || partsList[viewState.activeChannelIdx] || partsList[0];
-          if (anchorObj) {
-            const wp = new THREE.Vector3();
-            anchorObj.getWorldPosition(wp);
-            callouts.push({ worldPos: wp, kind: f.severity === 'error' ? 'err' : 'warn', label: f.title });
-          }
-        }
       }
     } else if (viewState.stageId) {
       const st = BENCH_PROCESS_STAGES.find((s) => s.id === viewState.stageId);
@@ -1948,28 +2489,52 @@ export function createIsometricBlueprintRenderer({
 
     if (!wifiUp) {
       applyHighlightToPart('antenna', 0xf43f5e, pulseAmt);
-      const wp = new THREE.Vector3();
-      anchors.get('antenna').getWorldPosition(wp);
+      const wp = new THREE.Vector3(); anchors.get('antenna').getWorldPosition(wp);
       callouts.push({ worldPos: wp, kind: 'err', label: 'Shed Wi-Fi Offline' });
     }
-
     if (viewState.selectedPart) {
-      applyHighlightToPart(viewState.selectedPart, 0xd49574, 0.28);
+      applyHighlightToPart(viewState.selectedPart, 0xd49574, 0.30, activeOnly);
+    }
+
+    // Re-sync opacity if a newly cloned highlight material belongs to cutaway PETG
+    if (lastCutKey !== Boolean(viewState.cutaway)) {
+      lastCutKey = Boolean(viewState.cutaway);
+      syncCutawayMaterials(lastCutKey);
+    } else if (viewState.cutaway) {
+      machineRoot.traverse((obj) => {
+        if (obj.isMesh && obj.userData._isCutMat && obj.material.opacity !== 0.25) {
+          obj.material.transparent = true;
+          obj.material.opacity = 0.25;
+          obj.material.depthWrite = false;
+        }
+      });
     }
 
     renderer.render(scene, camera);
 
-    // Update HTML callouts at ~15fps to keep DOM overhead negligible
     if (now - lastOverlayUpdate > 65) {
       lastOverlayUpdate = now;
       renderCallouts(callouts);
+    }
+
+    if (onStateTick && now - lastUiTick > 80) {
+      lastUiTick = now;
+      onStateTick({
+        cycleStageIdx: viewState.cycleStageIdx,
+        strokeMm: activeTel.strokeMm,
+        maxStrokeMm: activeTel.maxStrokeMm,
+        remainingMl: activeTel.remainingMl,
+        screwTurns: activeTel.screwTurns,
+        axialPlayMm: viewState.slopTest ? 1.20 : 0.08,
+        slopTest: viewState.slopTest,
+        motorAxialN: 0,
+      });
     }
 
     rafId = requestAnimationFrame(tick);
   }
 
   computeAutoFit();
-  // Snap immediately on first mount so there's zero initial fly-in clipping
   camAnim.target.copy(camAnim.desiredTarget);
   camAnim.halfW = camAnim.desiredHalfW;
 
@@ -1979,6 +2544,7 @@ export function createIsometricBlueprintRenderer({
       if (running) return;
       running = true;
       t0 = performance.now();
+      lastNow = t0;
       computeAutoFit();
       rafId = requestAnimationFrame(tick);
     },
@@ -2003,12 +2569,19 @@ export function createIsometricBlueprintRenderer({
     },
     resetOrbit() {
       viewState.yaw = Math.PI * 0.22;
-      viewState.pitch = Math.PI * 0.175;
+      viewState.pitch = Math.PI * 0.165;
       viewState.zoom = 1.0;
       computeAutoFit();
     },
+    jumpToCycleStage(idx) {
+      viewState.cycleStageIdx = Math.max(0, Math.min(V1_PLUNGER_CYCLE_STAGES.length - 1, idx));
+      viewState.cycleProgress = 0;
+    },
+    refit() {
+      computeAutoFit();
+    },
     zoomBy(factor) {
-      viewState.zoom = Math.max(0.7, Math.min(2.8, viewState.zoom * factor));
+      viewState.zoom = Math.max(0.65, Math.min(3.2, viewState.zoom * factor));
     },
     sync(opts = {}) {
       Object.assign(viewState, opts);

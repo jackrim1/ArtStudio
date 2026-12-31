@@ -77,9 +77,22 @@ Because the machine lives in a garden shed over Wi-Fi while the web app runs on 
 
 ---
 
-## 6. Alternative Concept Explored: Option 3 — 1-Syringe Captive-Screw Carousel (M1 Rig)
+## 6. High-Def 1:1 mm v1 Linear CAD & Plunger-Drive Lab (`src/mixerIsometric.js`)
 
-Alongside the untouched v1 linear 6-channel gantry (`src/mixerIsometric.js`), we built a separate interactive Three.js CAD & animation tab (**Paint Mixer → Option 3 Carousel (3D)**, `src/mixerOption3Carousel.js`) to stress-test a wire-free circular single-pile architecture using **3 motors total** (`M1` overhead torque drill, `M2` carousel indexer, `M3` `10 mm` clutch drop slide; **5 spare TMC2209 slots**).
+After comparing both architectures side-by-side, we committed to the **6-channel linear arrangement for v1** (deferring the rotating drum carousel to **v2**) to keep the initial physical build simple, modular, and easy to troubleshoot. Upgrading `src/mixerIsometric.js` to true 1:1 mm geometry uncovered and fixed six real mechanical interference and slop bugs:
+
+1. **Offset dual-plane screw (`26 mm` forward syringe plane):** Putting the `TR8×2` screw coaxially above the syringe collided straight through the plunger thumb-pad and barrel. Separating the rear drive plane (`z = 0 mm`: twin `8×250 mm` chrome rods at `x = ±21 mm`, `TR8×2 × 250 mm` screw at `x = 0, y = 95..345 mm`) from the front syringe plane (`z = +26 mm`) leaves a `4.0 mm` solid PETG web between the `D22 mm` brass flange nut and `20 mL` plunger thumb disc (`< 10 s` front-out swaps).
+2. **Stepped-down Block 2 carriage & `4.47 N·m` moment resistance:** Rear drive bridge sits `+12 mm` higher than the thumb-pad pocket so twin `24 mm` `LM8UU` bearings stay `4.0 mm` clear above Block 3 at `0%` empty while the brass nut flange stays `4.0 mm` clear below Block 1's lower lock collar at `100%` full (`CH1` `20 mL` `68 mm` stroke; `CH2–CH6` `10 mL` `60.6 mm` stroke) and absorb the `172 N × 26 mm = 4.47 N·m` cantilever pitching moment.
+3. **Top-compression brass `TR8×2` T-flange nut:** Mounted flush on top of Block 2's rear deck so `172 N` downward extrusion loads PETG strictly in face compression; `4× M3` bolts pass down into captive underside hex nuts to carry upward retraction.
+4. **Bi-directional captive thumb-flange pocket & `110°` quick-release latch:** Nominal `0.08 mm` axial play between a solid upper thrust ceiling and lower U-fork retraction shelf (with interactive **Test 1.2 mm Latch Slop** toggle demonstrating why slop swallows `-0.8 mm` anti-ooze retraction and causes residual tip ooze), transverse `+`-cruciform rib keyways, amber-accented `110°` pivoting front keeper gates, and teal snap-in `10 mL` step-reducer collars on `CH2–CH6`.
+5. **True top barrel finger-flange cradle + lower nose/screw anti-whip guide:** Block 3 (`y = 168..188 mm`) captures the syringe's top oval finger-flanges (`y = 181.0..183.8 mm`) in a `3.0 mm` horizontal slot while the Lower Nose Guide (`y = 108..120 mm`) clamps rod ends, supports the lower barrel, and houses a POM radial tail-bushing for the `250 mm` `TR8×2` screw — maintaining `56 mm` clear under the tips.
+6. **Single-plate Bambu A1 mini (`180×180 mm`) layout & exact lockstep kinematics:** All 4 printed PETG blocks for one channel nest flat inside `~156 × 148 mm` (`> 12 mm` margin), and `1.00` turn (`360°`) of the NEMA 17 shaft, 3-jaw `5×8 mm` plum coupler, lock-collar grub screws, and `TR8×2` screw equals exactly `2.00 mm` travel (`F8-16M` bearing balls orbit at `0.5×`).
+
+---
+
+## 7. Deferred v2 Concept: Rotating Drum Carousel (formerly Option 3 — 1-Syringe M1 Rig)
+
+Alongside the committed v1 linear 6-channel gantry (`src/mixerIsometric.js`), we retain the interactive Three.js CAD & animation tab (**Paint Mixer → v2 Drum Concept (3D)**, `src/mixerOption3Carousel.js`) documenting a future wire-free circular single-pile architecture using **3 motors total** (`M1` overhead torque drill, `M2` carousel indexer, `M3` `10 mm` clutch drop slide; **5 spare TMC2209 slots**).
 
 ### Six Mechanical Limitations Resolved in 3D CAD
 1. **Tip-on-tip clutch landing:** `45°` beveled 3-tooth PETG dog-clutch heads paired with a telescoping **helical Bendix coil spring** in the upper socket; crest-on-crest contact compresses the spring `6 mm` safely and snaps into full valley lock on the first `~20°` rotation of `MOTOR 1`.
@@ -91,7 +104,7 @@ Alongside the untouched v1 linear 6-channel gantry (`src/mixerIsometric.js`), we
 
 ---
 
-## 7. Related Documents & Hardware Files
+## 8. Related Documents & Hardware Files
 
 - **[v1_requirements.md](v1_requirements.md)** — Functional, accuracy, safety, and calibration requirements for v1 (and deferred v2 convergence scope).
 - **[v1_build_and_sourcing_guide.md](v1_build_and_sourcing_guide.md)** — Amazon UK parts list, Bambu A1 mini PETG print guidelines, and zero-solder assembly instructions.

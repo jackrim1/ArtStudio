@@ -484,6 +484,22 @@ async function run() {
     await page.locator('#ls-mixes-list .ls-mix-btn').first().click();
     await page.waitForSelector('#index-mixer-pane:not(.hidden)', { timeout: 10000 });
 
+    // Open v1 Linear Bench (3D) & verify high-def macro CAD inspector controls
+    await page.click('[data-mx-subtab="simulator"]');
+    await page.waitForSelector('#mx-iso-host canvas.mx-iso-webgl', { timeout: 10000 });
+    await page.click('[data-iso-cam="plunger"]');
+    await page.waitForSelector('#mx-iso-ch-select', { timeout: 5000 });
+    await page.click('[data-iso-cam="thrust"]');
+    await page.click('[data-iso-cam="nozzle"]');
+    await page.click('[data-iso-mode="design"]');
+    await page.waitForSelector('#mx-iso-tel-stroke', { timeout: 5000 });
+    await page.click('#mx-iso-toggle-cutaway');
+    await page.click('#mx-iso-toggle-latches');
+    await page.click('#mx-iso-toggle-slop');
+    await page.locator('#mx-iso-stroke-slider').fill('42');
+    await page.locator('#mx-iso-stroke-slider').dispatchEvent('input');
+    assert.ok((await page.textContent('#mx-iso-stroke-val')).includes('42.0'));
+
     assert.deepEqual(consoleErrors, [], `Console errors: ${consoleErrors.join('; ')}`);
     assert.deepEqual(pageErrors, [], `Page errors: ${pageErrors.join('; ')}`);
     assert.deepEqual(httpErrors, [], `HTTP >=400 errors: ${httpErrors.join('; ')}`);

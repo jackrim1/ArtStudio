@@ -4982,6 +4982,12 @@ kbd {
   color: #fef3c7;
 }
 
+.mx-fault-item.active.sev-info {
+  border-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.16);
+  color: #e0f2fe;
+}
+
 .mx-iso-fault-detail {
   padding-top: 6px;
   border-top: 1px solid var(--border-soft);
@@ -4991,6 +4997,10 @@ kbd {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
+}
+
+.mx-cad-tel-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 .mx-opt3-tel {
@@ -5036,6 +5046,7 @@ kbd {
   .mx-syr-grid,
   .mx-bench-ch-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .mx-opt3-scrub-grid { grid-template-columns: 1fr; }
+  .mx-cad-tel-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mx-iso-host { height: 360px; }
 }
 

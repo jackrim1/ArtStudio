@@ -10,6 +10,8 @@ import {
   BENCH_PROCESS_STAGES,
   FAULT_SCENARIOS,
   PART_CATALOG,
+  V1_DESIGN_CHECKS,
+  V1_PLUNGER_CYCLE_STAGES,
   createIsometricBlueprintRenderer,
 } from './mixerIsometric.js';
 import {
@@ -59,14 +61,27 @@ export function createPaintMixerController({ mountEl }) {
     samplerImage: null,
     samplerAperture: 5,
 
-    // Unified Virtual Shed Bench + 3D Isometric Accompaniment state
-    isoMode: 'bench', // 'bench' | 'assembly' | 'troubleshoot'
-    isoCamera: 'whole', // 'whole' | 'cassette' | 'electronics'
+    // Unified Virtual Shed Bench + 3D Isometric CAD & Plunger-Drive Lab (v1)
+    isoMode: 'bench', // 'bench' | 'design' | 'assembly' | 'troubleshoot'
+    isoCamera: 'whole', // 'whole' | 'plunger' | 'thrust' | 'nozzle' | 'cassette' | 'electronics'
     isoChannelIdx: 0,
+    isoDesignCheckId: 'offset_moment',
     isoAssemblyStep: 0,
     isoExplode: 0.0,
     isoFaultId: 'forgotten_cap',
     isoSelectedPart: null,
+    isoCutaway: false,
+    isoLatchesOpen: false,
+    isoSlopTest: false,
+    isoShowA1Plate: false,
+    isoCyclePlaying: false,
+    isoCycleStageIdx: 0,
+    isoManualStrokeMm: null,
+    isoLiveStrokeMm: 22.0,
+    isoLiveMaxStrokeMm: 68.0,
+    isoLiveRemainingMl: 13.0,
+    isoLiveScrewTurns: 11.0,
+    isoLivePlayMm: 0.08,
 
     // Interactive Step-Through Runner on Virtual Shed Bench
     benchRunMode: 'step', // 'step' | 'continuous'
@@ -636,11 +651,59 @@ export function createPaintMixerController({ mountEl }) {
       cameraPreset: mState.isoCamera,
       stageId,
       activeChannelIdx: mState.isoChannelIdx,
+      designCheckId: mState.isoDesignCheckId,
       assemblyStepIdx: mState.isoAssemblyStep,
       explode: mState.isoExplode,
       faultId: mState.isoFaultId,
       selectedPart: mState.isoSelectedPart,
+      cutaway: mState.isoCutaway,
+      latchesOpen: mState.isoLatchesOpen,
+      slopTest: mState.isoSlopTest,
+      showA1Plate: mState.isoShowA1Plate,
+      cyclePlaying: mState.isoCyclePlaying,
+      manualStrokeMm: mState.isoManualStrokeMm,
     });
+  }
+
+  function updateIsoTelemetryDom({ cycleStageIdx, strokeMm, maxStrokeMm, remainingMl, screwTurns, axialPlayMm }) {
+    mState.isoLiveStrokeMm = strokeMm;
+    mState.isoLiveMaxStrokeMm = maxStrokeMm;
+    mState.isoLiveRemainingMl = remainingMl;
+    mState.isoLiveScrewTurns = screwTurns;
+    mState.isoLivePlayMm = axialPlayMm;
+
+    const strokeEl = mountEl.querySelector('#mx-iso-tel-stroke');
+    const turnsEl = mountEl.querySelector('#mx-iso-tel-turns');
+    const playEl = mountEl.querySelector('#mx-iso-tel-play');
+    if (strokeEl) strokeEl.textContent = `${strokeMm.toFixed(1)} mm`;
+    if (turnsEl) turnsEl.textContent = `${screwTurns.toFixed(2)} rev`;
+    if (playEl) playEl.textContent = `${axialPlayMm.toFixed(2)} mm`;
+
+    if (mState.isoManualStrokeMm === null) {
+      const ss = mountEl.querySelector('#mx-iso-stroke-slider');
+      const sv = mountEl.querySelector('#mx-iso-stroke-val');
+      if (ss && document.activeElement !== ss) {
+        ss.max = String(maxStrokeMm);
+        ss.value = strokeMm.toFixed(1);
+      }
+      if (sv) sv.textContent = `${strokeMm.toFixed(1)} / ${maxStrokeMm.toFixed(1)} mm (${remainingMl.toFixed(1)} mL)`;
+    }
+
+    if (cycleStageIdx !== mState.isoCycleStageIdx && mState.isoMode === 'design') {
+      mState.isoCycleStageIdx = cycleStageIdx;
+      const st = V1_PLUNGER_CYCLE_STAGES[cycleStageIdx];
+      if (!st) return;
+      const titleEl = mountEl.querySelector('#mx-iso-cycle-title');
+      const sumEl = mountEl.querySelector('#mx-iso-cycle-summary');
+      const mechEl = mountEl.querySelector('#mx-iso-cycle-mech');
+      if (titleEl) titleEl.textContent = `Phase ${st.num}: ${st.label}`;
+      if (sumEl) sumEl.textContent = st.summary;
+      if (mechEl) mechEl.innerHTML = `<strong>Mechanical check:</strong> ${esc(st.mechanical)}`;
+      mountEl.querySelectorAll('.mx-iso-cycle-chip').forEach((chip, i) => {
+        chip.classList.toggle('current', i === cycleStageIdx);
+        chip.classList.toggle('done', i < cycleStageIdx);
+      });
+    }
   }
 
   function destroyIso() {
@@ -728,8 +791,8 @@ export function createPaintMixerController({ mountEl }) {
       <div class="mx-topbar">
         <div class="mx-subtabs">
           <button type="button" class="pill ${mState.subTab === 'studio' ? 'active' : ''}" data-mx-subtab="studio">Studio Mixer</button>
-          <button type="button" class="pill ${mState.subTab === 'simulator' ? 'active' : ''}" data-mx-subtab="simulator">Virtual Shed Bench (3D)</button>
-          <button type="button" class="pill ${mState.subTab === 'option3' ? 'active' : ''}" data-mx-subtab="option3">Option 3 Carousel (3D)</button>
+          <button type="button" class="pill ${mState.subTab === 'simulator' ? 'active' : ''}" data-mx-subtab="simulator">v1 Linear Bench (3D)</button>
+          <button type="button" class="pill ${mState.subTab === 'option3' ? 'active' : ''}" data-mx-subtab="option3">v2 Drum Concept (3D)</button>
           <button type="button" class="pill ${mState.subTab === 'rack' ? 'active' : ''}" data-mx-subtab="rack">Syringe Rack</button>
           <button type="button" class="pill ${mState.subTab === 'calibration' ? 'active' : ''}" data-mx-subtab="calibration">Calibration</button>
           <button type="button" class="pill ${mState.subTab === 'recipes' ? 'active' : ''}" data-mx-subtab="recipes">Saved (${mState.sessions.length})</button>
@@ -777,6 +840,44 @@ export function createPaintMixerController({ mountEl }) {
         <h4 style="margin:0 0 4px 0">Part Inspector</h4>
         <p class="tiny muted" style="margin:0">Click any physical component on the 3D machine (NEMA 17, F8-16M bearing, syringe, Manta M8P, scale, or STOP6 button) to inspect its hardware spec and jump straight to troubleshooting.</p>
       </div>`;
+
+    if (mState.isoMode === 'design') {
+      const dc = V1_DESIGN_CHECKS.find((x) => x.id === mState.isoDesignCheckId) || V1_DESIGN_CHECKS[0];
+      const cyc = V1_PLUNGER_CYCLE_STAGES[mState.isoCycleStageIdx] || V1_PLUNGER_CYCLE_STAGES[0];
+      const list = V1_DESIGN_CHECKS.map(
+        (sc) => `<button type="button" class="mx-fault-item ${sc.id === dc.id ? 'active' : ''} sev-${esc(sc.severity)}" data-iso-dcheck="${esc(sc.id)}">${esc(sc.title)}</button>`
+      ).join('');
+      const chips = V1_PLUNGER_CYCLE_STAGES.map(
+        (s, i) => `<button type="button" class="mx-step-chip mx-opt3-stage-chip mx-iso-cycle-chip ${i === mState.isoCycleStageIdx ? 'current' : i < mState.isoCycleStageIdx ? 'done' : ''}" data-iso-cycle-stage="${i}">${s.num}. ${esc(s.label)}</button>`
+      ).join('');
+      return `
+        <div class="mx-card mx-iso-side">
+          <h3>v1 Design Checks &amp; Plunger Lab (6)</h3>
+          <p class="tiny muted" style="margin:0">Click any mechanical check to zoom straight onto the 1:1 mm dual-plane joint.</p>
+          <div class="mx-fault-list">${list}</div>
+          <div class="mx-iso-fault-detail">
+            <h4>${esc(dc.title)}</h4>
+            <p class="tiny" style="margin:4px 0"><strong>Risk / Constraint:</strong> ${esc(dc.problem)}</p>
+            <div class="mx-iso-mech-note"><strong>3D CAD Solution:</strong> ${esc(dc.fix)}</div>
+          </div>
+          <div class="mx-iso-step-box">
+            <div class="mx-btn-row">
+              <button type="button" class="btn btn-xs btn-accent" id="mx-iso-cycle-play">${mState.isoCyclePlaying ? '⏸ Pause Cycle' : '▶ Play Plunger Cycle'}</button>
+              <button type="button" class="btn btn-xs btn-subtle" id="mx-iso-cycle-next">Next Phase →</button>
+            </div>
+            <div class="mx-step-pills">${chips}</div>
+            <p class="tiny" style="margin:2px 0"><strong id="mx-iso-cycle-title">Phase ${cyc.num}: ${esc(cyc.label)}</strong> — <span id="mx-iso-cycle-summary">${esc(cyc.summary)}</span></p>
+            <div class="mx-iso-mech-note" id="mx-iso-cycle-mech"><strong>Mechanical check:</strong> ${esc(cyc.mechanical)}</div>
+          </div>
+          <div class="mx-opt3-tel-row mx-cad-tel-4 mono tiny">
+            <span class="mx-opt3-tel">Stroke <strong id="mx-iso-tel-stroke">${mState.isoLiveStrokeMm.toFixed(1)} mm</strong></span>
+            <span class="mx-opt3-tel">Screw <strong id="mx-iso-tel-turns">${mState.isoLiveScrewTurns.toFixed(2)} rev</strong></span>
+            <span class="mx-opt3-tel">Play <strong id="mx-iso-tel-play">${mState.isoLivePlayMm.toFixed(2)} mm</strong></span>
+            <span class="mx-opt3-tel">Shaft <strong>0 N</strong></span>
+          </div>
+          ${partCard}
+        </div>`;
+    }
 
     if (mState.isoMode === 'assembly') {
       const st = ASSEMBLY_STEPS[mState.isoAssemblyStep];
@@ -929,7 +1030,42 @@ export function createPaintMixerController({ mountEl }) {
       )
       .join('');
 
+    const strokeVal = mState.isoManualStrokeMm !== null ? mState.isoManualStrokeMm : mState.isoLiveStrokeMm;
+    const strokeMax = mState.isoLiveMaxStrokeMm || 68.0;
+
     return `
+      <!-- High-Def v1 CAD & Plunger-Drive Inspection Card -->
+      <div class="mx-card">
+        <div class="mx-card-head">
+          <div>
+            <h3>v1 CAD &amp; Plunger-Drive Inspection</h3>
+            <p class="tiny muted">Inspect the brass TR8×2 nut, 4.47 N·m LM8UU offset bridge, captive thumb-flange pocket, and 110° quick-release latch live in 3D.</p>
+          </div>
+          <div class="mx-btn-row">
+            <button type="button" class="btn btn-xs ${mState.isoCyclePlaying ? 'btn-accent' : 'btn-subtle'}" id="mx-iso-toggle-cycle">${mState.isoCyclePlaying ? '⏸ 4-Phase Cycle' : '▶ 4-Phase Plunger Cycle'}</button>
+            <button type="button" class="btn btn-xs ${mState.isoCutaway ? 'btn-accent' : 'btn-subtle'}" id="mx-iso-toggle-cutaway">${mState.isoCutaway ? '✓ Cutaway PETG' : 'Cutaway PETG (X-Ray)'}</button>
+            <button type="button" class="btn btn-xs ${mState.isoLatchesOpen ? 'btn-accent' : 'btn-subtle'}" id="mx-iso-toggle-latches">${mState.isoLatchesOpen ? '✓ Close Latches' : 'Open Quick-Release Latches'}</button>
+            <button type="button" class="btn btn-xs ${mState.isoSlopTest ? 'mx-btn-danger' : 'btn-subtle'}" id="mx-iso-toggle-slop">${mState.isoSlopTest ? '✓ 1.2 mm Latch Slop ON' : 'Test 1.2 mm Latch Slop'}</button>
+            <button type="button" class="btn btn-xs ${mState.isoShowA1Plate ? 'btn-accent' : 'btn-subtle'}" id="mx-iso-toggle-plate">${mState.isoShowA1Plate ? '✓ 180 mm A1 mini Plate' : '180 mm A1 mini Plate'}</button>
+          </div>
+        </div>
+        <div class="mx-opt3-scrub-grid" style="align-items:end">
+          <label class="mx-slider-row">
+            <span>Manual Plunger Stroke <strong class="mono" id="mx-iso-stroke-val">${strokeVal.toFixed(1)} / ${strokeMax.toFixed(1)} mm (${mState.isoLiveRemainingMl.toFixed(1)} mL)</strong></span>
+            <input id="mx-iso-stroke-slider" type="range" min="0" max="${strokeMax.toFixed(1)}" step="0.2" value="${strokeVal.toFixed(1)}" />
+          </label>
+          <div class="mx-btn-row" style="justify-content:flex-end">
+            ${mState.isoManualStrokeMm !== null ? '<button type="button" class="btn btn-xs btn-subtle" id="mx-iso-stroke-live">Reset to Live Fill</button>' : '<span class="tiny muted">1 rev = 2.00 mm (TR8×2 single-start)</span>'}
+          </div>
+        </div>
+        <div class="mx-opt3-compare-strip tiny">
+          <span><strong>26 mm offset</strong> (0 screw-syringe collision)</span>
+          <span><strong>0.08 mm</strong> nominal latch play</span>
+          <span><strong>0 N</strong> thrust on NEMA 17 shaft</span>
+          <span><strong>180×180 mm</strong> A1 mini single-plate print</span>
+        </div>
+      </div>
+
       <!-- Live Physical Bench Controls (Directly synced to the 3D machine above!) -->
       <div class="mx-card">
         <div class="mx-card-head">
@@ -1359,24 +1495,29 @@ export function createPaintMixerController({ mountEl }) {
 
   function renderBenchToolbarHtml() {
     const chOpts = mState.channels
-      .map((c, idx) => `<option value="${idx}" ${idx === mState.isoChannelIdx ? 'selected' : ''}>${esc(c.label)} (${esc(c.pigment?.colour_index || '—')})</option>`)
+      .map((c, idx) => `<option value="${idx}" ${idx === mState.isoChannelIdx ? 'selected' : ''}>${esc(c.label)} (${idx === 0 ? '20mL' : '10mL'} · ${esc(c.pigment?.colour_index || '—')})</option>`)
       .join('');
+    const showChPicker = mState.isoCamera !== 'whole' && mState.isoCamera !== 'electronics';
 
     return `
       <div class="mx-subtabs">
-        <button type="button" class="pill ${mState.isoMode === 'bench' ? 'active' : ''}" data-iso-mode="bench">Bench Process &amp; Step-Through</button>
-        <button type="button" class="pill ${mState.isoMode === 'assembly' ? 'active' : ''}" data-iso-mode="assembly">Assembly Helper (7 Steps)</button>
-        <button type="button" class="pill ${mState.isoMode === 'troubleshoot' ? 'active' : ''}" data-iso-mode="troubleshoot">Troubleshooting Spotlight</button>
+        <button type="button" class="pill ${mState.isoMode === 'bench' ? 'active' : ''}" data-iso-mode="bench">Bench &amp; Step-Through</button>
+        <button type="button" class="pill ${mState.isoMode === 'design' ? 'active' : ''}" data-iso-mode="design">Design Checks (6)</button>
+        <button type="button" class="pill ${mState.isoMode === 'assembly' ? 'active' : ''}" data-iso-mode="assembly">Assembly (7 Steps)</button>
+        <button type="button" class="pill ${mState.isoMode === 'troubleshoot' ? 'active' : ''}" data-iso-mode="troubleshoot">Troubleshooting (8)</button>
       </div>
       <div class="mx-btn-row">
         <button type="button" class="btn btn-xs ${mState.isoCamera === 'whole' ? 'btn-accent' : 'btn-subtle'}" data-iso-cam="whole">Whole Setup</button>
-        <button type="button" class="btn btn-xs ${mState.isoCamera === 'cassette' ? 'btn-accent' : 'btn-subtle'}" data-iso-cam="cassette">Cassette Zoom</button>
-        <button type="button" class="btn btn-xs ${mState.isoCamera === 'electronics' ? 'btn-accent' : 'btn-subtle'}" data-iso-cam="electronics">Electronics Bay</button>
-        ${mState.isoCamera === 'cassette' ? `<select id="mx-iso-ch-select" class="mx-select-xs">${chOpts}</select>` : ''}
+        <button type="button" class="btn btn-xs ${mState.isoCamera === 'plunger' ? 'btn-accent' : 'btn-subtle'}" data-iso-cam="plunger">Plunger &amp; Carriage</button>
+        <button type="button" class="btn btn-xs ${mState.isoCamera === 'thrust' ? 'btn-accent' : 'btn-subtle'}" data-iso-cam="thrust">Motor &amp; Thrust</button>
+        <button type="button" class="btn btn-xs ${mState.isoCamera === 'nozzle' ? 'btn-accent' : 'btn-subtle'}" data-iso-cam="nozzle">Cradle &amp; Nozzle</button>
+        <button type="button" class="btn btn-xs ${mState.isoCamera === 'cassette' ? 'btn-accent' : 'btn-subtle'}" data-iso-cam="cassette">Full Cassette</button>
+        <button type="button" class="btn btn-xs ${mState.isoCamera === 'electronics' ? 'btn-accent' : 'btn-subtle'}" data-iso-cam="electronics">Electronics</button>
+        ${showChPicker ? `<select id="mx-iso-ch-select" class="mx-select-xs">${chOpts}</select>` : ''}
         <button type="button" class="btn btn-xs btn-subtle" id="mx-iso-zoom-in" title="Zoom in">+</button>
         <button type="button" class="btn btn-xs btn-subtle" id="mx-iso-zoom-out" title="Zoom out">−</button>
         <button type="button" class="btn btn-xs btn-subtle" id="mx-iso-reset-cam">Reset Iso</button>
-        <button type="button" class="btn btn-xs btn-subtle" data-mx-subtab="option3">Compare Option 3 →</button>
+        <button type="button" class="btn btn-xs btn-subtle" data-mx-subtab="option3">v2 Drum Concept →</button>
       </div>`;
   }
 
@@ -1397,7 +1538,7 @@ export function createPaintMixerController({ mountEl }) {
         <button type="button" class="btn btn-xs btn-subtle" id="mx-opt3-zoom-in" title="Zoom in">+</button>
         <button type="button" class="btn btn-xs btn-subtle" id="mx-opt3-zoom-out" title="Zoom out">−</button>
         <button type="button" class="btn btn-xs btn-subtle" id="mx-opt3-reset-cam">Reset</button>
-        <button type="button" class="btn btn-xs btn-subtle" data-mx-subtab="simulator">← Linear v1</button>
+        <button type="button" class="btn btn-xs btn-subtle" data-mx-subtab="simulator">← v1 Linear Build</button>
       </div>`;
   }
 
@@ -1429,7 +1570,7 @@ export function createPaintMixerController({ mountEl }) {
       ).join('');
       return `
         <div class="mx-card mx-iso-side">
-          <h3>Option 3 Limitations Solved (6)</h3>
+          <h3>v2 Rotating Drum Limitations Solved (6)</h3>
           <p class="tiny muted" style="margin:0">Each real-world limitation below zooms straight onto the 3D CAD fix.</p>
           <div class="mx-fault-list">${list}</div>
           <div class="mx-iso-fault-detail">
@@ -1482,7 +1623,7 @@ export function createPaintMixerController({ mountEl }) {
         <div class="mx-card-head">
           <div>
             <h3>Concept Animation (<span id="mx-opt3-stage-num">${st.num}</span>/${OPT3_ANIM_STAGES.length})</h3>
-            <p class="tiny muted">Alternative design — 1-syringe M1 proof rig (3 motors, 0 drum wires)</p>
+            <p class="tiny muted">Deferred v2 single-pile concept — 1-syringe M1 proof rig (3 motors, 0 drum wires)</p>
           </div>
         </div>
 
@@ -1639,7 +1780,7 @@ export function createPaintMixerController({ mountEl }) {
               <div id="mx-opt3-host" class="mx-iso-host"></div>
               <div class="mx-iso-stage-foot tiny muted">
                 <span>Drag to orbit · Scroll or +/− to zoom · Tap any part to inspect</span>
-                <span>Option 3 M1 Proof Rig (Alternative)</span>
+                <span>v2 Rotating Drum Concept (Deferred from v1)</span>
               </div>
             </div>
             <div id="mx-opt3-side-slot">${renderOpt3SideInspector()}</div>
@@ -1690,6 +1831,7 @@ export function createPaintMixerController({ mountEl }) {
           if (info.chIdx != null) mState.isoChannelIdx = info.chIdx;
           refreshUI();
         },
+        onStateTick: (info) => updateIsoTelemetryDom(info),
       });
       syncIsoState();
       isoRenderer.start();
@@ -1823,7 +1965,11 @@ export function createPaintMixerController({ mountEl }) {
     mountEl.querySelectorAll('[data-iso-mode]').forEach((btn) => {
       btn.addEventListener('click', () => {
         mState.isoMode = btn.dataset.isoMode;
-        if (mState.isoMode === 'assembly') {
+        if (mState.isoMode === 'design') {
+          const dc = V1_DESIGN_CHECKS.find((x) => x.id === mState.isoDesignCheckId) || V1_DESIGN_CHECKS[0];
+          mState.isoCamera = dc.camera;
+          mState.isoExplode = 0;
+        } else if (mState.isoMode === 'assembly') {
           const st = ASSEMBLY_STEPS[mState.isoAssemblyStep];
           mState.isoCamera = st.camera;
           mState.isoExplode = st.explode;
@@ -1848,7 +1994,89 @@ export function createPaintMixerController({ mountEl }) {
 
     mountEl.querySelector('#mx-iso-ch-select')?.addEventListener('change', (e) => {
       mState.isoChannelIdx = Number(e.target.value);
-      isoRenderer?.setCameraPreset('cassette', mState.isoChannelIdx);
+      mState.isoManualStrokeMm = null;
+      isoRenderer?.setCameraPreset(mState.isoCamera, mState.isoChannelIdx);
+      refreshUI();
+    });
+
+    mountEl.querySelectorAll('[data-iso-dcheck]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        mState.isoDesignCheckId = btn.dataset.isoDcheck;
+        const dc = V1_DESIGN_CHECKS.find((x) => x.id === mState.isoDesignCheckId);
+        if (dc) {
+          mState.isoCamera = dc.camera;
+          if (dc.demoHint === 'cycle') {
+            mState.isoCyclePlaying = true;
+          }
+          if (dc.demoHint === 'latches') {
+            mState.isoLatchesOpen = true;
+          }
+          if (dc.demoHint === 'plate') {
+            mState.isoShowA1Plate = true;
+          }
+        }
+        refreshUI();
+      });
+    });
+
+    const toggleCycleFn = () => {
+      mState.isoCyclePlaying = !mState.isoCyclePlaying;
+      refreshUI();
+    };
+    mountEl.querySelector('#mx-iso-toggle-cycle')?.addEventListener('click', toggleCycleFn);
+    mountEl.querySelector('#mx-iso-cycle-play')?.addEventListener('click', toggleCycleFn);
+    mountEl.querySelector('#mx-iso-cycle-next')?.addEventListener('click', () => {
+      mState.isoCyclePlaying = false;
+      mState.isoCycleStageIdx = (mState.isoCycleStageIdx + 1) % V1_PLUNGER_CYCLE_STAGES.length;
+      isoRenderer?.jumpToCycleStage(mState.isoCycleStageIdx);
+      refreshUI();
+    });
+    mountEl.querySelectorAll('[data-iso-cycle-stage]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        mState.isoCyclePlaying = false;
+        mState.isoCycleStageIdx = Number(btn.dataset.isoCycleStage);
+        isoRenderer?.jumpToCycleStage(mState.isoCycleStageIdx);
+        refreshUI();
+      });
+    });
+
+    mountEl.querySelector('#mx-iso-toggle-cutaway')?.addEventListener('click', () => {
+      mState.isoCutaway = !mState.isoCutaway;
+      refreshUI();
+    });
+    mountEl.querySelector('#mx-iso-toggle-latches')?.addEventListener('click', () => {
+      mState.isoLatchesOpen = !mState.isoLatchesOpen;
+      refreshUI();
+    });
+    mountEl.querySelector('#mx-iso-toggle-slop')?.addEventListener('click', () => {
+      mState.isoSlopTest = !mState.isoSlopTest;
+      if (mState.isoSlopTest) {
+        mState.isoCyclePlaying = true;
+        mState.isoCamera = 'plunger';
+      }
+      refreshUI();
+    });
+    mountEl.querySelector('#mx-iso-toggle-plate')?.addEventListener('click', () => {
+      mState.isoShowA1Plate = !mState.isoShowA1Plate;
+      refreshUI();
+    });
+
+    mountEl.querySelector('#mx-iso-stroke-slider')?.addEventListener('input', (e) => {
+      const val = parseFloat(e.target.value);
+      mState.isoManualStrokeMm = val;
+      const lbl = mountEl.querySelector('#mx-iso-stroke-val');
+      const maxS = mState.isoLiveMaxStrokeMm || 68.0;
+      const capMl = mState.isoChannelIdx === 0 ? 20.0 : 10.0;
+      const remMl = Math.max(0, ((maxS - val) / maxS) * capMl);
+      if (lbl) lbl.textContent = `${val.toFixed(1)} / ${maxS.toFixed(1)} mm (${remMl.toFixed(1)} mL)`;
+      if (isoRenderer) {
+        isoRenderer.state.manualStrokeMm = val;
+        if (mState.isoCamera === 'plunger') isoRenderer.refit();
+      }
+    });
+    mountEl.querySelector('#mx-iso-stroke-live')?.addEventListener('click', () => {
+      mState.isoManualStrokeMm = null;
+      refreshUI();
     });
 
     mountEl.querySelector('#mx-iso-zoom-in')?.addEventListener('click', () => isoRenderer?.zoomBy(1.18));
