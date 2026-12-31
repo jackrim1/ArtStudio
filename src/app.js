@@ -199,10 +199,12 @@ const el = {
   indexArtworkUpload: document.getElementById('index-artwork-upload'),
   indexAccountSignedOut: document.getElementById('index-account-signed-out'),
   indexAccountSignedIn: document.getElementById('index-account-signed-in'),
+  indexGoogleSignin: document.getElementById('index-google-signin'),
   indexUserAvatar: document.getElementById('index-user-avatar'),
   indexUserName: document.getElementById('index-user-name'),
   indexBtnLogout: document.getElementById('index-btn-logout'),
   indexAuthNotice: document.getElementById('index-auth-notice'),
+  appToast: document.getElementById('app-toast'),
   indexPhotosPane: document.getElementById('index-photos-pane'),
   indexArtworksPane: document.getElementById('index-artworks-pane'),
   indexMixerPane: document.getElementById('index-mixer-pane'),
@@ -2264,7 +2266,7 @@ async function openSavedStudy(studyId) {
   const token = ++state.activeSemToken;
 
   try {
-    const study = await api.getStudy(studyId);
+    const [, study] = await Promise.all([ensureStyleRefsLoaded(), api.getStudy(studyId)]);
     if (token !== state.activeSemToken) return;
 
     state.currentStudyId = study.id;
@@ -2398,6 +2400,7 @@ async function openSavedStudy(studyId) {
 
 async function startFreshStudy() {
   if (state.autosaveTimer) await flushAutosave();
+  await ensureStyleRefsLoaded();
   state.activeSemToken++;
   state.currentStudyId = null;
   state.activeLocalId = null;
@@ -2437,6 +2440,7 @@ async function startFreshStudy() {
 }
 
 async function loadDemoStudy() {
+  await ensureStyleRefsLoaded();
   for (const ref of state.styleRefs) {
     if (ref.isBuiltIn) ref.active = true;
   }
@@ -2560,6 +2564,74 @@ const PENCIL_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16
   <path d="M13.488 2.513a1.75 1.75 0 0 0-2.475 0L6.75 6.774a2.75 2.75 0 0 0-.596.892l-.848 2.047a.75.75 0 0 0 .98.98l2.047-.848a2.75 2.75 0 0 0 .892-.596l4.261-4.263a1.75 1.75 0 0 0 0-2.474ZM4.75 7.5a.75.75 0 0 0 0 1.5h.5a.75.75 0 0 0 0-1.5h-.5ZM3 9.25a.75.75 0 0 1 .75-.75h.5a.75.75 0 0 1 0 1.5h-.5A.75.75 0 0 1 3 9.25ZM3.75 11a.75.75 0 0 0 0 1.5h5.5a.75.75 0 0 0 0-1.5h-5.5Z" />
 </svg>`;
 
+const PBN_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <rect x="2" y="2" width="5" height="5" rx="1" />
+  <rect x="9" y="2" width="5" height="5" rx="1" />
+  <rect x="2" y="9" width="5" height="5" rx="1" />
+  <rect x="9" y="9" width="5" height="5" rx="1" />
+</svg>`;
+
+const LAYERS_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <path d="M8 2 14 5.2 8 8.4 2 5.2 8 2Z" />
+  <path d="M2 8.2 8 11.4 14 8.2" />
+  <path d="M2 11.2 8 14.4 14 11.2" />
+</svg>`;
+
+let appToastTimer = null;
+function showAppToast(msg, kind = 'info', durationMs = 3600) {
+  if (!el.appToast) return;
+  if (appToastTimer) clearTimeout(appToastTimer);
+  el.appToast.textContent = msg;
+  el.appToast.className = `app-toast ${kind}`;
+  el.appToast.classList.remove('hidden');
+  appToastTimer = setTimeout(() => {
+    el.appToast?.classList.add('hidden');
+  }, durationMs);
+}
+
+function thumbUrl(src, width = 420) {
+  if (!src) return '';
+  if (src.startsWith('/api/media/uploads/') || src.startsWith('/api/media/layer_plans/')) {
+    return src.includes('?') ? `${src}&w=${width}` : `${src}?w=${width}`;
+  }
+  return src;
+}
+
+let styleRefsLoadedPromise = null;
+let lastLibraryFetchAt = 0;
+let libraryRefreshSeq = 0;
+
+function ensureStyleRefsLoaded() {
+  if (styleRefsLoadedPromise) return styleRefsLoadedPromise;
+  styleRefsLoadedPromise = (async () => {
+    await Promise.all(
+      DEFAULT_STYLES.map((s) =>
+        addStyleReference(s.src, s.name, {
+          key: s.key,
+          isBuiltIn: true,
+          active: true,
+        }).catch((err) => console.warn('Could not load default style ref:', err))
+      )
+    );
+    if (state.authUser) {
+      try {
+        const userStyles = await api.listStyleRefs();
+        await Promise.all(
+          userStyles.map((sr) =>
+            addStyleReference(sr.image_path, sr.name, {
+              serverId: sr.id,
+              active: false,
+            }).catch((err) => console.warn('Could not load user style ref:', err))
+          )
+        );
+      } catch (err) {
+        console.warn('Could not fetch custom style references:', err);
+      }
+    }
+  })();
+  return styleRefsLoadedPromise;
+}
+
 function escapeHtml(str) {
   return String(str ?? '')
     .replace(/&/g, '&amp;')
@@ -2625,7 +2697,7 @@ function buildPhotoCard({
   card.className = 'ref-card';
   card.innerHTML = `
     <button type="button" class="ref-card-thumb" title="Open ${safeTitle} in Art Tutor">
-      <img class="ref-thumb-photo" src="${escapeHtml(photoSrc)}" alt="${safeTitle}" loading="lazy" />
+      <img class="ref-thumb-photo" src="${escapeHtml(thumbUrl(photoSrc))}" alt="${safeTitle}" loading="lazy" />
       <div class="ref-thumb-hover-cta"><span>Open Art Tutor →</span></div>
       ${
         studyThumbPath
@@ -2671,49 +2743,69 @@ function buildArtworkCard({
   imageSrc,
   meta,
   lineDrawingCount = 0,
+  hasPbn = false,
+  layerPlanCount = 0,
+  latestLayerPlanStatus = null,
   canDelete = false,
-  onInspect,
   onOpenLines,
+  onOpenPbn,
+  onOpenLayers,
   onDelete,
 }) {
   const safeTitle = escapeHtml(title);
   const safeMeta = escapeHtml(meta);
-  const linesLabel = lineDrawingCount > 0 ? `Line Drawing (${lineDrawingCount})` : 'Line Drawing';
+  const hasLines = lineDrawingCount > 0;
+  const linesTitle = hasLines
+    ? `Open saved line drawings (${lineDrawingCount})`
+    : `Create line drawing for ${safeTitle}`;
+  const pbnTitle = hasPbn ? `Open Paint-by-Numbers for ${safeTitle}` : `Create Paint-by-Numbers for ${safeTitle}`;
+  const layerReady = latestLayerPlanStatus === 'ready';
+  const hasLayerPlan = layerPlanCount > 0;
+  const layersTitle = layerReady
+    ? `Open Layer Simulator (ready) for ${safeTitle}`
+    : hasLayerPlan
+      ? `Open Layer Simulator (${latestLayerPlanStatus || 'saved'}) for ${safeTitle}`
+      : `Create Layer Simulator plan for ${safeTitle}`;
 
   const card = document.createElement('article');
   card.className = 'ref-card';
   card.innerHTML = `
-    <button type="button" class="ref-card-thumb" title="Inspect ${safeTitle}">
-      <img class="ref-thumb-photo" src="${escapeHtml(imageSrc)}" alt="${safeTitle}" loading="lazy" />
-      <div class="ref-thumb-hover-cta"><span>Inspect Artwork ⤢</span></div>
-      ${
-        lineDrawingCount > 0
-          ? `<span class="ref-badge-lines">${lineDrawingCount} line ${lineDrawingCount === 1 ? 'guide' : 'guides'}</span>`
-          : ''
-      }
+    <button type="button" class="ref-card-thumb" title="Open ${safeTitle}">
+      <img class="ref-thumb-photo" src="${escapeHtml(thumbUrl(imageSrc))}" alt="${safeTitle}" loading="lazy" />
+      <div class="ref-thumb-hover-cta"><span>Open Studio →</span></div>
     </button>
     <div class="ref-card-body">
       <div class="ref-card-head">
-        <button type="button" class="ref-card-title-btn" title="Open ${safeTitle} Line Drawing">${safeTitle}</button>
+        <button type="button" class="ref-card-title-btn" title="Open ${safeTitle}">${safeTitle}</button>
         <div class="ref-card-meta">${safeMeta}</div>
       </div>
       <div class="ref-card-actions">
-        <button type="button" class="btn btn-line-drawing act-lines" title="Create line drawing from ${safeTitle}">
+        <button type="button" class="ref-tool-btn btn-line-drawing act-lines${hasLines ? ' has-artifact' : ''}" title="${linesTitle}" aria-label="${linesTitle}">
           ${PENCIL_ICON_SVG}
-          <span>${linesLabel}</span>
+          <span class="ref-tool-badge">${hasLines ? lineDrawingCount : '+'}</span>
+        </button>
+        <button type="button" class="ref-tool-btn act-pbn${hasPbn ? ' has-artifact' : ''}" title="${pbnTitle}" aria-label="${pbnTitle}">
+          ${PBN_ICON_SVG}
+          ${hasPbn ? '<span class="ref-tool-dot" aria-hidden="true"></span>' : ''}
+        </button>
+        <button type="button" class="ref-tool-btn act-layers${layerReady ? ' is-ready' : hasLayerPlan ? ' has-artifact' : ''}" title="${layersTitle}" aria-label="${layersTitle}">
+          ${LAYERS_ICON_SVG}
+          ${layerReady || hasLayerPlan ? '<span class="ref-tool-dot" aria-hidden="true"></span>' : ''}
         </button>
         ${
           canDelete
-            ? '<button type="button" class="ref-card-icon-btn act-del" title="Delete artwork">&times;</button>'
+            ? '<button type="button" class="ref-card-icon-btn act-del" title="Delete artwork" aria-label="Delete artwork">&times;</button>'
             : ''
         }
       </div>
     </div>
   `;
 
-  card.querySelector('.ref-card-thumb').addEventListener('click', onInspect);
+  card.querySelector('.ref-card-thumb').addEventListener('click', onOpenLines);
   card.querySelector('.ref-card-title-btn').addEventListener('click', onOpenLines);
   card.querySelector('.act-lines').addEventListener('click', onOpenLines);
+  card.querySelector('.act-pbn').addEventListener('click', onOpenPbn);
+  card.querySelector('.act-layers').addEventListener('click', onOpenLayers);
   card.querySelector('.act-del')?.addEventListener('click', onDelete);
   return card;
 }
@@ -2866,24 +2958,35 @@ function renderArtworksGrid() {
 
   if (state.authUser) {
     for (const art of state.artworks) {
-      const openLines = () => openLineDrawingForArtwork(art.id);
+      const openLines = () => openLineDrawingForArtwork(art.id, { initialStep: 'lines' });
+      const openPbn = () => openLineDrawingForArtwork(art.id, { initialStep: 'pbn' });
+      const openLayers = () => openLineDrawingForArtwork(art.id, { initialStep: 'layers' });
       el.indexArtworksGrid.appendChild(
         buildArtworkCard({
           title: art.title,
           imageSrc: art.image_path,
-          meta: `Artwork · ${formatRelativeTime(art.updated_at)}`,
+          meta: formatRelativeTime(art.updated_at) || 'Artwork',
           lineDrawingCount: art.line_drawing_count || 0,
+          hasPbn: Boolean(art.has_pbn),
+          layerPlanCount: art.layer_plan_count || 0,
+          latestLayerPlanStatus: art.latest_layer_plan_status || null,
           canDelete: true,
-          onInspect: () => openLightboxModal(art.image_path, art.title, { onLineDrawing: openLines }),
           onOpenLines: openLines,
-          onDelete: async () => {
-            if (!confirm(`Delete "${art.title}" and its saved line drawings?`)) return;
+          onOpenPbn: openPbn,
+          onOpenLayers: openLayers,
+          onDelete: async (e) => {
+            if (!confirm(`Delete "${art.title}" and its saved line drawings & layer plans?`)) return;
+            const btn = e.currentTarget;
+            if (btn) btn.disabled = true;
             try {
               await api.deleteArtwork(art.id);
               state.artworks = state.artworks.filter((a) => a.id !== art.id);
               renderIndexView();
+              showAppToast(`Deleted "${art.title}"`, 'info', 2200);
             } catch (err) {
               console.warn('Delete artwork failed:', err);
+              showAppToast(`Could not delete: ${err.message}`, 'error');
+              if (btn) btn.disabled = false;
             }
           },
         })
@@ -2892,21 +2995,22 @@ function renderArtworksGrid() {
   } else {
     for (const art of state.localArtworks) {
       const drawings = getSessionDrawings(`local-art:${art.localId}`);
-      const openLines = () =>
-        openLineDrawingForLocalArtwork({
-          title: art.title,
-          imageSrc: art.image_path,
-          localId: art.localId,
-        });
+      const openStep = (initialStep) =>
+        openLineDrawingForLocalArtwork(
+          { title: art.title, imageSrc: art.image_path, localId: art.localId },
+          { initialStep }
+        );
       el.indexArtworksGrid.appendChild(
         buildArtworkCard({
           title: art.title,
           imageSrc: art.image_path,
-          meta: `Session artwork · ${formatRelativeTime(art.created_at)}`,
+          meta: formatRelativeTime(art.created_at) || 'Session artwork',
           lineDrawingCount: drawings.length,
+          hasPbn: drawings.some((d) => d.settings_json?.kind === 'paint_by_numbers'),
           canDelete: true,
-          onInspect: () => openLightboxModal(art.image_path, art.title, { onLineDrawing: openLines }),
-          onOpenLines: openLines,
+          onOpenLines: () => openStep('lines'),
+          onOpenPbn: () => openStep('pbn'),
+          onOpenLayers: () => openStep('layers'),
           onDelete: () => {
             state.localArtworks = state.localArtworks.filter((a) => a.localId !== art.localId);
             state.sessionLineDrawings.delete(`local-art:${art.localId}`);
@@ -2920,20 +3024,24 @@ function renderArtworksGrid() {
   el.indexSampleArtworksGrid.innerHTML = '';
   for (const sample of SAMPLE_ARTWORKS) {
     const drawings = getSessionDrawings(`sample-art:${sample.slug}`);
-    const openLines = () =>
-      openLineDrawingForLocalArtwork({
-        title: sample.title,
-        imageSrc: sample.image_path,
-        sampleKey: sample.slug,
-      });
+    const openSample = (initialStep) =>
+      openLineDrawingForLocalArtwork(
+        { title: sample.title, imageSrc: sample.image_path, sampleKey: sample.slug },
+        { initialStep }
+      );
+    const isLayerDemo = sample.slug === 'london-sunset-terrace';
     el.indexSampleArtworksGrid.appendChild(
       buildArtworkCard({
         title: sample.title,
         imageSrc: sample.image_path,
         meta: sample.subtitle,
         lineDrawingCount: drawings.length,
-        onInspect: () => openLightboxModal(sample.image_path, sample.title, { onLineDrawing: openLines }),
-        onOpenLines: openLines,
+        hasPbn: drawings.some((d) => d.settings_json?.kind === 'paint_by_numbers'),
+        layerPlanCount: isLayerDemo ? 1 : 0,
+        latestLayerPlanStatus: isLayerDemo ? 'ready' : null,
+        onOpenLines: () => openSample('lines'),
+        onOpenPbn: () => openSample('pbn'),
+        onOpenLayers: () => openSample('layers'),
       })
     );
   }
@@ -2945,29 +3053,46 @@ function renderIndexView() {
   renderArtworksGrid();
 }
 
-async function showIndexView({ tab = null, pushHash = true, mixerTargetHex = null } = {}) {
-  if (state.autosaveTimer) await flushAutosave();
+async function refreshIndexLibraryInBackground() {
+  if (!state.authUser) return;
+  const seq = ++libraryRefreshSeq;
+  try {
+    const [studies, artworks] = await Promise.all([api.listStudies(), api.listArtworks()]);
+    if (seq !== libraryRefreshSeq) return;
+    state.studies = studies;
+    state.artworks = artworks;
+    lastLibraryFetchAt = Date.now();
+    el.worksCountBadge.textContent = state.studies.length ? `(${state.studies.length})` : '';
+    if (state.activeView === 'index') {
+      renderIndexView();
+    }
+  } catch (err) {
+    console.warn('Could not refresh library:', err);
+  }
+}
+
+async function showIndexView({ tab = null, pushHash = true, mixerTargetHex = null, skipRefresh = false } = {}) {
+  if (state.autosaveTimer) {
+    flushAutosave().catch(() => {});
+  }
   if (tab === 'photos' || tab === 'artworks' || tab === 'mixer') {
     state.indexTab = tab;
   }
-  if (state.authUser) {
-    try {
-      const [studies, artworks] = await Promise.all([api.listStudies(), api.listArtworks()]);
-      state.studies = studies;
-      state.artworks = artworks;
-      el.worksCountBadge.textContent = state.studies.length ? `(${state.studies.length})` : '';
-    } catch (err) {
-      console.warn('Could not refresh library:', err);
-    }
-  }
+  // Switch view & render cached library IMMEDIATELY so buttons never feel unresponsive on Fly cold starts
   setActiveView('index');
   renderIndexView();
-  if (state.indexTab === 'mixer' && paintMixerCtrl) {
-    await paintMixerCtrl.open({ targetHex: mixerTargetHex });
-  }
   if (pushHash) {
     const h = state.indexTab === 'artworks' ? '#/artworks' : state.indexTab === 'mixer' ? '#/mixer' : '#/photos';
     setHashSilently(h);
+  }
+  if (state.indexTab === 'mixer' && paintMixerCtrl) {
+    paintMixerCtrl.open({ targetHex: mixerTargetHex }).catch((err) => {
+      console.warn('Could not open Paint Mixer:', err);
+      showAppToast(`Could not load Paint Mixer: ${err.message}`, 'error');
+    });
+  }
+  if (state.authUser && !skipRefresh && Date.now() - lastLibraryFetchAt > 4000) {
+    refreshIndexLibraryInBackground();
   }
 }
 
@@ -2984,6 +3109,7 @@ async function openStudioForReference(
   { pushHash = true } = {}
 ) {
   if (state.autosaveTimer) await flushAutosave();
+  await ensureStyleRefsLoaded();
   state.activeLocalId = localId;
   state.activeDemoKey = demoKey;
   setActiveView('studio');
@@ -3003,52 +3129,80 @@ async function openStudioForReference(
   await loadTargetPhoto(src, name);
 }
 
-async function openLineDrawingForArtwork(artworkId, { pushHash = true } = {}) {
-  if (state.autosaveTimer) await flushAutosave();
+async function openLineDrawingForArtwork(artworkId, { pushHash = true, initialStep = 'lines' } = {}) {
+  if (state.autosaveTimer) flushAutosave().catch(() => {});
   if (!state.authUser) {
     await showIndexView({ tab: 'artworks' });
     return;
   }
+  const stepSlug = initialStep === 'pbn' ? 'pbn' : initialStep === 'layers' ? 'layers' : 'lines';
   state.indexTab = 'artworks';
   setActiveView('line-drawing');
-  if (pushHash) setHashSilently(`#/artwork/${artworkId}/lines`);
+  if (pushHash) setHashSilently(`#/artwork/${artworkId}/${stepSlug}`);
+
+  // Open immediately from cached artwork summary so clicks feel instant even during cold boots,
+  // while hydrating full saved line_drawings in parallel.
+  const cached = state.artworks.find((a) => a.id === artworkId);
+  const fetchPromise = api.getArtwork(artworkId);
+
+  if (cached) {
+    const prefillDrawings = cached.latest_line_drawing_path
+      ? [{ id: 0, artwork_id: cached.id, image_path: cached.latest_line_drawing_path, settings_json: {} }]
+      : [];
+    const openPromise = lineDrawingCtrl.open(
+      { artworkId: cached.id, title: cached.title, imageSrc: cached.image_path },
+      prefillDrawings,
+      { isSignedIn: true, initialStep: stepSlug }
+    );
+    fetchPromise
+      .then((art) => {
+        if (state.activeView !== 'line-drawing') return;
+        if (lineDrawingCtrl.getCurrentRef()?.artworkId === art.id) {
+          lineDrawingCtrl.updateSavedDrawings(art.line_drawings || []);
+        }
+      })
+      .catch((err) => {
+        console.warn('Could not hydrate artwork drawings:', err);
+      });
+    await openPromise;
+    return;
+  }
 
   try {
-    const art = await api.getArtwork(artworkId);
-    lineDrawingCtrl.open(
-      {
-        artworkId: art.id,
-        title: art.title,
-        imageSrc: art.image_path,
-      },
+    const art = await fetchPromise;
+    if (state.activeView !== 'line-drawing') return;
+    await lineDrawingCtrl.open(
+      { artworkId: art.id, title: art.title, imageSrc: art.image_path },
       art.line_drawings || [],
-      { isSignedIn: true }
+      { isSignedIn: true, initialStep: stepSlug }
     );
   } catch (err) {
-    console.warn('Could not load artwork for line drawing:', err);
+    console.warn('Could not load artwork for workspace:', err);
+    showAppToast(`Could not load artwork: ${err.message}`, 'error');
     await showIndexView({ tab: 'artworks' });
   }
 }
 
 async function openLineDrawingForLocalArtwork(
   { title, imageSrc, artworkId = null, localId = null, sampleKey = null },
-  { pushHash = true } = {}
+  { pushHash = true, initialStep = 'lines' } = {}
 ) {
-  if (state.autosaveTimer) await flushAutosave();
+  if (state.autosaveTimer) flushAutosave().catch(() => {});
+  const stepSlug = initialStep === 'pbn' ? 'pbn' : initialStep === 'layers' ? 'layers' : 'lines';
   if (artworkId && state.authUser) {
-    await openLineDrawingForArtwork(artworkId, { pushHash });
+    await openLineDrawingForArtwork(artworkId, { pushHash, initialStep: stepSlug });
     return;
   }
   state.indexTab = 'artworks';
   setActiveView('line-drawing');
   if (pushHash) {
-    setHashSilently(sampleKey ? `#/sample-artwork/${sampleKey}/lines` : '#/artwork/lines');
+    setHashSilently(sampleKey ? `#/sample-artwork/${sampleKey}/${stepSlug}` : `#/artwork/${stepSlug}`);
   }
   const key = getSessionKeyForArtwork({ localId, sampleKey, imageSrc });
-  lineDrawingCtrl.open(
+  await lineDrawingCtrl.open(
     { artworkId: null, localId, sampleKey, title, imageSrc },
     getSessionDrawings(key),
-    { isSignedIn: Boolean(state.authUser) }
+    { isSignedIn: Boolean(state.authUser), initialStep: stepSlug }
   );
 }
 
@@ -3123,6 +3277,9 @@ async function handleIndexArtworkFiles(files, fallbackName = 'Uploaded Artwork')
           image_path: created.image_path,
           line_drawing_count: 0,
           latest_line_drawing_path: null,
+          has_pbn: false,
+          layer_plan_count: 0,
+          latest_layer_plan_status: null,
           created_at: created.created_at,
           updated_at: created.updated_at,
         };
@@ -3214,19 +3371,22 @@ async function handleRouteFromHash() {
     return;
   }
 
-  const artworkLinesMatch = hash.match(/^#\/artwork\/(\d+)\/lines$/);
+  const artworkLinesMatch = hash.match(/^#\/artwork\/(\d+)\/(lines|pbn|layers)$/);
   if (artworkLinesMatch && state.authUser) {
-    await openLineDrawingForArtwork(Number(artworkLinesMatch[1]), { pushHash: false });
+    await openLineDrawingForArtwork(Number(artworkLinesMatch[1]), {
+      pushHash: false,
+      initialStep: artworkLinesMatch[2],
+    });
     return;
   }
 
-  const sampleArtLinesMatch = hash.match(/^#\/sample-artwork\/([a-z0-9-]+)\/lines$/);
+  const sampleArtLinesMatch = hash.match(/^#\/sample-artwork\/([a-z0-9-]+)\/(lines|pbn|layers)$/);
   if (sampleArtLinesMatch) {
     const sample = SAMPLE_ARTWORKS.find((a) => a.slug === sampleArtLinesMatch[1]);
     if (sample) {
       await openLineDrawingForLocalArtwork(
         { title: sample.title, imageSrc: sample.image_path, sampleKey: sample.slug },
-        { pushHash: false }
+        { pushHash: false, initialStep: sampleArtLinesMatch[2] }
       );
       return;
     }
@@ -3494,8 +3654,24 @@ function bindEvents() {
   });
 
   // Auth & Works wiring
+  const onSigninClick = (e) => {
+    const a = e.currentTarget;
+    if (a?.classList.contains('is-signing-in')) return;
+    a?.classList.add('is-signing-in');
+    const fullSpan = a?.querySelector('.signin-full');
+    const shortSpan = a?.querySelector('.signin-short');
+    if (fullSpan) fullSpan.textContent = 'Signing in…';
+    if (shortSpan) shortSpan.textContent = 'Signing in…';
+    showAppToast('Connecting to Google Sign-In…', 'info', 8000);
+  };
+  el.indexGoogleSignin?.addEventListener('click', onSigninClick);
+  el.btnGoogleSignin?.addEventListener('click', onSigninClick);
+
   const doLogout = async () => {
-    if (state.autosaveTimer) await flushAutosave();
+    if (el.btnLogout) el.btnLogout.disabled = true;
+    if (el.indexBtnLogout) el.indexBtnLogout.disabled = true;
+    showAppToast('Signing out…', 'info', 4000);
+    if (state.autosaveTimer) await flushAutosave().catch(() => {});
     try {
       await api.logout();
     } finally {
@@ -3504,6 +3680,24 @@ function bindEvents() {
   };
   el.btnLogout.addEventListener('click', doLogout);
   el.indexBtnLogout.addEventListener('click', doLogout);
+
+  // Wake Fly.io VM & refresh stale HTTP/2 sockets proactively when returning to an idle tab
+  let lastHiddenAt = 0;
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      lastHiddenAt = Date.now();
+    } else if (document.visibilityState === 'visible' && lastHiddenAt > 0 && Date.now() - lastHiddenAt >= 90000) {
+      lastHiddenAt = 0;
+      api.pingHealth();
+    }
+  });
+
+  window.addEventListener('artstudio:auth-expired', () => {
+    if (!state.authUser) return;
+    state.authUser = null;
+    renderAuthUI();
+    showAppToast('Your session expired — please sign in with Google again.', 'error', 6000);
+  });
   el.btnOpenWorks.addEventListener('click', () => showIndexView());
   el.worksModalClose.addEventListener('click', () => el.worksModal.classList.add('hidden'));
   el.worksModal.addEventListener('click', (e) => {
@@ -3974,6 +4168,11 @@ async function init() {
 
   lineDrawingCtrl = createLineDrawingController({
     onBack: () => showIndexView({ tab: 'artworks' }),
+    onStepChange: (step, ref) => {
+      if (state.activeView !== 'line-drawing' || !ref) return;
+      if (ref.artworkId) setHashSilently(`#/artwork/${ref.artworkId}/${step}`);
+      else if (ref.sampleKey) setHashSilently(`#/sample-artwork/${ref.sampleKey}/${step}`);
+    },
     onSaveDrawing: handleSaveLineDrawing,
     onDeleteDrawing: handleDeleteLineDrawing,
     onInspectImage: (src, title) => openLightboxModal(src, title || 'Line Drawing'),
@@ -4013,38 +4212,32 @@ async function init() {
   state.backendAvailable = !auth.offlineBackend;
   renderAuthUI();
 
-  for (const s of DEFAULT_STYLES) {
-    await addStyleReference(s.src, s.name, {
-      key: s.key,
-      isBuiltIn: true,
-      active: true,
-    });
-  }
-
-  // If signed in, load saved custom style references, studies (Photos) & artworks
+  // If signed in, load studies (Photos) & artworks in parallel without blocking on Art Tutor style profiling!
   if (state.authUser) {
     try {
-      const [userStyles, studies, artworks] = await Promise.all([
-        api.listStyleRefs(),
-        api.listStudies(),
-        api.listArtworks(),
-      ]);
-      for (const sr of userStyles) {
-        await addStyleReference(sr.image_path, sr.name, {
-          serverId: sr.id,
-          active: false,
-        });
-      }
+      const [studies, artworks] = await Promise.all([api.listStudies(), api.listArtworks()]);
       state.studies = studies;
       state.artworks = artworks;
+      lastLibraryFetchAt = Date.now();
       renderAuthUI();
     } catch (err) {
       console.warn('Could not load saved user data:', err);
+      showAppToast('Could not load your saved works — retrying shortly.', 'error');
     }
   }
 
-  // Open deep-linked hash route or default to the Index Page
+  // Render Index Page or deep-linked route immediately (style refs load lazily when opening Art Tutor)
   await handleRouteFromHash();
+
+  // Warm Art Tutor style profiles quietly during browser idle time so opening a photo is also instant
+  const warmStyles = () => {
+    ensureStyleRefsLoaded().catch(() => {});
+  };
+  if (typeof window.requestIdleCallback === 'function') {
+    window.requestIdleCallback(warmStyles, { timeout: 4000 });
+  } else {
+    setTimeout(warmStyles, 1500);
+  }
 }
 
 init();

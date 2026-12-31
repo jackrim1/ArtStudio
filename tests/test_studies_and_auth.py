@@ -368,3 +368,84 @@ def test_line_drawing_generate_local_onnx_and_remote_proxy(test_env, monkeypatch
     )
     assert paused.status_code == 503
     assert "paused" in paused.json()["detail"].lower()
+
+
+def test_grid_thumbnail_endpoint_and_artwork_summary_flags(test_env):
+    import io
+    from PIL import Image
+    from backend.models import PaintingLayerPlan
+
+    app = test_env["app"]
+    client = test_env["client"]
+    settings = test_env["settings"]
+    Session = test_env["Session"]
+
+    alice = make_user(Session, "sub-alice-thumb", "alice-thumb@example.com", "Alice")
+    bob = make_user(Session, "sub-bob-thumb", "bob-thumb@example.com", "Bob")
+    app.dependency_overrides[get_current_user] = lambda: alice
+
+    # Upload a 640x480 PNG image
+    buf = io.BytesIO()
+    Image.new("RGB", (640, 480), color=(140, 110, 90)).save(buf, format="PNG")
+    big_png = buf.getvalue()
+
+    up = client.post(
+        "/api/uploads/photo",
+        files={"file": ("landscape.png", big_png, "image/png")},
+    )
+    assert up.status_code == 201
+    photo_path = up.json()["path"]
+    filename = Path(photo_path).name
+
+    # Fetch resized JPEG grid thumbnail via ?w=420
+    thumb_res = client.get(f"{photo_path}?w=420")
+    assert thumb_res.status_code == 200
+    assert "image/jpeg" in thumb_res.headers.get("content-type", "")
+    assert "private" in thumb_res.headers.get("cache-control", "")
+    with Image.open(io.BytesIO(thumb_res.content)) as im:
+        assert im.width == 420
+        assert im.height == 315
+
+    cached_thumb = settings.thumbnails_dir / str(alice.id) / f"grid_uploads_{Path(filename).stem}_420.jpg"
+    assert cached_thumb.is_file()
+
+    # Cross-user isolation on resized thumbnail
+    app.dependency_overrides[get_current_user] = lambda: bob
+    assert client.get(f"{photo_path}?w=420").status_code == 404
+
+    # Create artwork, save a PBN drawing and a ready layer plan -> verify ArtworkSummary flags
+    app.dependency_overrides[get_current_user] = lambda: alice
+    art = client.post(
+        "/api/artworks",
+        json={"title": "Harbour Dawn", "image_path": photo_path},
+    ).json()
+    art_id = art["id"]
+
+    pbn_res = client.post(
+        f"/api/artworks/{art_id}/line-drawings",
+        files={"file": ("pbn.png", TINY_PNG, "image/png")},
+        data={"settings_json": '{"kind":"paint_by_numbers","num_colors":10}'},
+    )
+    assert pbn_res.status_code == 201
+
+    with Session() as db:
+        plan = PaintingLayerPlan(
+            user_id=alice.id,
+            artwork_id=art_id,
+            title="Harbour Dawn Plan",
+            status="ready",
+        )
+        db.add(plan)
+        db.commit()
+
+    listed = client.get("/api/artworks").json()
+    assert len(listed) == 1
+    assert listed[0]["line_drawing_count"] == 1
+    assert listed[0]["has_pbn"] is True
+    assert listed[0]["layer_plan_count"] == 1
+    assert listed[0]["latest_layer_plan_status"] == "ready"
+
+    # Deleting artwork removes both original upload and cached grid thumbnail
+    assert client.delete(f"/api/artworks/{art_id}").status_code == 204
+    assert not (settings.uploads_dir / str(alice.id) / filename).exists()
+    assert not cached_thumb.exists()

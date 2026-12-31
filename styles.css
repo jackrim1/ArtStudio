@@ -2433,8 +2433,8 @@ kbd {
 
 .ref-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(252px, 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  gap: 11px;
 }
 
 /* Upload card inside Your References grid */
@@ -2443,9 +2443,9 @@ kbd {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  min-height: 248px;
-  padding: 22px 16px;
+  gap: 6px;
+  min-height: 186px;
+  padding: 16px 12px;
   text-align: center;
   border-radius: var(--radius);
   border: 1.5px dashed #4f525d;
@@ -2568,17 +2568,17 @@ kbd {
 }
 
 .ref-card-body {
-  padding: 11px 12px 12px;
+  padding: 8px 9px 9px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   flex: 1;
 }
 
 .ref-card-head {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   min-width: 0;
 }
 
@@ -2590,7 +2590,7 @@ kbd {
   margin: 0;
   text-align: left;
   font: inherit;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--text);
   white-space: nowrap;
@@ -2604,7 +2604,7 @@ kbd {
 }
 
 .ref-card-meta {
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--text-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -2614,36 +2614,80 @@ kbd {
 .ref-card-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   margin-top: auto;
-  padding-top: 4px;
+  padding-top: 5px;
   border-top: 1px solid var(--border-soft);
 }
 
-.btn-line-drawing {
-  flex: 1;
+.ref-tool-btn {
+  appearance: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  font-size: 11.5px;
-  padding: 5px 10px;
+  gap: 3px;
+  height: 26px;
+  min-width: 28px;
+  padding: 0 7px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
   background: var(--bg-elev);
-  border-color: var(--border);
-  color: var(--text);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
 }
 
-.btn-line-drawing:hover {
+.ref-tool-btn svg {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+
+.ref-tool-btn:hover {
   border-color: var(--accent);
   background: var(--accent-dim);
   color: #f3e0d5;
 }
 
-.btn-line-drawing svg {
-  width: 13px;
-  height: 13px;
+.ref-tool-btn.has-artifact {
+  border-color: rgba(212, 149, 116, 0.52);
+  background: rgba(212, 149, 116, 0.13);
+  color: #f3d7c6;
+}
+
+.ref-tool-btn.is-ready {
+  border-color: rgba(74, 222, 128, 0.48);
+  background: rgba(34, 197, 94, 0.13);
+  color: #bbf7d0;
+}
+
+.ref-tool-badge {
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.ref-tool-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: currentColor;
   flex-shrink: 0;
-  opacity: 0.85;
+}
+
+.ref-card-actions .act-del {
+  margin-left: auto;
+}
+
+.btn-line-drawing {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
 }
 
 .ref-card-icon-btn {
@@ -2651,8 +2695,8 @@ kbd {
   border: 1px solid var(--border);
   background: transparent;
   color: var(--text-muted);
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   padding: 0;
   border-radius: var(--radius-sm);
   display: inline-flex;
@@ -2690,7 +2734,7 @@ kbd {
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-rows: auto auto;
     align-items: center;
-    gap: 10px 10px;
+    gap: 10px 8px;
     padding: 10px 14px;
     padding-top: max(10px, env(safe-area-inset-top));
   }
@@ -2719,19 +2763,29 @@ kbd {
     justify-self: stretch;
     width: 100%;
     min-width: 0;
+    gap: 2px;
+    padding: 3px;
   }
   .index-tab {
-    flex: 1;
+    flex: 1 1 auto;
     justify-content: center;
-    padding: 7px 10px;
+    padding: 6px 6px;
+    font-size: 11.5px;
+    gap: 3px;
     min-height: 36px;
+    white-space: nowrap;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .index-nav-tabs .index-tab-beta {
+    display: none;
   }
   .index-upload-cta {
     grid-column: 2;
     grid-row: 2;
     justify-self: end;
     min-height: 36px;
-    padding: 7px 12px;
+    padding: 7px 10px;
+    font-size: 12px;
     display: inline-flex;
     align-items: center;
     white-space: nowrap;
@@ -2751,30 +2805,63 @@ kbd {
   }
   .ref-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
+    gap: 9px;
   }
   .ref-upload-card {
     grid-column: 1 / -1;
     flex-direction: row;
     justify-content: flex-start;
     text-align: left;
-    min-height: 60px;
-    padding: 12px 14px;
-    gap: 12px;
+    min-height: 54px;
+    padding: 10px 12px;
+    gap: 10px;
   }
   .ref-card-body {
-    padding: 9px 10px 10px;
-    gap: 6px;
+    padding: 7px 8px 8px;
+    gap: 5px;
   }
-  .btn-line-drawing {
-    min-height: 34px;
-    padding: 6px 8px;
-    font-size: 11.5px;
+  .ref-tool-btn {
+    height: 30px;
+    min-width: 30px;
+    padding: 0 6px;
   }
   .ref-card-icon-btn {
-    width: 34px;
-    height: 34px;
+    width: 30px;
+    height: 30px;
   }
+}
+
+.btn-google.is-signing-in {
+  opacity: 0.72;
+  pointer-events: none;
+}
+
+.app-toast {
+  position: fixed;
+  bottom: max(18px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1200;
+  max-width: min(460px, calc(100vw - 28px));
+  padding: 9px 14px;
+  border-radius: 999px;
+  background: rgba(24, 25, 29, 0.94);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(8px);
+}
+
+.app-toast.error {
+  border-color: rgba(248, 113, 113, 0.6);
+  color: #fecaca;
+}
+
+.app-toast.ok {
+  border-color: rgba(74, 222, 128, 0.55);
+  color: #bbf7d0;
 }
 
 /* =========================================================================

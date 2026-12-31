@@ -246,6 +246,7 @@ function safeDownloadName(title) {
 
 export function createLineDrawingController({
   onBack,
+  onStepChange,
   onSaveDrawing,
   onDeleteDrawing,
   onInspectImage,
@@ -373,6 +374,7 @@ export function createLineDrawingController({
           ? 'Paint-by-Numbers'
           : 'Line Drawing';
     }
+    onStepChange?.(activeStep, currentRef);
     if (isStackedViewport()) {
       window.scrollTo({ top: 0, behavior: 'instant' });
     }
@@ -404,12 +406,12 @@ export function createLineDrawingController({
   });
 
   async function openPaintByNumbers() {
-    if (!currentRef || !activeResultUrl) return;
+    if (!currentRef) return;
     setStep('pbn');
     await pbnCtrl.open({
       title: currentRef.title,
       imageSrc: currentRef.imageSrc,
-      lineDrawingUrl: activeResultUrl,
+      lineDrawingUrl: activeResultUrl || null,
       subjectPrompt: settings.subjectPrompt,
     });
   }
@@ -546,7 +548,7 @@ export function createLineDrawingController({
 
     // Show result actions whenever a drawing is displayed (Save enabled only for unsaved blobs)
     dom.resultActions.classList.toggle('hidden', !hasResult);
-    dom.stepPbnBtn.disabled = !hasResult;
+    dom.stepPbnBtn.disabled = false;
     dom.btnSave.classList.toggle('hidden', !pendingBlob);
     if (pendingBlob) {
       dom.btnSave.disabled = false;
@@ -906,7 +908,7 @@ export function createLineDrawingController({
   window.matchMedia('(max-width: 768px)').addEventListener('change', () => renderStage());
 
   return {
-    open(ref, drawings = [], { isSignedIn = false } = {}) {
+    async open(ref, drawings = [], { isSignedIn = false, initialStep = 'lines' } = {}) {
       revokePendingUrl();
       currentRef = { ...ref };
       stageSource = null;
@@ -921,7 +923,6 @@ export function createLineDrawingController({
       setStatus('');
       pbnCtrl.reset();
       layerSimCtrl.reset();
-      setStep('lines');
 
       dom.refTitle.textContent = currentRef.title || 'Artwork';
       dom.saveHint.textContent = isSignedIn
@@ -944,6 +945,39 @@ export function createLineDrawingController({
       peekingOriginal = false;
 
       renderStage();
+      renderSavedStrip();
+
+      if (initialStep === 'pbn') {
+        await openPaintByNumbers();
+      } else if (initialStep === 'layers') {
+        await openLayerSimulator();
+      } else {
+        setStep('lines');
+      }
+    },
+
+    updateSavedDrawings(drawings = []) {
+      if (!currentRef) return;
+      savedDrawings = Array.isArray(drawings) ? [...drawings] : [];
+      const wasPlaceholder = activeSavedId === 0;
+      if ((wasPlaceholder || (!activeResultUrl && !pendingBlob)) && savedDrawings.length > 0) {
+        const latest = savedDrawings[0];
+        activeSavedId = latest.id;
+        activeResultUrl = latest.image_path;
+        const badge = formatSettingsBadge(latest.settings_json);
+        activeResultCaption = badge ? `Saved · ${badge}` : 'Saved Line Drawing';
+        if (viewMode === 'original') {
+          viewMode = isMobileViewport() ? 'lines' : 'side-by-side';
+        }
+        renderStage();
+      } else if (wasPlaceholder && savedDrawings.length === 0) {
+        activeSavedId = null;
+        if (!pendingBlob) {
+          activeResultUrl = null;
+          viewMode = 'original';
+        }
+        renderStage();
+      }
       renderSavedStrip();
     },
 

@@ -97,7 +97,7 @@
             <div class="index-section-head">
               <div class="index-section-title">
                 <h2>Your Artworks <span class="muted" id="index-artworks-count"></span></h2>
-                <p class="tiny muted">Upload finished paintings or studies to extract construction line drawings</p>
+                <p class="tiny muted">Click any painting to open its studio, or jump straight to Lines, Paint-by-Numbers, or Layer Simulator</p>
               </div>
               <span class="tiny muted index-paste-hint">Drop artworks anywhere or press <kbd>⌘V</kbd> / <kbd>Ctrl+V</kbd></span>
             </div>
@@ -1302,6 +1302,9 @@
 
     <!-- Floating micro-tooltip for contextual 'i' info buttons -->
     <div class="info-popover hidden" id="info-popover" role="tooltip"></div>
+
+    <!-- Non-blocking app status toast (idle wake-up, network errors, session notices) -->
+    <div class="app-toast hidden" id="app-toast" role="status" aria-live="polite"></div>
 
     <script type="module" src="./src/app.js"></script>
   </body>

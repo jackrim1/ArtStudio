@@ -160,12 +160,17 @@ async function run() {
       { timeout: 10000 }
     );
     await assertNoOverflow(page, 'Mobile Artworks after upload');
+    const uploadedCard = page.locator('#index-artworks-grid .ref-card').first();
+    assert.ok(await uploadedCard.locator('.act-lines').isVisible(), 'Expected Line Drawing icon on mobile card');
+    assert.ok(await uploadedCard.locator('.act-pbn').isVisible(), 'Expected PBN icon on mobile card');
+    assert.ok(await uploadedCard.locator('.act-layers').isVisible(), 'Expected Layer Simulator icon on mobile card');
     await maybeShot(page, 'mobile_artworks.png');
 
-    // 3. Mobile Line Drawing workspace
+    // 3. Mobile Line Drawing workspace — tapping thumbnail opens artwork workspace directly (no modal)
     console.log('3. Testing Mobile Line Drawing workspace & swipe compare ...');
-    await page.locator('#index-artworks-grid .ref-card .btn-line-drawing').first().tap();
+    await uploadedCard.locator('.ref-card-thumb').tap();
     await page.waitForSelector('#line-drawing-view:not(.hidden)');
+    assert.equal(await page.locator('#style-modal:not(.hidden)').count(), 0, 'Mobile thumbnail tap should not open modal');
     await assertNoOverflow(page, 'Mobile Line Drawing initial');
 
     // Desktop Side-by-Side button should be hidden on mobile

@@ -26,8 +26,14 @@ def configure_oauth(settings: Settings) -> None:
             name="google",
             client_id=settings.google_client_id,
             client_secret=settings.google_client_secret,
-            server_metadata_url="https://accounts.google.com/.well-known/openid-configuration",
-            client_kwargs={"scope": "openid email profile"},
+            authorize_url="https://accounts.google.com/o/oauth2/v2/auth",
+            access_token_url="https://oauth2.googleapis.com/token",
+            userinfo_endpoint="https://openidconnect.googleapis.com/v1/userinfo",
+            jwks_uri="https://www.googleapis.com/oauth2/v3/certs",
+            client_kwargs={
+                "scope": "openid email profile",
+                "issuer": "https://accounts.google.com",
+            },
         )
 
 

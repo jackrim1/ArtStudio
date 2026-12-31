@@ -18,49 +18,89 @@ function _formatHttpError(status, detail, requestId) {
 }
 
 async function request(url, options = {}) {
-  const { timeoutMs, signal: externalSignal, ...fetchOpts } = options;
-  let controller = null;
-  let timer = null;
-  let signal = externalSignal;
-  if (timeoutMs > 0) {
-    controller = new AbortController();
-    signal = controller.signal;
-    if (externalSignal) {
-      if (externalSignal.aborted) controller.abort(externalSignal.reason);
-      else externalSignal.addEventListener('abort', () => controller.abort(externalSignal.reason), { once: true });
-    }
-    timer = setTimeout(() => {
-      const timeoutErr = new Error(`Request timed out after ${Math.round(timeoutMs / 1000)}s.`);
-      timeoutErr.code = 'client_timeout';
-      controller.abort(timeoutErr);
-    }, timeoutMs);
-  }
+  const {
+    timeoutMs = 20000,
+    signal: externalSignal,
+    retries,
+    ...fetchOpts
+  } = options;
+  const method = (fetchOpts.method || 'GET').toUpperCase();
+  const maxRetries = retries !== undefined ? retries : method === 'GET' ? 1 : 0;
 
-  let res;
+  let lastErr = null;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    let controller = null;
+    let timer = null;
+    let signal = externalSignal;
+    let didTimeout = false;
+
+    if (timeoutMs > 0) {
+      controller = new AbortController();
+      signal = controller.signal;
+      if (externalSignal) {
+        if (externalSignal.aborted) controller.abort(externalSignal.reason);
+        else externalSignal.addEventListener('abort', () => controller.abort(externalSignal.reason), { once: true });
+      }
+      timer = setTimeout(() => {
+        didTimeout = true;
+        const timeoutErr = new Error(`Request timed out after ${Math.round(timeoutMs / 1000)}s — server may be waking up.`);
+        timeoutErr.code = 'client_timeout';
+        controller.abort(timeoutErr);
+      }, timeoutMs);
+    }
+
+    let res;
+    try {
+      res = await fetch(url, {
+        credentials: 'same-origin',
+        ...fetchOpts,
+        signal,
+      });
+    } catch (err) {
+      if (timer) clearTimeout(timer);
+      if (externalSignal?.aborted) throw err;
+      const retryableNetwork = !didTimeout && err?.name !== 'AbortError';
+      if (retryableNetwork && attempt < maxRetries) {
+        await new Promise((r) => setTimeout(r, 600));
+        continue;
+      }
+      if (didTimeout && controller?.signal?.reason instanceof Error) {
+        throw controller.signal.reason;
+      }
+      lastErr = new Error('Could not reach server — connection was reset or offline. Please try again.');
+      lastErr.code = 'network_error';
+      throw lastErr;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+
+    const requestId = res.headers.get('x-request-id') || null;
+    if (attempt < maxRetries && (res.status === 502 || res.status === 503 || res.status === 504)) {
+      await new Promise((r) => setTimeout(r, 700));
+      continue;
+    }
+    if (res.status === 204) return null;
+    const contentType = res.headers.get('content-type') || '';
+    const data = contentType.includes('application/json') ? await res.json().catch(() => null) : null;
+    if (!res.ok) {
+      if (res.status === 401 && url !== '/api/me' && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('artstudio:auth-expired'));
+      }
+      const detail = typeof data?.detail === 'string' ? data.detail : null;
+      throw _formatHttpError(res.status, detail, data?.request_id || requestId);
+    }
+    return data;
+  }
+  throw lastErr || new Error('Request failed.');
+}
+
+export async function pingHealth() {
   try {
-    res = await fetch(url, {
-      credentials: 'same-origin',
-      ...fetchOpts,
-      signal,
-    });
-  } catch (err) {
-    if (controller?.signal?.aborted && controller.signal.reason instanceof Error) {
-      throw controller.signal.reason;
-    }
-    throw err;
-  } finally {
-    if (timer) clearTimeout(timer);
+    await fetch('/healthz', { method: 'GET', cache: 'no-store', credentials: 'same-origin' });
+    return true;
+  } catch {
+    return false;
   }
-
-  const requestId = res.headers.get('x-request-id') || null;
-  if (res.status === 204) return null;
-  const contentType = res.headers.get('content-type') || '';
-  const data = contentType.includes('application/json') ? await res.json().catch(() => null) : null;
-  if (!res.ok) {
-    const detail = typeof data?.detail === 'string' ? data.detail : null;
-    throw _formatHttpError(res.status, detail, data?.request_id || requestId);
-  }
-  return data;
 }
 
 export async function fetchAuthStatus() {

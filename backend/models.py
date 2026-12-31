@@ -115,6 +115,21 @@ class Artwork(Base):
     def latest_line_drawing_path(self) -> str | None:
         return self.line_drawings[0].image_path if self.line_drawings else None
 
+    @property
+    def has_pbn(self) -> bool:
+        return any(
+            isinstance(d.settings_json, dict) and d.settings_json.get("kind") == "paint_by_numbers"
+            for d in self.line_drawings
+        )
+
+    @property
+    def layer_plan_count(self) -> int:
+        return len(self.layer_plans)
+
+    @property
+    def latest_layer_plan_status(self) -> str | None:
+        return self.layer_plans[0].status if self.layer_plans else None
+
 
 class LineDrawing(Base):
     __tablename__ = "line_drawings"

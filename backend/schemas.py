@@ -76,6 +76,9 @@ class ArtworkSummary(BaseModel):
     image_path: str
     line_drawing_count: int = 0
     latest_line_drawing_path: str | None = None
+    has_pbn: bool = False
+    layer_plan_count: int = 0
+    latest_layer_plan_status: str | None = None
     created_at: datetime
     updated_at: datetime
 

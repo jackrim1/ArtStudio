@@ -110,28 +110,66 @@ async function run() {
     await page.click('#btn-back-index');
     await page.waitForSelector('#index-view:not(.hidden)');
 
-    // 3. Switch to Artworks tab -> Lightbox -> Line Drawing workspace
-    console.log('3. Testing Artworks tab + Lightbox ...');
+    // 3. Switch to Artworks tab -> compact cards, direct thumbnail click (no modal), direct tool icons
+    console.log('3. Testing Artworks tab: compact thumbnails + direct workspace & tool links ...');
     await page.click('#tab-artworks');
     await page.waitForSelector('#index-artworks-pane:not(.hidden)');
     const sampleArtCount = await page.locator('#index-sample-artworks-grid .ref-card').count();
     assert.equal(sampleArtCount, 3, `Expected 3 sample artworks, got ${sampleArtCount}`);
     await checkNoHorizontalOverflow(page, 'Artworks Index 1440');
+    await maybeShot(page, 'e2e_artworks_index.png');
 
-    // Open Lightbox on London · Winter Sun and verify Line Drawing shortcut button exists
     const winterCard = page.locator('#index-sample-artworks-grid .ref-card', {
       hasText: 'London · Winter Sun',
     });
-    await winterCard.locator('.ref-card-thumb').click();
-    await page.waitForSelector('#style-modal:not(.hidden)');
-    assert.ok(
-      await page.locator('#modal-line-drawing-btn:not(.hidden)').isVisible(),
-      'Lightbox should offer Line Drawing button for artworks'
-    );
-    await page.click('#modal-close');
-    await page.waitForSelector('#style-modal', { state: 'hidden' });
+    const cardBox = await winterCard.boundingBox();
+    assert.ok(cardBox && cardBox.width <= 240, `Expected compact artwork card width <= 240px, got ${cardBox?.width}`);
+    assert.ok(await winterCard.locator('.act-lines').isVisible(), 'Expected Line Drawing icon link on card');
+    assert.ok(await winterCard.locator('.act-pbn').isVisible(), 'Expected Paint-by-Numbers icon link on card');
+    assert.ok(await winterCard.locator('.act-layers').isVisible(), 'Expected Layer Simulator icon link on card');
 
-    // 4. Open Line Drawing workspace via card button
+    // Clicking the thumbnail opens the main artwork workspace directly (NOT a lightbox modal)
+    await winterCard.locator('.ref-card-thumb').click();
+    await page.waitForSelector('#line-drawing-view:not(.hidden)');
+    assert.equal(
+      await page.locator('#style-modal:not(.hidden)').count(),
+      0,
+      'Clicking artwork thumbnail must open artwork workspace, not lightbox modal'
+    );
+    assert.equal((await page.textContent('#ld-ref-title')).trim(), 'London · Winter Sun');
+
+    // Return to Artworks and verify direct Layer Simulator icon link on London · Sunset Terrace
+    await page.click('#ld-btn-back');
+    await page.waitForSelector('#index-artworks-pane:not(.hidden)');
+    const sunsetCard = page.locator('#index-sample-artworks-grid .ref-card', {
+      hasText: 'London · Sunset Terrace',
+    });
+    assert.ok(
+      await sunsetCard.locator('.act-layers.is-ready').isVisible(),
+      'Expected ready dot on London · Sunset Terrace Layer Simulator icon'
+    );
+    await sunsetCard.locator('.act-layers').click();
+    await page.waitForSelector('#layer-sim-workspace:not(.hidden)');
+    await page.waitForFunction(
+      () => document.querySelectorAll('#ls-filmstrip .ls-thumb-card').length === 5,
+      { timeout: 15000 }
+    );
+
+    // Return to Artworks and verify direct Paint-by-Numbers icon link on London · Winter Sun
+    await page.click('#ld-btn-back');
+    await page.waitForSelector('#index-artworks-pane:not(.hidden)');
+    await winterCard.locator('.act-pbn').click();
+    await page.waitForSelector('#pbn-workspace:not(.hidden)');
+    await page.waitForFunction(
+      () =>
+        document.querySelectorAll('#pbn-palette-list .pbn-swatch-row').length >= 6 &&
+        document.getElementById('pbn-loading-scrim')?.classList.contains('hidden'),
+      { timeout: 60000 }
+    );
+
+    // Return to Artworks then open Line Drawing workspace via the Line Drawing icon button
+    await page.click('#ld-btn-back');
+    await page.waitForSelector('#index-artworks-pane:not(.hidden)');
     console.log('4. Opening Line Drawing workspace for London · Winter Sun ...');
     await winterCard.locator('.btn-line-drawing').click();
     await page.waitForSelector('#line-drawing-view:not(.hidden)');
@@ -368,14 +406,21 @@ async function run() {
     assert.equal(await page.locator('#ld-saved-list .ld-saved-card').count(), 1);
     assert.equal((await page.textContent('#ld-saved-count')).trim(), '(1)');
 
-    // Return to Artworks tab and confirm badge updated
+    // Return to Artworks tab and confirm icon count badge updated to 1
     await page.click('#ld-btn-back');
     await page.waitForSelector('#index-artworks-pane:not(.hidden)');
-    const winterText = await page
+    const winterLinesBtn = page
       .locator('#index-sample-artworks-grid .ref-card', { hasText: 'London · Winter Sun' })
-      .textContent();
-    assert.match(winterText, /1 line guide/i);
-    assert.match(winterText, /Line Drawing \(1\)/i);
+      .locator('.btn-line-drawing');
+    assert.equal(
+      (await winterLinesBtn.locator('.ref-tool-badge').textContent()).trim(),
+      '1',
+      'Expected line drawing badge count "1" on artwork card'
+    );
+    assert.ok(
+      await winterLinesBtn.evaluate((el) => el.classList.contains('has-artifact')),
+      'Expected .has-artifact highlight on line drawing icon button'
+    );
 
     // Re-open and delete the saved drawing
     await page

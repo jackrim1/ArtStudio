@@ -3,8 +3,9 @@ import uuid
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
 from fastapi.responses import FileResponse
+from PIL import Image, ImageOps
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -125,12 +126,37 @@ def delete_style_reference(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+def _get_or_build_grid_thumb(
+    file_path: Path,
+    *,
+    bucket: str,
+    user_id: int,
+    max_width: int,
+    settings: Settings,
+) -> Path:
+    """Build & cache a lightweight JPEG thumbnail (~15-25 KB) for index grids."""
+    thumb_dir = settings.thumbnails_dir / str(user_id)
+    thumb_dir.mkdir(parents=True, exist_ok=True)
+    cache_path = thumb_dir / f"grid_{bucket}_{file_path.stem}_{max_width}.jpg"
+    if cache_path.is_file():
+        return cache_path
+    with Image.open(file_path) as im:
+        img = ImageOps.exif_transpose(im).convert("RGB")
+        if img.width > max_width or img.height > max_width:
+            img.thumbnail((max_width, max_width), Image.Resampling.LANCZOS)
+        tmp_path = thumb_dir / f".tmp_{uuid.uuid4().hex}.jpg"
+        img.save(tmp_path, format="JPEG", quality=82, optimize=True)
+        tmp_path.replace(cache_path)
+    return cache_path
+
+
 @router.get("/api/media/{bucket}/{filename}")
 def serve_user_media(
     bucket: str,
     filename: str,
     user: Annotated[User, Depends(get_current_user)],
     settings: Annotated[Settings, Depends(get_settings)],
+    w: int | None = Query(default=None, ge=64, le=1200),
 ):
     """Serve user-uploaded photos, thumbnails, and saved line drawings only to their owning user."""
     bucket_dirs = {
@@ -148,9 +174,17 @@ def serve_user_media(
     file_path = base / str(user.id) / filename
     if not file_path.is_file():
         raise HTTPException(status_code=404, detail="File not found.")
+    serve_path = file_path
+    if w is not None and bucket in ("uploads", "layer_plans"):
+        try:
+            serve_path = _get_or_build_grid_thumb(
+                file_path, bucket=bucket, user_id=user.id, max_width=w, settings=settings
+            )
+        except Exception:
+            serve_path = file_path
     # Media filenames are immutable random UUIDs; cache privately in the user's browser
     # to prevent redundant refetches on stage switches while keeping shared caches off.
     return FileResponse(
-        file_path,
+        serve_path,
         headers={"Cache-Control": "private, max-age=86400, immutable"},
     )

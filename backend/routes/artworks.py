@@ -64,6 +64,10 @@ def _delete_upload_if_unreferenced(
     target = settings.uploads_dir / str(user_id) / filename
     if target.is_file():
         target.unlink(missing_ok=True)
+    thumb_dir = settings.thumbnails_dir / str(user_id)
+    if thumb_dir.is_dir():
+        for cached in thumb_dir.glob(f"grid_uploads_{Path(filename).stem}_*.jpg"):
+            cached.unlink(missing_ok=True)
 
 
 def _get_owned_artwork(artwork_id: int, user: User, db: Session) -> Artwork:
@@ -84,7 +88,7 @@ def list_artworks(
 ) -> list[Artwork]:
     stmt = (
         select(Artwork)
-        .options(selectinload(Artwork.line_drawings))
+        .options(selectinload(Artwork.line_drawings), selectinload(Artwork.layer_plans))
         .where(Artwork.user_id == user.id)
         .order_by(Artwork.updated_at.desc(), Artwork.id.desc())
     )
