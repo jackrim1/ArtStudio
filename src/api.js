@@ -1087,3 +1087,38 @@ export async function watchBackgroundJob(
     cleanup();
   }
 }
+
+// --- Quick-Ingest & Apple Shortcuts Share Sheet API ---
+
+export function fetchIngestTokenStatus() {
+  return request('/api/ingest/token', { timeoutMs: 12000 });
+}
+
+export function rotateIngestToken() {
+  return request('/api/ingest/token', { method: 'POST', timeoutMs: 12000 });
+}
+
+export function revokeIngestToken() {
+  return request('/api/ingest/token', { method: 'DELETE', timeoutMs: 12000 });
+}
+
+export async function ingestArtworkQuick(
+  blob,
+  { title = '', mode = 'layers', tier = 'standard', filename = 'midjourney.png' } = {}
+) {
+  const qs = new URLSearchParams({
+    mode,
+    tier,
+    title,
+    reply: 'json',
+  });
+  const fd = new FormData();
+  const ext = blob.type === 'image/png' ? 'png' : blob.type === 'image/webp' ? 'webp' : 'jpg';
+  const safeName = filename && filename.includes('.') ? filename : `midjourney.${ext}`;
+  fd.append('file', blob, safeName);
+  return request(`/api/ingest/artwork?${qs.toString()}`, {
+    method: 'POST',
+    body: fd,
+    timeoutMs: 30000,
+  });
+}

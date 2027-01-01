@@ -33,6 +33,7 @@ from backend.observability import (
     update_rss_metric,
 )
 from backend.routes.artworks import router as artworks_router
+from backend.routes.ingest import router as ingest_router
 from backend.routes.jobs import router as jobs_router
 from backend.routes.layer_plans import router as layer_plans_router
 from backend.routes.line_drawings import router as line_drawings_router
@@ -237,11 +238,16 @@ def create_app() -> FastAPI:
                 should_log = False
             if should_log:
                 level_fn = _log.error if status_code >= 500 else (_log.warning if (status_code >= 400 or elapsed_ms >= 1500.0) else _log.info)
+                log_path = (
+                    "/api/ingest/[token]"
+                    if path.startswith("/api/ingest/") and path not in ("/api/ingest/token", "/api/ingest/artwork")
+                    else path
+                )
                 level_fn(
                     "http_request_stream_open" if is_sse else "http_request",
                     extra={
                         "method": request.method,
-                        "path": path,
+                        "path": log_path,
                         "route": route_lbl,
                         "status": status_code,
                         "elapsed_ms": elapsed_ms,
@@ -267,6 +273,7 @@ def create_app() -> FastAPI:
 
     # API & OAuth routes
     app.include_router(auth_router)
+    app.include_router(ingest_router)
     app.include_router(jobs_router)
     app.include_router(studies_router)
     app.include_router(artworks_router)

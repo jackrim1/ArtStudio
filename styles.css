@@ -2439,6 +2439,108 @@ kbd {
   color: var(--text);
 }
 
+.index-section-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.shortcut-modal-card {
+  width: min(560px, 100%);
+  max-height: 90dvh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.shortcut-signed-out,
+.shortcut-signed-in {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.shortcut-options-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.shortcut-opt {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.shortcut-token-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+}
+
+.shortcut-token-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.shortcut-url-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.shortcut-url-input {
+  flex: 1;
+  min-width: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+}
+
+.shortcut-token-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.shortcut-key-note {
+  margin: 0;
+}
+
+.shortcut-recipe {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.shortcut-steps-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--text);
+  line-height: 1.45;
+}
+
+@media (max-width: 640px) {
+  .shortcut-options-grid {
+    grid-template-columns: 1fr;
+  }
+  .shortcut-url-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
 .ref-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));

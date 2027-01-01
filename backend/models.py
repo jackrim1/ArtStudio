@@ -19,6 +19,9 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(320), unique=True, index=True, nullable=False)
     name: Mapped[str] = mapped_column(String(255), default="", nullable=False)
     avatar_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    ingest_token_hash: Mapped[str | None] = mapped_column(String(128), unique=True, index=True, nullable=True)
+    ingest_token_prefix: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    ingest_created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
     studies: Mapped[list["Study"]] = relationship(

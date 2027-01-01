@@ -154,6 +154,13 @@ async function run() {
     assert.ok(addBtnBox.x + addBtnBox.width <= 391, '+ Add Artwork clipped right');
     assert.ok(uploadCardBox.width >= 300, 'Upload card should span full mobile width');
 
+    // Open & close Send to Art Studio Share Sheet setup modal on mobile (zero overflow)
+    await page.locator('#btn-open-shortcut-modal').tap();
+    await page.waitForSelector('#shortcut-modal:not(.hidden)');
+    await assertNoOverflow(page, 'Mobile Shortcut Modal 390');
+    await page.locator('#shortcut-modal-close').tap();
+    await page.waitForSelector('#shortcut-modal', { state: 'hidden' });
+
     await page.setInputFiles('#index-artwork-upload', SAMPLE_ART);
     await page.waitForFunction(
       () => document.querySelectorAll('#index-artworks-grid .ref-card').length === 1,

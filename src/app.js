@@ -210,6 +210,21 @@ const el = {
   indexArtworksPane: document.getElementById('index-artworks-pane'),
   indexMixerPane: document.getElementById('index-mixer-pane'),
   btnMixerSendShed: document.getElementById('btn-mixer-send-shed'),
+  btnPasteBuildLayers: document.getElementById('btn-paste-build-layers'),
+  btnOpenShortcutModal: document.getElementById('btn-open-shortcut-modal'),
+  shortcutModal: document.getElementById('shortcut-modal'),
+  shortcutModalClose: document.getElementById('shortcut-modal-close'),
+  shortcutSignedOut: document.getElementById('shortcut-signed-out'),
+  shortcutSignedIn: document.getElementById('shortcut-signed-in'),
+  shortcutReplyGroup: document.getElementById('shortcut-reply-group'),
+  shortcutTierGroup: document.getElementById('shortcut-tier-group'),
+  shortcutTokenStatus: document.getElementById('shortcut-token-status'),
+  shortcutUrlInput: document.getElementById('shortcut-url-input'),
+  btnGenerateShortcutUrl: document.getElementById('btn-generate-shortcut-url'),
+  btnCopyShortcutUrl: document.getElementById('btn-copy-shortcut-url'),
+  btnTestShortcutIngest: document.getElementById('btn-test-shortcut-ingest'),
+  btnRevokeShortcutUrl: document.getElementById('btn-revoke-shortcut-url'),
+  shortcutStepFinal: document.getElementById('shortcut-step-final'),
   indexPhotosCount: document.getElementById('index-photos-count'),
   indexPhotosGrid: document.getElementById('index-photos-grid'),
   indexDemoPhotosGrid: document.getElementById('index-demo-photos-grid'),
@@ -4258,6 +4273,10 @@ function bindEvents() {
       return;
     }
     if (e.key === 'Escape') {
+      if (el.shortcutModal && !el.shortcutModal.classList.contains('hidden')) {
+        el.shortcutModal.classList.add('hidden');
+        return;
+      }
       if (!el.styleModal.classList.contains('hidden')) {
         el.styleModal.classList.add('hidden');
         return;
@@ -4356,6 +4375,206 @@ async function init() {
           ? 'pbn'
           : 'lines';
       openLineDrawingForArtwork(job.artwork_id, { initialStep: step });
+    }
+  });
+
+  // --- Quick-Ingest ("Paste & Build Layers" + Apple Shortcuts Setup Modal) ---
+  let shortcutState = {
+    configured: false,
+    tokenPrefix: null,
+    rawToken: null,
+    baseUrl: window.location.origin,
+    reply: 'text',
+    tier: 'standard',
+  };
+
+  function syncShortcutModalUI() {
+    const signedIn = Boolean(state.authUser);
+    el.shortcutSignedOut?.classList.toggle('hidden', signedIn);
+    el.shortcutSignedIn?.classList.toggle('hidden', !signedIn);
+    if (!signedIn) return;
+
+    el.shortcutReplyGroup?.querySelectorAll('.seg').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.reply === shortcutState.reply);
+    });
+    el.shortcutTierGroup?.querySelectorAll('.seg').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.tier === shortcutState.tier);
+    });
+
+    if (el.shortcutTokenStatus) {
+      el.shortcutTokenStatus.textContent = shortcutState.configured
+        ? `Active key: ${shortcutState.tokenPrefix || 'configured'}`
+        : 'No key generated yet';
+    }
+    if (el.btnGenerateShortcutUrl) {
+      el.btnGenerateShortcutUrl.textContent = shortcutState.configured
+        ? 'Rotate Key'
+        : 'Generate Personal Shortcut URL';
+    }
+    el.btnRevokeShortcutUrl?.classList.toggle('hidden', !shortcutState.configured);
+
+    if (shortcutState.rawToken) {
+      const builtUrl = `${shortcutState.baseUrl}/api/ingest/${shortcutState.rawToken}?mode=layers&tier=${shortcutState.tier}&reply=${shortcutState.reply}`;
+      if (el.shortcutUrlInput) el.shortcutUrlInput.value = builtUrl;
+      el.btnCopyShortcutUrl?.classList.remove('hidden');
+    } else {
+      if (el.shortcutUrlInput) el.shortcutUrlInput.value = '';
+      el.btnCopyShortcutUrl?.classList.add('hidden');
+    }
+
+    if (el.shortcutStepFinal) {
+      el.shortcutStepFinal.innerHTML =
+        shortcutState.reply === 'url'
+          ? 'Add <strong>Open URLs</strong> → set its URL to <strong>Contents of URL</strong>. Done!'
+          : 'Add <strong>Show Notification</strong> → set its text to <strong>Contents of URL</strong>. Done!';
+    }
+  }
+
+  async function openShortcutModal() {
+    el.shortcutModal?.classList.remove('hidden');
+    syncShortcutModalUI();
+    if (!state.authUser) return;
+    try {
+      const status = await api.fetchIngestTokenStatus();
+      shortcutState.configured = Boolean(status.configured);
+      shortcutState.tokenPrefix = status.token_prefix || null;
+      shortcutState.baseUrl = status.base_url || window.location.origin;
+      syncShortcutModalUI();
+    } catch (err) {
+      showAppToast(err.message || 'Could not load Shortcut status.', 'error');
+    }
+  }
+
+  el.btnOpenShortcutModal?.addEventListener('click', openShortcutModal);
+  el.shortcutModalClose?.addEventListener('click', () => el.shortcutModal?.classList.add('hidden'));
+  el.shortcutModal?.addEventListener('click', (e) => {
+    if (e.target === el.shortcutModal) el.shortcutModal.classList.add('hidden');
+  });
+  el.shortcutReplyGroup?.addEventListener('click', (e) => {
+    const btn = e.target.closest('.seg');
+    if (!btn) return;
+    shortcutState.reply = btn.dataset.reply === 'url' ? 'url' : 'text';
+    syncShortcutModalUI();
+  });
+  el.shortcutTierGroup?.addEventListener('click', (e) => {
+    const btn = e.target.closest('.seg');
+    if (!btn) return;
+    shortcutState.tier = btn.dataset.tier === 'pro' ? 'pro' : 'standard';
+    syncShortcutModalUI();
+  });
+
+  el.btnGenerateShortcutUrl?.addEventListener('click', async () => {
+    if (!state.authUser) return;
+    el.btnGenerateShortcutUrl.disabled = true;
+    try {
+      const res = await api.rotateIngestToken();
+      shortcutState.configured = true;
+      shortcutState.tokenPrefix = res.token_prefix;
+      shortcutState.rawToken = res.token;
+      shortcutState.baseUrl = res.base_url || window.location.origin;
+      syncShortcutModalUI();
+      showAppToast('Generated personal Shortcut URL — tap Copy URL now.', 'ok');
+    } catch (err) {
+      showAppToast(err.message || 'Could not generate Shortcut URL.', 'error');
+    } finally {
+      el.btnGenerateShortcutUrl.disabled = false;
+    }
+  });
+
+  el.btnCopyShortcutUrl?.addEventListener('click', async () => {
+    const url = el.shortcutUrlInput?.value;
+    if (!url) return;
+    try {
+      await navigator.clipboard.writeText(url);
+      showAppToast('Copied Shortcut URL to clipboard!', 'ok');
+    } catch {
+      el.shortcutUrlInput?.select();
+      showAppToast('Select and copy the Shortcut URL above.', 'info');
+    }
+  });
+
+  el.btnRevokeShortcutUrl?.addEventListener('click', async () => {
+    if (!confirm('Revoke your current Shortcut URL? Existing Shortcuts will stop working until updated.')) return;
+    try {
+      await api.revokeIngestToken();
+      shortcutState.configured = false;
+      shortcutState.tokenPrefix = null;
+      shortcutState.rawToken = null;
+      syncShortcutModalUI();
+      showAppToast('Revoked Shortcut key.', 'info');
+    } catch (err) {
+      showAppToast(err.message || 'Could not revoke key.', 'error');
+    }
+  });
+
+  el.btnTestShortcutIngest?.addEventListener('click', async () => {
+    if (!state.authUser) return;
+    el.btnTestShortcutIngest.disabled = true;
+    try {
+      const imgRes = await fetch('./assets/styles/london-winter-sun.jpg');
+      const blob = await imgRes.blob();
+      const res = await api.ingestArtworkQuick(blob, {
+        title: 'Shortcut Test · London Winter Sun',
+        mode: 'save_only',
+        filename: 'london-winter-sun.jpg',
+      });
+      state.artworks = await api.listArtworks();
+      renderIndexView();
+      showAppToast(res.message || 'Test artwork saved to Artworks!', 'ok', 4200);
+    } catch (err) {
+      showAppToast(err.message || 'Test ingest failed.', 'error');
+    } finally {
+      el.btnTestShortcutIngest.disabled = false;
+    }
+  });
+
+  el.btnPasteBuildLayers?.addEventListener('click', async () => {
+    if (!state.authUser) {
+      showAppToast('Sign in with Google first to paste and build layer guides.', 'error', 4200);
+      return;
+    }
+    if (!navigator.clipboard?.read) {
+      showAppToast('Copy an image in Midjourney first, then press ⌘V / Ctrl+V.', 'info', 4200);
+      return;
+    }
+    el.btnPasteBuildLayers.disabled = true;
+    try {
+      const items = await navigator.clipboard.read();
+      let imageBlob = null;
+      let mime = 'image/png';
+      for (const item of items) {
+        const imgType = item.types.find((t) => t.startsWith('image/'));
+        if (imgType) {
+          imageBlob = await item.getType(imgType);
+          mime = imgType;
+          break;
+        }
+      }
+      if (!imageBlob) {
+        showAppToast('Copy an image in Midjourney first, then tap Paste & Build Layers (or press ⌘V).', 'info', 4600);
+        return;
+      }
+      const ext = mime === 'image/webp' ? 'webp' : mime === 'image/jpeg' ? 'jpg' : 'png';
+      const res = await api.ingestArtworkQuick(imageBlob, {
+        mode: 'layers',
+        tier: 'standard',
+        filename: `pasted.${ext}`,
+      });
+      state.artworks = await api.listArtworks();
+      renderIndexView();
+      syncGlobalBackgroundJobs();
+      showAppToast(res.message || 'Queued layer guide!', res.warning ? 'info' : 'ok', 4200);
+      await openLineDrawingForArtwork(res.artwork_id, { initialStep: 'layers' });
+    } catch (err) {
+      showAppToast(
+        err?.name === 'NotAllowedError'
+          ? 'Clipboard access denied — copy an image and press ⌘V / Ctrl+V instead.'
+          : err?.message || 'Could not paste image from clipboard.',
+        'error',
+        4600
+      );
+    } finally {
+      el.btnPasteBuildLayers.disabled = false;
     }
   });
 

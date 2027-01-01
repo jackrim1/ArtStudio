@@ -99,7 +99,15 @@
                 <h2>Your Artworks <span class="muted" id="index-artworks-count"></span></h2>
                 <p class="tiny muted">Click any painting to open its studio, or jump straight to Lines, Paint-by-Numbers, or Layer Simulator</p>
               </div>
-              <span class="tiny muted index-paste-hint">Drop artworks anywhere or press <kbd>⌘V</kbd> / <kbd>Ctrl+V</kbd></span>
+              <div class="index-section-actions">
+                <button type="button" class="btn btn-xs btn-accent" id="btn-paste-build-layers" title="Paste copied image and immediately build its 7-stage layer guide">
+                  📋 Paste &amp; Build Layers
+                </button>
+                <button type="button" class="btn btn-xs btn-subtle" id="btn-open-shortcut-modal">
+                  📲 Send to Art Studio Setup
+                </button>
+                <span class="tiny muted index-paste-hint">or drop / <kbd>⌘V</kbd></span>
+              </div>
             </div>
             <div class="ref-grid" id="index-artworks-grid"></div>
           </section>
@@ -1297,6 +1305,72 @@
           </div>
         </div>
         <div class="works-grid" id="works-grid"></div>
+      </div>
+    </div>
+
+    <!-- Send to Art Studio (Apple Shortcuts Share Sheet) Setup Modal -->
+    <div class="modal hidden" id="shortcut-modal" role="dialog" aria-label="Send to Art Studio Setup">
+      <div class="modal-card shortcut-modal-card">
+        <div class="modal-head">
+          <div>
+            <h3>Send to Art Studio</h3>
+            <p class="tiny muted">iPhone, iPad &amp; Mac Share Sheet · send Midjourney works straight into background layer generation</p>
+          </div>
+          <button type="button" id="shortcut-modal-close" class="btn btn-xs btn-subtle">Close</button>
+        </div>
+
+        <div class="shortcut-signed-out hidden" id="shortcut-signed-out">
+          <p class="tiny muted">Sign in with Google to create your personal Share Sheet URL and queue Midjourney paintings straight to your Artworks library.</p>
+          <a class="btn btn-google" href="/auth/google">
+            <span class="google-g" aria-hidden="true">G</span>
+            <span>Sign in with Google</span>
+          </a>
+        </div>
+
+        <div class="shortcut-signed-in hidden" id="shortcut-signed-in">
+          <div class="shortcut-options-grid">
+            <div class="shortcut-opt">
+              <span class="ld-input-label">Behaviour</span>
+              <div class="seg-group" id="shortcut-reply-group">
+                <button type="button" class="seg active" data-reply="text">Queue in Background</button>
+                <button type="button" class="seg" data-reply="url">Queue &amp; Open Live</button>
+              </div>
+            </div>
+            <div class="shortcut-opt">
+              <span class="ld-input-label">Quality Tier</span>
+              <div class="seg-group" id="shortcut-tier-group">
+                <button type="button" class="seg active" data-tier="standard">Standard</button>
+                <button type="button" class="seg" data-tier="pro">Studio Pro</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="shortcut-token-box">
+            <div class="shortcut-token-head">
+              <span class="tiny muted" id="shortcut-token-status">No key generated yet</span>
+              <button type="button" class="btn btn-xs btn-subtle hidden" id="btn-revoke-shortcut-url">Revoke</button>
+            </div>
+            <div class="shortcut-url-row">
+              <input id="shortcut-url-input" class="ld-text-input shortcut-url-input" type="text" readonly placeholder="Click Generate to reveal your personal Shortcut URL" />
+              <button type="button" class="btn btn-xs btn-subtle hidden" id="btn-copy-shortcut-url">Copy URL</button>
+            </div>
+            <div class="shortcut-token-actions">
+              <button type="button" class="btn btn-xs btn-accent" id="btn-generate-shortcut-url">Generate Personal Shortcut URL</button>
+              <button type="button" class="btn btn-xs btn-subtle" id="btn-test-shortcut-ingest">Send Test Artwork ($0)</button>
+            </div>
+            <p class="tiny muted shortcut-key-note">Your secret key is stored hashed on the server — copy your URL right after generating (or click Rotate Key anytime to replace it).</p>
+          </div>
+
+          <div class="shortcut-recipe">
+            <span class="ld-input-label">2-Action Apple Shortcut Recipe</span>
+            <ol class="shortcut-steps-list tiny">
+              <li>Open <strong>Shortcuts</strong> → tap <strong>+</strong> → name it <strong>Send to Art Studio</strong>. Tap <strong>(i)</strong> / Details → enable <strong>Show in Share Sheet</strong> → accept <strong>Images</strong> &amp; <strong>Media</strong>.</li>
+              <li>Add <strong>Get Contents of URL</strong>: paste your URL above → tap <strong>Show More</strong> → set Method to <strong>POST</strong> and Request Body to <strong>File</strong> → tap the File slot and pick <strong>Shortcut Input</strong>.</li>
+              <li id="shortcut-step-final">Add <strong>Show Notification</strong> → set its text to <strong>Contents of URL</strong>. Done!</li>
+            </ol>
+            <p class="tiny muted">Tip: on Midjourney web or Discord, press-and-hold the image itself → <strong>Share</strong> → <strong>Send to Art Studio</strong>.</p>
+          </div>
+        </div>
       </div>
     </div>
 
