@@ -88,6 +88,22 @@ VALID_GENRES = {
     "painting",
 }
 
+VALID_SPATIAL_SCHEMES = {
+    "back_to_front",
+    "left_to_right",
+    "right_to_left",
+    "top_to_bottom",
+    "surroundings_to_focal",
+}
+
+SPATIAL_SCHEME_LABELS: dict[str, str] = {
+    "back_to_front": "Background → Middle Ground → Foreground",
+    "left_to_right": "Left Area → Middle Area → Right Area",
+    "right_to_left": "Right Area → Middle Area → Left Area",
+    "top_to_bottom": "Upper Area → Middle Area → Lower Area",
+    "surroundings_to_focal": "Background Surroundings → Supporting Area → Primary Focal Area",
+}
+
 _HEX_RE = re.compile(r"^#([0-9a-fA-F]{6})$")
 
 
@@ -657,56 +673,81 @@ def _extract_json_from_text(text: str) -> dict[str, Any]:
 
 
 def _make_bridge_stage(slot: int, total_missing_idx: int) -> dict[str, Any]:
-    """Create a deterministic subject-agnostic bridge stage when VLM returns fewer than target_stages."""
+    """Create a deterministic subject-agnostic regional bridge stage when VLM returns fewer than target_stages."""
     templates = [
         {
-            "key": f"bridge_major_planes_{slot}",
-            "title": f"Stage {slot} · Major Value Planes & Secondary Structure",
-            "session": "Session 2: Big Planes",
+            "key": f"bridge_area_modeling_a_{slot}",
+            "title": f"Stage {slot} · Area 1 Form Modeling & Brushwork",
+            "session": "Session 2: Area 1",
             "drying_before": "tacky_lean",
-            "technique": "thin_wash",
-            "brush_suggestion": "#8–#10 flat hog bristle",
+            "technique": "opaque_block_in",
+            "brush_suggestion": "#8 flat hog bristle + #6 filbert",
             "line_drawing_aid": {
                 "recommended": False,
                 "opacity_pct": 30,
-                "note": "Check major light-vs-shadow plane divisions and big structural proportions before modeling.",
+                "note": "Check major boundary alignment in Area 1 before adding surface brushwork.",
             },
             "artist_notes": (
-                "Establish the major light-and-shadow plane divisions and secondary structural forms across the "
-                "main subject and background using broad, soft-edged brushwork—still 100% free of fine surface "
-                "details, crisp micro-features, and thin overlapping linear strokes."
+                "Develop painterly form modeling, brushwork texture, and local colour variations inside Area 1 "
+                "ONLY, while leaving Areas 2 and 3 in Stage 2's clean major-value block-in—still before final "
+                "crisp highlights and cross-area linear accents."
             ),
             "reverse_peel_prompt": (
-                "Subtract ONLY the secondary structural additions and internal value-plane subdivisions added "
-                "in this stage, and simplify ONLY the space left behind by any removed element seamlessly into "
-                "the surrounding continuous underlying base-colour wash (or bare toned ground). Quieten "
-                "remaining foundational masses strictly in place within their exact pixel boundaries—NEVER "
-                "make up stuff, add stuff, move edges, or change the structure in any way that would cause "
-                "a wrong thing to be drawn or painted requiring fixing in later layers."
+                "Subtract ONLY the painterly surface brushwork, texture strokes, and localized colour variations "
+                "added in Area 1, and simplify ONLY the space left behind by any removed stroke seamlessly into "
+                "Stage 2's clean underlying major-value block-in planes matching Areas 2 and 3. Keep Areas 2 and "
+                "3 untouched in clean block-in strictly inside their exact pixel boundaries—NEVER make up stuff, "
+                "add stuff, move edges, or change the structure in any way that would cause a wrong thing to be "
+                "drawn or painted requiring fixing in later layers."
             ),
         },
         {
-            "key": f"bridge_form_modeling_{slot}",
-            "title": f"Stage {slot} · Form Modeling & Local Colour Variations",
-            "session": "Session 3: Form Modeling",
+            "key": f"bridge_area_modeling_b_{slot}",
+            "title": f"Stage {slot} · Area 2 Form Modeling & Brushwork",
+            "session": "Session 3: Area 2",
+            "drying_before": "tacky_lean",
+            "technique": "opaque_block_in",
+            "brush_suggestion": "#6 filbert + #4 flat",
+            "line_drawing_aid": {
+                "recommended": False,
+                "opacity_pct": 35,
+                "note": "Check Area 2 form transitions while leaving Area 1 untouched.",
+            },
+            "artist_notes": (
+                "Develop painterly form modeling, mid-tone transitions, and local colour variations inside Area 2 "
+                "ONLY, keeping Area 1 modeled and Area 3 in Stage 2's clean major-value block-in—still before "
+                "final crisp detail strokes and highlights."
+            ),
+            "reverse_peel_prompt": (
+                "Subtract ONLY the painterly surface brushwork, half-tone subdivisions, and localized colour "
+                "variations added in Area 2, and simplify ONLY the space left behind seamlessly into Stage 2's "
+                "clean underlying major-value block-in planes matching Area 3. Keep Area 1 100% untouched with "
+                "full painterly brushwork intact and keep Area 3 untouched in clean block-in—NEVER make up stuff, "
+                "add stuff, relocate, or alter any structure, pose, or likeness."
+            ),
+        },
+        {
+            "key": f"bridge_area_modeling_c_{slot}",
+            "title": f"Stage {slot} · Area 3 Form Modeling & Brushwork",
+            "session": "Session 4: Area 3",
             "drying_before": "tacky_lean",
             "technique": "opaque_block_in",
             "brush_suggestion": "#6 filbert + #4 flat",
             "line_drawing_aid": {
                 "recommended": True,
                 "opacity_pct": 35,
-                "note": "Check smaller sub-form alignment before painting crisp defining details.",
+                "note": "Check Area 3 placement and forms before painting final crisp details and highlights.",
             },
             "artist_notes": (
-                "Develop sculpted mid-tone transitions, smaller structural sub-forms, and localized warm/cool "
-                "colour variations while keeping brushwork softer and simpler than finished work—still before "
-                "crisp fine detail strokes and final highlights."
+                "Develop painterly form modeling, brushwork texture, and local colour variations inside Area 3 "
+                "ONLY, keeping Areas 1 and 2 untouched so all three areas now have full painterly modeling just "
+                "before final crisp defining details and highlights."
             ),
             "reverse_peel_prompt": (
-                "Subtract ONLY the smaller modeled sub-forms, half-tone subdivisions, and localized colour "
-                "variations added in this stage, and simplify the vacated spaces seamlessly into Stage 3's "
-                "broader underlying light-and-shadow planes strictly inside their exact existing pixel "
-                "boundaries. NEVER make up stuff, add stuff, relocate, or alter any structure, pose, or "
+                "Subtract ONLY the painterly surface brushwork, texture dabs, and localized colour variations "
+                "added in Area 3, and simplify ONLY the space left behind seamlessly into Stage 2's clean "
+                "underlying major-value block-in planes. Keep Areas 1 and 2 100% untouched with full painterly "
+                "brushwork intact—NEVER make up stuff, add stuff, relocate, or alter any structure, pose, or "
                 "likeness."
             ),
         },
@@ -729,8 +770,19 @@ def _make_bridge_stage(slot: int, total_missing_idx: int) -> dict[str, Any]:
     }
 
 
-def _stage_blueprint_lines(target_stages: int) -> str:
+def _stage_blueprint_lines(target_stages: int, strategy_brief: dict[str, Any] | None = None) -> str:
     """Return an explicit subject-adaptive numbered blueprint for stages 0..target_stages-1."""
+    norm_brief = normalize_strategy_brief(strategy_brief) if isinstance(strategy_brief, dict) and strategy_brief else None
+    areas = norm_brief["spatial_areas"] if norm_brief else _default_spatial_areas_for_scheme("back_to_front")
+    a1, a2, a3 = areas[0], areas[1], areas[2]
+    a1_label, a1_desc = a1["label"], a1["zone_elements"]
+    a2_label, a2_desc = a2["label"], a2["zone_elements"]
+    a3_label, a3_desc = a3["label"], a3["zone_elements"]
+    if not norm_brief:
+        a1_label, a1_desc = "Area 1", "first spatial zone chosen for this painting"
+        a2_label, a2_desc = "Area 2", "second spatial zone chosen for this painting"
+        a3_label, a3_desc = "Area 3", "third spatial zone chosen for this painting"
+
     lines = [
         "- Stage 0 (`toned_ground`): Bare toned linen imprimatura (`reverse_peel_prompt`: \"\").",
     ]
@@ -756,91 +808,78 @@ def _stage_blueprint_lines(target_stages: int) -> str:
         "moved, or reshaped elements, or Stage 1 would draw wrong lines that require fixing in later layers."
     )
     lines.append(
-        "- Stage 2 (`thin_wash`, Broad Base-Colour Block-In — Preserving Bare Ground): Foundational local-colour "
-        "washes and core masses locked strictly to the EXACT pixel coordinates and structural boundaries of the "
-        "finished painting, after subtracting later-stage foreground objects, overlays, secondary structures, and "
-        "internal subdivisions and simplifying the spaces left behind by removed objects seamlessly into the "
-        "continuous underlying background planes (e.g., for landscapes/waterscapes/streetscapes: unbroken sky, "
-        "water channels, riverbanks/grass, building base walls, and road washes painted continuously behind where "
-        "foreground trunks, boats, small figures/animals, shrubbery, twigs, or railings will later sit; for "
-        "portraits/figures/still-lifes: quiet unmodeled local-colour masses for head, hair, hands, clothing, and "
-        "main background blocks locked inside their exact final silhouettes with zero rendered facial/surface "
-        "details). Carefully leave bare warm toned ground open wherever toned ground remains visible; keep "
-        "genuine thin oil wash texture on linen (`NO flat cartoon/vector cutouts, NO fine details, and NEVER make "
-        "up, add, move, resize, or re-compose any structure — nothing may appear in Stage 2 that would draw or "
-        "paint a wrong thing requiring fixing in later layers`; `reverse_peel_prompt`: \"\")."
+        "- Stage 2 (`thin_wash` or `opaque_block_in`, Full-Canvas Major Shapes & Value Block-In — Preserving Bare "
+        "Ground): Complete, clean, calm, broad/flat block-in of ALL major shapes and light-vs-shadow value planes "
+        "across 100% of the canvas locked strictly to the EXACT pixel coordinates and structural boundaries of the "
+        "finished painting — zero surface brushwork clutter, texture dabs, or fine details (do NOT waste Stage 3 "
+        "on another global block-in; Stage 2 IS the unified major-value block-in across all three spatial areas!). "
+        "Carefully leave bare warm toned ground open wherever toned ground remains visible; keep genuine thin "
+        "oil paint texture on linen (`NO flat cartoon/vector cutouts, NO fine details, and NEVER make up, add, "
+        "move, resize, or re-compose any structure — nothing may appear in Stage 2 that would draw or paint a "
+        "wrong thing requiring fixing in later layers`; `reverse_peel_prompt`: \"\")."
     )
 
     last_idx = target_stages - 1
     if target_stages == 7:
         lines.extend(
             [
-                "- Stage 3 (`thin_wash` or `opaque_block_in`, Major Value Planes & Secondary Structure): Establish "
-                "the big lit-vs-shadow plane divisions and secondary structural forms of THIS exact painting in "
-                "their exact final pixel locations (e.g., for portraits/figures: broad lit vs. shadow face planes, "
-                "brow/cheek/jaw structure, simple hand & clothing folds, broad background blocks; for "
-                "landscapes/waterscapes/streetscapes: major tree/canopy/bank structures, roof slopes/gables, lit "
-                "vs. shaded walls, boundary walls, shrubbery, and recessed openings). Keep brushwork broad and "
-                "edges soft—still free of fine surface details, micro-features, or thin overlapping overlays. "
-                "`reverse_peel_prompt` MUST ONLY subtract the secondary structures and value-plane subdivisions "
-                "added in Stage 3, simplify the exact space left behind by any removed object seamlessly into "
-                "Stage 2's continuous underlying base-colour wash (or bare toned ground), and flatten internal "
-                "subdivisions strictly within remaining Stage 2 pixel boundaries—NEVER making up stuff, adding "
-                "stuff, or changing the structure in any way that means a wrong thing will be drawn or painted "
-                "requiring fixing in later layers.",
-                "- Stage 4 (`opaque_block_in`, Form Modeling & Local Colour Variations): Develop sculpted mid-tone "
-                "transitions, smaller structural sub-forms or midrange objects/craft painted over Stage 3 planes "
-                "(e.g., boats on water, architectural bays/chimneys, or softer cheek/nose/eye-socket/hand modeling "
-                "and collar/shirt fold structure in portraits), and localized colour variations—keeping the EXACT "
-                "same subject identity, pose, and pixel coordinates. `reverse_peel_prompt` MUST ONLY subtract these "
-                "smaller modeled sub-forms, midrange additions, half-tone transitions, and localized colour "
-                "patches, simplifying the space left behind by any removed object seamlessly into Stage 3's "
-                "continuous underlying plane and simplifying remaining forms strictly in place—NEVER making up "
-                "stuff, adding stuff, or altering structure.",
-                "- Stage 5 (`linear_overstroke` or `opaque_block_in`, Crisp Defining Details & Thin Overlays): "
-                "Adapt strictly to THIS painting's actual subject:\n"
-                "  * For portraits, figures, interiors, or still lifes: paint crisp defining details over Stage 4's "
-                "softer modeled forms (crisp eye/eyelid/nostril/mouth definition, fine hair strands, sharp collar/"
-                "cuff seams, distinct prop edges/book spines) WITHOUT ever treating a hand, arm, or integral body "
-                "part as an overlapping object to remove.\n"
-                "  * ONLY for landscapes/waterscapes/streetscapes that genuinely contain thin separate overlapping "
-                "foreground elements (trees, bare winter branches/twigs, wrought-iron railings, lampposts, wires, "
-                "window muntins, rigging) or small crisp top-layer foreground/midground figures or animals painted "
-                "on top of continuous water/grass/road planes: paint those overlays cleanly over Stage 4's "
-                "continuous background planes.\n"
-                "  `reverse_peel_prompt` MUST ONLY subtract those crisp defining details (and, ONLY if genuinely "
-                "painted on top of a continuous background plane in this painting, thin separate overlays or small "
-                "top-layer silhouettes), simplifying the space left behind by each removed element seamlessly "
-                "into Stage 4's continuous underlying plane—NEVER removing integral body parts (hands, limbs, "
-                "head) and NEVER making up, adding, or changing structure.",
-                "- Stage 6 (`impasto_accent` or `linear_overstroke`, Final Highlights, Colour Flashes & Topmost "
-                "Accents — Finished Painting): Final vibrant colour glazes/flashes (e.g., warm rosy cheek/lip "
-                "flushes, bright colour sparks, sunlit accents) and topmost pinpoint impasto light/dark details "
-                "(eye catchlights, specular rim highlights, deepest dark crevices). `reverse_peel_prompt` MUST "
-                "ONLY subtract these final vibrant colour flashes and topmost pinpoint dark/light impasto accents, "
-                "simplifying the tiny spots they occupied into Stage 5's underlying paint while leaving Stage 5's "
-                "structure 100% intact.",
+                f"- Stage 3 (`opaque_block_in`, {a1_label} Form Modeling & Brushwork): Develop painterly form "
+                f"modeling, brushwork texture, and local colour variations in **Area 1 ({a1_label}: {a1_desc}) "
+                "ONLY**, while **Area 2 and Area 3 remain in Stage 2's clean major-value block-in**. The stage "
+                f"`title` MUST name this spatial area (e.g., `Stage 3 · {a1_label}: ...`). `reverse_peel_prompt` "
+                "MUST ONLY subtract the painterly modeling, surface texture strokes, and colour variations added "
+                f"in {a1_label} (simplifying any space left behind by removed small strokes into {a1_label}'s "
+                f"clean underlying value planes) so {a1_label} returns to Stage 2's clean major-value block-in "
+                f"matching {a2_label} and {a3_label}, while keeping {a2_label} and {a3_label} untouched and NEVER "
+                "making up stuff, adding stuff, or changing the structure in any way that means a wrong thing will "
+                "be drawn or painted requiring fixing in later layers.",
+                f"- Stage 4 (`opaque_block_in`, {a2_label} Form Modeling & Brushwork): Develop painterly form "
+                f"modeling, brushwork texture, and local colour variations in **Area 2 ({a2_label}: {a2_desc}) "
+                f"ONLY**, while **{a1_label} stays modeled from Stage 3 and {a3_label} remains in Stage 2's clean "
+                f"major-value block-in**. The stage `title` MUST name {a2_label} (e.g., `Stage 4 · {a2_label}: ...`). "
+                "`reverse_peel_prompt` MUST ONLY subtract the painterly modeling and surface brushwork added in "
+                f"{a2_label} (simplifying the space left behind into Stage 2's clean major-value block-in planes "
+                f"matching {a3_label}), while keeping **{a1_label} 100% untouched with full painterly brushwork "
+                f"intact** and **{a3_label} untouched in clean block-in**—NEVER making up stuff, adding stuff, or "
+                "altering structure.",
+                f"- Stage 5 (`opaque_block_in`, {a3_label} Form Modeling & Brushwork): Develop painterly form "
+                f"modeling, brushwork texture, and local colour variations in **Area 3 ({a3_label}: {a3_desc}) "
+                f"ONLY**, while **{a1_label} and {a2_label} stay modeled** (so all 3 areas across the canvas now "
+                "have full painterly modeling, just before final crisp top-layer details & highlights). The stage "
+                f"`title` MUST name {a3_label} (e.g., `Stage 5 · {a3_label}: ...`). `reverse_peel_prompt` MUST "
+                f"ONLY subtract the painterly modeling and surface brushwork added in {a3_label} (simplifying the "
+                "space left behind into Stage 2's clean major-value block-in planes), while keeping "
+                f"**{a1_label} and {a2_label} 100% untouched with full painterly brushwork intact**—NEVER removing "
+                "integral body parts and NEVER making up, adding, or changing structure.",
+                "- Stage 6 (`linear_overstroke` or `impasto_accent`, Crisp Details, Thin Overlays & Final "
+                "Accents — Finished Painting): Add crisp defining micro-details, thin separate linear overlays "
+                "crossing zones (ONLY if genuinely present in this painting, such as winter twigs, railings, "
+                "lampposts, wires, window muntins, rigging), vibrant colour flashes, and topmost pinpoint impasto "
+                "highlights unifying all three areas. `reverse_peel_prompt` MUST ONLY subtract these crisp "
+                "defining details, thin linear overlays (if present), colour flashes, and topmost pinpoint accents, "
+                "simplifying the tiny spots/strokes left behind into Stage 5's modeled brushwork while leaving all "
+                "3 areas' form modeling and structure 100% intact.",
             ]
         )
     else:
         mid_templates = [
             (
-                "thin_wash",
-                "Major Value Planes & Secondary Structure",
-                "Broad lit-vs-shadow plane divisions and secondary structural forms of this painting in their exact final pixel locations—still free of fine surface details and crisp micro-features.",
-                "ONLY subtract the secondary structures and value-plane subdivisions added in this stage, simplify the exact space left behind by any removed object seamlessly into Stage 2's continuous underlying base-colour wash (or bare toned ground), and flatten internal subdivisions strictly within remaining pixel boundaries—NEVER make up, add, or change structure.",
+                "opaque_block_in",
+                f"{a1_label} Form Modeling & Brushwork",
+                f"Painterly form modeling, brushwork texture, and local colour variations in {a1_label} ({a1_desc}) ONLY—keeping remaining areas in Stage 2's clean major-value block-in.",
+                f"ONLY subtract the painterly modeling and surface brushwork added in {a1_label}, simplify the exact space left behind seamlessly into Stage 2's clean underlying major-value planes, keep remaining areas untouched, and NEVER make up, add, or change structure.",
             ),
             (
                 "opaque_block_in",
-                "Form Modeling & Local Colour Variations",
-                "Sculpted mid-tone transitions, smaller structural sub-forms, and localized warm/cool colour variations—still softer and simpler than finished details.",
-                "ONLY subtract these smaller modeled sub-forms, midrange additions, half-tone transitions, and localized colour variations, simplifying the space left behind by any removed element seamlessly into Stage 3's continuous underlying plane strictly in place—NEVER make up, add, or change structure.",
+                f"{a2_label} Form Modeling & Brushwork",
+                f"Painterly form modeling, brushwork texture, and local colour variations in {a2_label} ({a2_desc}) ONLY—keeping {a1_label} modeled and remaining area in Stage 2's clean block-in.",
+                f"ONLY subtract the painterly modeling and surface brushwork added in {a2_label}, simplifying the space left behind seamlessly into Stage 2's clean underlying planes while keeping {a1_label} 100% untouched with full brushwork intact—NEVER make up, add, or change structure.",
             ),
             (
-                "linear_overstroke",
-                "Crisp Defining Details & Thin Overlays",
-                "Crisp defining feature strokes and (only if genuinely painted on top of continuous background planes in this painting) thin separate linear overlays or small top-layer silhouettes over Stage 4 planes.",
-                "ONLY subtract these crisp fine details (and only genuinely thin separate overlays or small top-layer silhouettes if present), simplifying the space left behind by each removed element seamlessly into Stage 4's underlying plane—NEVER remove integral anatomy and NEVER make up, add, or change structure.",
+                "opaque_block_in",
+                f"{a3_label} Form Modeling & Brushwork",
+                f"Painterly form modeling, brushwork texture, and local colour variations in {a3_label} ({a3_desc}) ONLY—completing painterly modeling across all three areas.",
+                f"ONLY subtract the painterly modeling and surface brushwork added in {a3_label}, simplifying the space left behind seamlessly into Stage 2's clean underlying planes while keeping {a1_label} and {a2_label} 100% untouched with full brushwork intact—NEVER remove integral anatomy and NEVER make up, add, or change structure.",
             ),
         ]
         mid_count = max(0, last_idx - 3)
@@ -851,11 +890,12 @@ def _stage_blueprint_lines(target_stages: int) -> str:
                 f"- Stage {s_idx} (`{tech}`, {heading}): {add_desc} `reverse_peel_prompt`: {peel_desc}"
             )
         lines.append(
-            f"- Stage {last_idx} (`impasto_accent` or `linear_overstroke`, Final Highlights, Colour Flashes & "
-            "Topmost Accents — Finished Painting): Final vibrant colour flashes/glazes and topmost dark/light "
-            "impasto accents. `reverse_peel_prompt`: ONLY subtract those final vibrant colour flashes and topmost "
-            f"pinpoint dark/light impasto accents, simplifying the tiny spots they occupied into Stage {last_idx - 1}'s "
-            f"underlying paint while leaving Stage {last_idx - 1}'s structure 100% intact."
+            f"- Stage {last_idx} (`impasto_accent` or `linear_overstroke`, Crisp Details, Thin Overlays & Final "
+            "Accents — Finished Painting): Final crisp defining details, thin linear overlays (if present), "
+            "vibrant colour flashes/glazes, and topmost dark/light impasto accents. `reverse_peel_prompt`: ONLY "
+            "subtract those crisp details, thin overlays (if present), colour flashes, and topmost pinpoint "
+            f"dark/light accents, simplifying the tiny spots left behind into Stage {last_idx - 1}'s modeled "
+            f"brushwork while leaving Stage {last_idx - 1}'s structure 100% intact."
         )
     return "\n".join(lines)
 
@@ -1481,6 +1521,87 @@ def _clean_str_list(raw: Any, *, max_items: int = 8, max_len: int = 240) -> list
     return out
 
 
+def _default_spatial_scheme_for_genre(genre: str) -> str:
+    if genre in {"portrait", "figure", "still_life", "wildlife"}:
+        return "surroundings_to_focal"
+    if genre == "abstract":
+        return "top_to_bottom"
+    return "back_to_front"
+
+
+def _default_spatial_areas_for_scheme(scheme: str) -> list[dict[str, str]]:
+    defaults: dict[str, list[dict[str, str]]] = {
+        "back_to_front": [
+            {"label": "Background", "zone_elements": "Sky, distant horizon, and farthest background planes"},
+            {"label": "Middle Ground", "zone_elements": "Mid-distance structures, main midground masses, or water/mid-plane"},
+            {"label": "Foreground", "zone_elements": "Nearest ground plane, lower canvas edge, and closest foreground forms"},
+        ],
+        "left_to_right": [
+            {"label": "Left Area", "zone_elements": "Left third of the composition following natural painted shapes"},
+            {"label": "Middle Area", "zone_elements": "Central third of the composition following natural painted shapes"},
+            {"label": "Right Area", "zone_elements": "Right third of the composition following natural painted shapes"},
+        ],
+        "right_to_left": [
+            {"label": "Right Area", "zone_elements": "Right third of the composition following natural painted shapes"},
+            {"label": "Middle Area", "zone_elements": "Central third of the composition following natural painted shapes"},
+            {"label": "Left Area", "zone_elements": "Left third of the composition following natural painted shapes"},
+        ],
+        "top_to_bottom": [
+            {"label": "Upper Area", "zone_elements": "Upper band of the canvas following natural painted shapes"},
+            {"label": "Middle Area", "zone_elements": "Middle band of the canvas following natural painted shapes"},
+            {"label": "Lower Area", "zone_elements": "Lower band of the canvas following natural painted shapes"},
+        ],
+        "surroundings_to_focal": [
+            {"label": "Background & Surroundings", "zone_elements": "Outer background, backdrop, and ambient edges around the subject"},
+            {"label": "Supporting & Outer Forms", "zone_elements": "Clothing, secondary props, torso, or supporting outer masses"},
+            {"label": "Primary Focal Subject", "zone_elements": "Main hero focal area (e.g., face/head/hands or central focal object)"},
+        ],
+    }
+    chosen = defaults.get(scheme, defaults["back_to_front"])
+    return [dict(item) for item in chosen]
+
+
+def _normalize_spatial_areas(raw_areas: Any, scheme: str) -> list[dict[str, str]]:
+    fallbacks = _default_spatial_areas_for_scheme(scheme)
+    parsed: list[dict[str, str]] = []
+    if isinstance(raw_areas, list):
+        for item in raw_areas[:3]:
+            if isinstance(item, dict):
+                label = str(item.get("label") or item.get("name") or "").strip()[:80]
+                zone = str(item.get("zone_elements") or item.get("elements") or item.get("description") or "").strip()[:280]
+                if label or zone:
+                    idx = len(parsed)
+                    parsed.append(
+                        {
+                            "label": label or fallbacks[idx]["label"],
+                            "zone_elements": zone or fallbacks[idx]["zone_elements"],
+                        }
+                    )
+            elif isinstance(item, str):
+                s = item.strip()
+                if not s:
+                    continue
+                idx = len(parsed)
+                if ":" in s:
+                    lbl, desc = s.split(":", 1)
+                    parsed.append(
+                        {
+                            "label": lbl.strip()[:80] or fallbacks[idx]["label"],
+                            "zone_elements": desc.strip()[:280] or fallbacks[idx]["zone_elements"],
+                        }
+                    )
+                else:
+                    parsed.append(
+                        {
+                            "label": fallbacks[idx]["label"],
+                            "zone_elements": s[:280],
+                        }
+                    )
+    while len(parsed) < 3:
+        parsed.append(dict(fallbacks[len(parsed)]))
+    return parsed[:3]
+
+
 def normalize_strategy_brief(raw: dict[str, Any]) -> dict[str, Any]:
     """Normalize and sanitize a Phase 0 visual strategy brief JSON payload."""
     if not isinstance(raw, dict):
@@ -1492,16 +1613,27 @@ def normalize_strategy_brief(raw: dict[str, Any]) -> dict[str, Any]:
             genre = g
             break
 
+    raw_scheme = str(raw.get("spatial_scheme") or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if raw_scheme in VALID_SPATIAL_SCHEMES:
+        spatial_scheme = raw_scheme
+    else:
+        spatial_scheme = _default_spatial_scheme_for_genre(genre)
+    spatial_scheme_rationale = str(raw.get("spatial_scheme_rationale") or "").strip()[:350]
+    spatial_areas = _normalize_spatial_areas(raw.get("spatial_areas"), spatial_scheme)
+
     raw_rules = raw.get("stage_strategy_rules") if isinstance(raw.get("stage_strategy_rules"), dict) else {}
     stage_rules = {
         "stage_2_blockin": str(raw_rules.get("stage_2_blockin") or "").strip()[:500],
-        "stage_3_planes": str(raw_rules.get("stage_3_planes") or "").strip()[:500],
-        "stage_4_modeling": str(raw_rules.get("stage_4_modeling") or "").strip()[:500],
-        "stage_5_details": str(raw_rules.get("stage_5_details") or "").strip()[:500],
+        "stage_3_planes": str(raw_rules.get("stage_3_planes") or raw_rules.get("stage_3_area_1") or "").strip()[:500],
+        "stage_4_modeling": str(raw_rules.get("stage_4_modeling") or raw_rules.get("stage_4_area_2") or "").strip()[:500],
+        "stage_5_details": str(raw_rules.get("stage_5_details") or raw_rules.get("stage_5_area_3") or "").strip()[:500],
         "stage_6_accents": str(raw_rules.get("stage_6_accents") or "").strip()[:500],
     }
     return {
         "genre": genre,
+        "spatial_scheme": spatial_scheme,
+        "spatial_scheme_rationale": spatial_scheme_rationale,
+        "spatial_areas": spatial_areas,
         "subject_summary": str(raw.get("subject_summary") or "").strip()[:500],
         "painting_style": str(raw.get("painting_style") or "").strip()[:300],
         "integral_elements_keep_intact": _clean_str_list(raw.get("integral_elements_keep_intact")),
@@ -1516,22 +1648,31 @@ def _format_brief_for_planner(brief: dict[str, Any] | None) -> str:
     if not isinstance(brief, dict) or not brief:
         return ""
     norm = normalize_strategy_brief(brief)
+    scheme = norm["spatial_scheme"]
+    scheme_lbl = SPATIAL_SCHEME_LABELS.get(scheme, scheme)
+    a1, a2, a3 = norm["spatial_areas"]
+    area_lines = (
+        f"  - Stage 3 (Area 1 — {a1['label']}): {a1['zone_elements']}\n"
+        f"  - Stage 4 (Area 2 — {a2['label']}): {a2['zone_elements']}\n"
+        f"  - Stage 5 (Area 3 — {a3['label']}): {a3['zone_elements']}"
+    )
+    rationale_part = f" ({norm['spatial_scheme_rationale']})" if norm["spatial_scheme_rationale"] else ""
     keep_lines = "\n".join(f"  - {x}" for x in norm["integral_elements_keep_intact"]) or "  - Keep main subject layout and anatomy intact."
     overlay_lines = (
         "\n".join(f"  - {x}" for x in norm["true_thin_overlays"])
         if norm["true_thin_overlays"]
-        else "  - NONE (this painting has NO separate thin linear overlays to delete — use Stage 5 strictly for crisp defining surface details, NEVER amputate hands/limbs/props)."
+        else "  - NONE (this painting has NO separate thin linear overlays to delete — use Stage 6 strictly for crisp defining surface details and highlights, NEVER amputate hands/limbs/props)."
     )
     forbid_lines = "\n".join(f"  - {x}" for x in norm["peel_do_not_invent"]) or "  - Never invent new features or texture."
     sr = norm["stage_strategy_rules"]
     rule_lines = "\n".join(
         f"  - {k}: {v}"
         for k, v in (
-            ("Stage 2 (Block-In)", sr["stage_2_blockin"]),
-            ("Stage 3 (Major Planes)", sr["stage_3_planes"]),
-            ("Stage 4 (Modeling)", sr["stage_4_modeling"]),
-            ("Stage 5 (Details / Overlays)", sr["stage_5_details"]),
-            ("Stage 6 (Final Accents)", sr["stage_6_accents"]),
+            ("Stage 2 (Full-Canvas Major Shapes & Value Block-In)", sr["stage_2_blockin"]),
+            (f"Stage 3 (Area 1 — {a1['label']})", sr["stage_3_planes"]),
+            (f"Stage 4 (Area 2 — {a2['label']})", sr["stage_4_modeling"]),
+            (f"Stage 5 (Area 3 — {a3['label']})", sr["stage_5_details"]),
+            ("Stage 6 (Crisp Details, Thin Overlays & Final Accents)", sr["stage_6_accents"]),
         )
         if v
     )
@@ -1542,17 +1683,24 @@ def _format_brief_for_planner(brief: dict[str, Any] | None) -> str:
         "underlying plane. NEVER make up stuff, add stuff, or move/resize/change the structure in any way that "
         "means a wrong thing will be drawn or painted that requires fixing in later layers!\n"
         f"- Detected Genre: {norm['genre']}\n"
+        f"- Spatial Build-Up Scheme ({scheme}): {scheme_lbl}{rationale_part}\n"
+        f"- SPATIAL AREAS FOR STAGES 3, 4, 5 (PARTITION 100% OF CANVAS):\n{area_lines}\n"
         f"- Observed Subject: {norm['subject_summary']}\n"
         f"- Painting Style: {norm['painting_style']}\n"
         f"- Bare Ground Strategy: {norm['bare_ground_strategy']}\n"
         f"- INTEGRAL ELEMENTS THAT MUST STAY INTACT ACROSS STAGES 2..6:\n{keep_lines}\n"
-        f"- TRUE THIN SEPARATE OVERLAYS (ONLY remove these on Stage 5 if listed):\n{overlay_lines}\n"
+        f"- TRUE THIN SEPARATE OVERLAYS (ONLY remove these on Stage 6 if listed):\n{overlay_lines}\n"
         f"- ANTI-HALLUCINATION GUARDRAILS (NEVER VIOLATE):\n{forbid_lines}\n"
         + (f"- TAILORED STAGE-BY-STAGE STRATEGY:\n{rule_lines}\n\n" if rule_lines else "\n")
     )
 
 
-def _format_brief_for_peel(brief: dict[str, Any] | None, target_stage_index: int | None) -> str:
+def _format_brief_for_peel(
+    brief: dict[str, Any] | None,
+    target_stage_index: int | None,
+    *,
+    total_stages: int | None = None,
+) -> str:
     if not isinstance(brief, dict) or not brief:
         return ""
     norm = normalize_strategy_brief(brief)
@@ -1577,10 +1725,10 @@ def _format_brief_for_peel(brief: dict[str, Any] | None, target_stage_index: int
 
     sr = norm["stage_strategy_rules"]
     stage_rule_map = {
-        2: sr.get("stage_2_blockin"),
-        3: sr.get("stage_3_planes"),
-        4: sr.get("stage_4_modeling"),
-        5: sr.get("stage_5_details"),
+        2: sr.get("stage_3_planes") or sr.get("stage_2_blockin"),
+        3: sr.get("stage_4_modeling"),
+        4: sr.get("stage_5_details"),
+        5: sr.get("stage_6_accents") or sr.get("stage_5_details"),
     }
     target_goal = stage_rule_map.get(target_stage_index) if target_stage_index is not None else None
     if target_goal:
@@ -1590,7 +1738,57 @@ def _format_brief_for_peel(brief: dict[str, Any] | None, target_stage_index: int
             f"image and NEVER make up, add, move, or re-compose shapes): {target_goal}"
         )
 
-    if target_stage_index == 4:
+    is_7plus = total_stages is None or total_stages >= 7
+    if is_7plus and target_stage_index in (2, 3, 4):
+        a1, a2, a3 = norm["spatial_areas"]
+        scheme_lbl = SPATIAL_SCHEME_LABELS.get(norm["spatial_scheme"], norm["spatial_scheme"])
+        lines.append(f"- REGIONAL ISOLATION LOCK (Scheme: {scheme_lbl}):")
+        if target_stage_index == 4:
+            lines.append(
+                f"  * ACTIVE REGION TO SIMPLIFY TO CLEAN MAJOR-VALUE BLOCK-IN (EDIT ONLY THIS AREA): "
+                f"Area 3 ({a3['label']}) — {a3['zone_elements']}. Strip surface texture strokes, local "
+                "brushwork dabs, and fine modulations in THIS area ONLY down to clean, calm, broad/flat major "
+                "value & base-colour block-in planes."
+            )
+            lines.append(
+                "  * FROZEN REGIONS — KEEP 100% PIXEL-IDENTICAL WITH FULL PAINTERLY BRUSHWORK INTACT "
+                f"(DO NOT SIMPLIFY OR BLUR): Area 1 ({a1['label']}: {a1['zone_elements']}) AND "
+                f"Area 2 ({a2['label']}: {a2['zone_elements']})."
+            )
+        elif target_stage_index == 3:
+            lines.append(
+                f"  * ACTIVE REGION TO SIMPLIFY TO CLEAN MAJOR-VALUE BLOCK-IN (EDIT ONLY THIS AREA): "
+                f"Area 2 ({a2['label']}) — {a2['zone_elements']}. Simplify ONLY this area down to clean, calm, "
+                "broad/flat major value & base-colour block-in planes matching the clean block-in simplicity "
+                "already visible in Area 3."
+            )
+            lines.append(
+                "  * FROZEN MODELED REGION — KEEP 100% PIXEL-IDENTICAL WITH FULL PAINTERLY BRUSHWORK INTACT: "
+                f"Area 1 ({a1['label']}: {a1['zone_elements']})."
+            )
+            lines.append(
+                "  * FROZEN BLOCKED-IN REGION — KEEP UNTOUCHED IN CLEAN BLOCK-IN: "
+                f"Area 3 ({a3['label']}: {a3['zone_elements']})."
+            )
+        elif target_stage_index == 2:
+            lines.append(
+                f"  * ACTIVE REGION TO SIMPLIFY TO CLEAN MAJOR-VALUE BLOCK-IN (EDIT ONLY THIS AREA): "
+                f"Area 1 ({a1['label']}) — {a1['zone_elements']}. Simplify ONLY this final modeled area down to "
+                "clean, calm, broad/flat major value & base-colour block-in planes matching Areas 2 and 3 so the "
+                "entire canvas is now a unified Full-Canvas Major Shapes & Value Block-In."
+            )
+            lines.append(
+                "  * FROZEN BLOCKED-IN REGIONS — KEEP UNTOUCHED IN CLEAN BLOCK-IN: "
+                f"Area 2 ({a2['label']}: {a2['zone_elements']}) AND "
+                f"Area 3 ({a3['label']}: {a3['zone_elements']})."
+            )
+
+    is_overlay_step = (
+        (target_stage_index == 5)
+        if is_7plus
+        else (total_stages is not None and total_stages >= 5 and target_stage_index == total_stages - 2)
+    )
+    if is_overlay_step:
         if norm["true_thin_overlays"]:
             lines.append("- TRUE THIN OVERLAYS TO REMOVE ON THIS STEP (reconstruct continuous background behind them):")
             lines.extend(f"  * {x}" for x in norm["true_thin_overlays"])
@@ -1598,10 +1796,10 @@ def _format_brief_for_peel(brief: dict[str, Any] | None, target_stage_index: int
             lines.append(
                 "- NO SEPARATE OVERLAPPING OBJECTS TO DELETE: This painting has NO thin foreground overlays to erase. "
                 "Do NOT remove any hand, limb, facial part, or core structural mass — ONLY subtract crisp fine "
-                "surface details/strokes explicitly named in SURGICAL LAYER REMOVAL INSTRUCTION and simplify "
-                "their vacated spots into Stage 4's simpler underlying oil planes."
+                "surface details/strokes and highlights explicitly named in SURGICAL LAYER REMOVAL INSTRUCTION "
+                "and simplify their vacated spots into the underlying modeled oil brushwork."
             )
-    if norm["bare_ground_strategy"] and (target_stage_index is None or target_stage_index <= 3):
+    if norm["bare_ground_strategy"] and (target_stage_index is None or target_stage_index <= 4):
         lines.append(f"- Bare Ground Rule: {norm['bare_ground_strategy']}")
 
     return "\n".join(lines) + "\n\n"
@@ -1634,9 +1832,10 @@ def analyze_painting_brief_vlm(
 
     prompt = (
         "You are a master oil painting instructor inspecting a finished painting BEFORE planning a "
-        "7-stage step-by-step painting breakdown (Stage 0 ground -> Stage 1 outlines -> Stage 2 loose "
-        "base-colour block-in -> Stage 3 major light/shadow planes -> Stage 4 form modeling -> "
-        "Stage 5 crisp details / thin overlays -> Stage 6 final colour flashes & impasto highlights).\n\n"
+        "7-stage step-by-step painting breakdown (Stage 0 toned ground -> Stage 1 outlines & placement wash -> "
+        "Stage 2 full-canvas clean major shapes & value block-in -> Stage 3 Area 1 form & brushwork -> "
+        "Stage 4 Area 2 form & brushwork -> Stage 5 Area 3 form & brushwork -> Stage 6 crisp details, thin "
+        "overlays & final accents).\n\n"
         "NON-NEGOTIABLE SUBTRACTIVE & STRUCTURAL LOCK RULE:\n"
         "At EACH stage going backwards (6 -> 5 -> 4 -> 3 -> 2), the image edit MUST ONLY subtract stuff "
         "(strokes, details, or foreground objects painted on top in later stages) AND THEN simplify the space "
@@ -1651,26 +1850,52 @@ def analyze_painting_brief_vlm(
         "KEY VISUAL QUESTIONS TO ANSWER HONESTLY:\n"
         "1. `genre`: One of `portrait`, `figure`, `interior`, `still_life`, `landscape`, `streetscape`, "
         "`seascape`, `wildlife`, `abstract`.\n"
-        "2. `subject_summary`: 1-2 factual sentences naming what is actually depicted (for a portrait/figure: "
+        "2. `spatial_scheme`: Choose the BEST 3-area build-up partition for THIS specific composition (so Stages "
+        "3, 4, and 5 each finish one manageable area instead of modeling the whole canvas at once):\n"
+        "   - `back_to_front`: Background -> Middle Ground -> Foreground (best for landscapes, river/sea views, "
+        "streetscapes, deep interiors).\n"
+        "   - `left_to_right` or `right_to_left`: Left/Middle/Right (best for wide lateral, panoramic, or "
+        "tabletop compositions at similar depth).\n"
+        "   - `top_to_bottom`: Upper -> Middle -> Lower (best for stacked graphic bands or vertical scenes).\n"
+        "   - `surroundings_to_focal`: Background Surroundings -> Supporting/Outer Subject -> Primary Focal Area "
+        "(best for portraits, single figures, wildlife close-ups, or centered still lifes so faces/hero objects "
+        "are never cut in half).\n"
+        "3. `spatial_scheme_rationale`: 1 short sentence explaining why this partition fits THIS painting.\n"
+        "4. `spatial_areas`: EXACTLY 3 mutually exclusive spatial zones following natural painted form boundaries "
+        "that together cover 100% of the canvas, ordered in forward build-up sequence (index 0 = Stage 3 Area 1, "
+        "index 1 = Stage 4 Area 2, index 2 = Stage 5 Area 3). Each item has `label` (short name like "
+        "`Background`, `Middle Ground`, `Foreground`, `Left Area`, or `Primary Focal Subject`) and `zone_elements` "
+        "(exact painted objects/planes in that zone).\n"
+        "5. `subject_summary`: 1-2 factual sentences naming what is actually depicted (for a portrait/figure: "
         "explicitly note pose, hand placement, expression, and whether the face is clean-shaven or bearded).\n"
-        "3. `painting_style`: Brief description of the brushwork and oil technique observed.\n"
-        "4. `integral_elements_keep_intact`: 3-6 core subject/structural elements that MUST stay pixel-locked "
+        "6. `painting_style`: Brief description of the brushwork and oil technique observed.\n"
+        "7. `integral_elements_keep_intact`: 3-6 core subject/structural elements that MUST stay pixel-locked "
         "and intact across Stages 2..6 (for portraits/figures: head, facial likeness, clean-shaven/bearded state, "
         "expression, hands resting on cheek/lap, arms, clothing silhouette, major background masses; for "
         "landscapes/waterscapes/streetscapes/still-lifes: exact horizon line, riverbanks/water channels/walls, "
         "primary foundational structural boundaries, and outer canvas/easel border if photographed on an easel).\n"
-        "5. `true_thin_overlays`: ONLY list genuinely separate thin linear foreground elements painted ON TOP "
+        "8. `true_thin_overlays`: ONLY list genuinely separate thin linear foreground elements painted ON TOP "
         "of a continuous background plane (e.g., bare winter twigs/branches crossing sky/walls, wrought-iron "
         "railings, lampposts, overhead wires, window muntins, boat rigging). CRITICAL: For portraits, figures, "
         "interiors, or still lifes without thin linear overlays crossing a background, return an EMPTY array "
         "`[]`! NEVER list a person's hand, fingers, arm, head, collar, or main furniture as an overlay.\n"
-        "6. `bare_ground_strategy`: Note whether bare toned canvas/linen shows through and where to keep it open.\n"
-        "7. `stage_strategy_rules`: Write one crisp, painting-specific **in-place subtractive boundary** for each "
-        "of `stage_2_blockin`, `stage_3_planes`, `stage_4_modeling`, `stage_5_details`, `stage_6_accents` — naming "
-        "strictly what is subtracted on that step and how the vacated space left behind by any removed object is "
-        "simplified into the continuous underlying plane while keeping all remaining structures pixel-locked at "
-        "their exact coordinates (NEVER describe `stage_2_blockin` as a re-composed or abstract big-brush scene).\n"
-        "8. `peel_do_not_invent`: 3-6 specific anti-hallucination rules tailored to THIS image's risks "
+        "9. `bare_ground_strategy`: Note whether bare toned canvas/linen shows through and where to keep it open.\n"
+        "10. `stage_strategy_rules`: Write one crisp, painting-specific **in-place subtractive boundary** for "
+        "each of `stage_2_blockin`, `stage_3_planes`, `stage_4_modeling`, `stage_5_details`, `stage_6_accents`:\n"
+        "    - `stage_2_blockin`: Full-canvas clean major shapes & light/shadow value block-in across all 3 areas "
+        "(clean flat/broad value planes pixel-locked to final geometry, zero surface brushwork clutter, preserving "
+        "bare ground; NEVER describe it as a re-composed or abstract big-brush scene).\n"
+        "    - `stage_3_planes`: Simplify ONLY Area 1 down to Stage 2's clean block-in while Areas 2 & 3 stay in "
+        "clean block-in (forward: paint Area 1 modeling & brushwork).\n"
+        "    - `stage_4_modeling`: Simplify ONLY Area 2 down to Stage 2's clean block-in while keeping Area 1 "
+        "100% untouched with full brushwork and Area 3 in clean block-in (forward: paint Area 2 modeling & "
+        "brushwork).\n"
+        "    - `stage_5_details`: Simplify ONLY Area 3 down to Stage 2's clean block-in while keeping Areas 1 & 2 "
+        "100% untouched with full brushwork (forward: paint Area 3 modeling & brushwork).\n"
+        "    - `stage_6_accents`: Subtract ONLY final crisp defining details, cross-area thin overlays (if any), "
+        "colour flashes, and pinpoint impasto highlights across the painting while keeping all 3 areas' painterly "
+        "modeling intact.\n"
+        "11. `peel_do_not_invent`: 3-6 specific anti-hallucination rules tailored to THIS image's risks "
         "(e.g. for landscapes/scenes: 'Do NOT invent, relocate, or resize any tree trunk, branch, animal, boat, "
         "figure, or building', 'When removing foreground objects (boats, figures, animals, trunks), fill ONLY "
         "the space they occupied with the continuous surrounding water/grass/sky — NEVER invent replacement "
@@ -1680,7 +1905,14 @@ def analyze_painting_brief_vlm(
         "identity or expression', 'Do NOT sharpen background books or fabric folds').\n\n"
         "Return strict JSON matching this exact structure:\n"
         "{\n"
-        '  "genre": "portrait",\n'
+        '  "genre": "landscape",\n'
+        '  "spatial_scheme": "back_to_front",\n'
+        '  "spatial_scheme_rationale": "...",\n'
+        '  "spatial_areas": [\n'
+        '    { "label": "Background", "zone_elements": "..." },\n'
+        '    { "label": "Middle Ground", "zone_elements": "..." },\n'
+        '    { "label": "Foreground", "zone_elements": "..." }\n'
+        '  ],\n'
         '  "subject_summary": "...",\n'
         '  "painting_style": "...",\n'
         '  "integral_elements_keep_intact": ["..."],\n'
@@ -1844,7 +2076,7 @@ def analyze_painting_layers_vlm(
     jpeg_bytes = _encode_rgb_to_jpeg_bytes(artwork_rgb, quality=88, max_dim=1280)
     b64_img = base64.b64encode(jpeg_bytes).decode("ascii")
 
-    blueprint_lines = _stage_blueprint_lines(target_stages)
+    blueprint_lines = _stage_blueprint_lines(target_stages, strategy_brief=active_brief)
     brief_block = _format_brief_for_planner(active_brief)
     prompt = (
         "You are a master oil painter and painting instructor analyzing a finished painting to teach "
@@ -1864,36 +2096,38 @@ def analyze_painting_layers_vlm(
         "strictly inside a kept mass's exact pixel outline). NEVER make up stuff, NEVER add stuff, and NEVER "
         "move, resize, relocate, or change the structure in any way that means a wrong thing will be drawn "
         "(in Stage 1) or painted (in Stages 2..5) that will require fixing in later layers.\n"
+        "- CONSOLIDATED STAGE 2 + REGIONAL 3-AREA BUILD-UP (STAGES 3, 4, 5): Stage 2 is ALREADY the complete, "
+        "clean Major Shapes & Value Block-In across the entire canvas — do NOT waste Stage 3 on another global "
+        "block-in! Never model the whole canvas in one jump across Stage 4: partition the canvas across Stages 3, "
+        "4, and 5 following the 3 spatial areas from the brief (`Background -> Middle Ground -> Foreground`, "
+        "`Left -> Middle -> Right`, `Right -> Middle -> Left`, `Top -> Middle -> Bottom`, or `Background "
+        "Surroundings -> Supporting Area -> Primary Focal Area`). Name each stage title after its specific "
+        "spatial area and write its `reverse_peel_prompt` to simplify **ONLY that stage's area** back to Stage "
+        "2's clean major-value block-in while freezing the other two areas!\n"
         "- Tailor EVERY stage title, note, and `reverse_peel_prompt` strictly to the ACTUAL genre and contents "
         "of THIS painting (portrait/figure, interior, still life, landscape, or architectural streetscape). "
         "NEVER mention buildings, roofs, trees, railings, or objects that are not in this painting.\n"
-        "- Progress cleanly from broad big-brush masses to refined finish: "
-        "ground & big-shape outlines → broad base-colour block-in → major value planes & secondary structure → "
-        "form modeling & local colour variations → crisp defining details (and thin linear overlays if present) → "
-        "final highlights, colour flashes & topmost accents.\n"
         "- Leave bare warm toned linen ground (`ground.hex`) open wherever bare ground remains visible throughout "
         "the finished painting.\n"
         "- PORTRAIT / FIGURE / STILL-LIFE RULE: In portraits, figures, and interiors, integral anatomy and main "
         "subjects (head, face, hands, arms, torso, furniture) are ALL blocked in together from Stage 2 onward. "
         "NEVER ask to remove a hand, arm, ear, or main body part to reconstruct unseen face/body behind it! "
-        "Instead, each earlier stage simply strips off finer rendering and softens/broadens the brushwork.\n"
-        "- LANDSCAPE / STREETSCAPE DE-OCCLUSION RULE: ONLY when this painting genuinely has separate top-layer "
-        "elements painted over continuous background zones across Stages 3–5 (thin twigs, branches, railings, "
-        "lampposts, wires, window muntins, rigging in Stage 5; and separate top-layer objects or secondary "
-        "foreground structures such as boats/figures on water, small grazing animals on grass, foreground tree "
-        "trunks/foliage crossing sky/water/walls, or recessed windows in Stages 3–5), paint those background "
-        "planes continuously behind them. When subtracted on a peel step, simplify ONLY the space left behind by "
-        "the removed object into the continuous sky, water, grass, wall, road, or bare ground plane underneath, "
-        "and NEVER replace removed elements with invented or relocated shapes elsewhere.\n"
+        "Instead, each regional stage simply strips off painterly surface brushwork and modeling inside its own "
+        "assigned area.\n"
+        "- LANDSCAPE / STREETSCAPE DE-OCCLUSION RULE: ONLY when this painting genuinely has thin separate "
+        "overlapping linear elements painted over continuous background planes (winter twigs, branches, railings, "
+        "lampposts, wires, window muntins, rigging), remove those cross-area thin overlays cleanly in Stage 6's "
+        "peel. When subtracted, simplify ONLY the space left behind by the removed object into the continuous "
+        "underlying plane, and NEVER replace removed elements with invented or relocated shapes elsewhere.\n"
         "- Indicate genuine drying breaks (`wet_on_wet`, `tacky_lean`, or `let_dry`). Crisp over-strokes and "
         "bright final accents often follow a `let_dry` break.\n"
         "- Recommend `line_drawing_aid.recommended = true` on Stage 1 and precision/structural stages.\n"
-        f"- For `reverse_peel_prompt` on stages 3..{target_stages - 1}: explicitly state (1) what specific "
-        "elements/strokes to subtract, (2) how to simplify the space left behind by any removed object into the "
-        "surrounding continuous underlying plane, and (3) that all remaining structural geometry MUST stay "
-        "pixel-locked in place with zero invented, added, moved, or resized shapes (never write vague generative "
-        "instructions like 'repaint into loose big-brush blocks'). Preserve subject identity, pose, and bare "
-        "toned ground.\n"
+        f"- For `reverse_peel_prompt` on stages 3..{target_stages - 1}: explicitly state (1) WHICH spatial area "
+        "(for Stages 3, 4, 5) or crisp top-layer details/overlays (for Stage 6) to subtract, (2) how to simplify "
+        "the space left behind into Stage 2's clean major-value block-in planes (or Stage 5's modeled brushwork), "
+        "(3) WHICH other areas MUST stay 100% frozen/untouched, and (4) that all remaining structural geometry "
+        "MUST stay pixel-locked in place with zero invented, added, moved, or resized shapes. Preserve subject "
+        "identity, pose, and bare toned ground.\n"
         "- Stages 0, 1, and 2 must have empty `reverse_peel_prompt`.\n\n"
         "Return strict JSON matching this structure:\n"
         "{\n"
@@ -2093,15 +2327,14 @@ def peel_painting_stage_vlm(
 
     if target_stage_index == 2:
         stage_depth_rule = (
-            "STAGE DEPTH RULE (Stage 2 — Basic Structural Blocks of Base Colour, Preserving Bare Ground):\n"
-            "- Follow SURGICAL LAYER REMOVAL INSTRUCTION to ONLY subtract remaining secondary objects, foreground "
-            "overlays, and internal value subdivisions from the input image, and simplify ONLY the space left "
-            "behind by each removed object by continuing the surrounding underlying base-colour wash (sky, water, "
-            "grass, wall, or ground) smoothly across that vacated footprint.\n"
-            "- For every foundational zone or mass that remains in Stage 2, strip ONLY internal details and "
-            "subdivisions into a simple, soft-edged oil base-colour wash strictly inside its EXACT existing pixel "
-            "boundaries and silhouette from the input image (eyes, folds, and secondary details reduced to simple "
-            "quiet paint masses).\n"
+            "STAGE DEPTH RULE (Stage 2 — Full-Canvas Major Shapes & Value Block-In, Peel Area 1 to Block-In, "
+            "Preserving Bare Ground):\n"
+            "- Follow SURGICAL LAYER REMOVAL INSTRUCTION to ONLY subtract the painterly surface brushwork, texture "
+            "strokes, and fine modulations inside Area 1, and simplify ONLY the space left behind by removed "
+            "strokes/elements into clean, calm, broad/flat major value & base-colour block-in planes matching "
+            "Areas 2 and 3 (so the entire canvas is a unified clean Major Shapes & Value Block-In).\n"
+            "- Keep Areas 2 and 3 untouched in their clean major-value block-in, and keep every remaining shape "
+            "strictly inside its EXACT existing pixel boundaries and silhouette from the input image.\n"
             "- CRITICAL STAGE 2 STRUCTURAL LOCK: Stage 1's line drawing is traced directly from Stage 2. NEVER "
             "re-compose or redesign the scene, NEVER move, shift, or resize any boundary, and NEVER make up, add, "
             "or relocate any tree trunk, branch, animal, figure, boat, building, or shape so that nothing wrong is "
@@ -2111,29 +2344,29 @@ def peel_painting_stage_vlm(
         )
     elif target_stage_index == 3:
         stage_depth_rule = (
-            "STAGE DEPTH RULE (Stage 3 — Major Value Planes & Secondary Structure):\n"
-            "- Follow SURGICAL LAYER REMOVAL INSTRUCTION to ONLY subtract smaller modeled sub-forms, localized "
-            "colour variations, and fine transitions, and simplify ONLY the space left behind by any removed "
-            "element seamlessly into the continuous underlying plane. Merge remaining internal subdivisions "
-            "strictly inside their exact pixel boundaries into broader, flatter 2–3 value light-and-shadow "
-            "planes with softer lost edges.\n"
-            "- Keep all remaining structures pixel-locked with the exact same subject layout, likeness, pose, "
-            f"and every bare {ground_hex} toned-ground area. NEVER make up stuff, add stuff, move boundaries, or "
-            "change the structure in any way that means a wrong thing will be painted requiring fixing in later "
-            "layers. NEVER add sharper texture, facial hair/stubble, wrinkles, or new details.\n\n"
+            "STAGE DEPTH RULE (Stage 3 — Regional Peel: Simplify ONLY Area 2 to Major-Value Block-In, Keep Area 1 "
+            "Modeled):\n"
+            "- Follow SURGICAL LAYER REMOVAL INSTRUCTION to ONLY subtract painterly surface brushwork, texture "
+            "strokes, and half-tone modulations inside **Area 2**, and simplify ONLY the space left behind into "
+            "clean, calm, broad/flat Stage 2 major value & base-colour block-in planes matching Area 3.\n"
+            "- Keep **Area 1 100% untouched** with all its rich painterly modeling and brushwork intact, and keep "
+            "**Area 3** untouched in its clean block-in. Keep all structures pixel-locked with the exact same "
+            f"subject layout, likeness, pose, and every bare {ground_hex} toned-ground area. NEVER make up stuff, "
+            "add stuff, move boundaries, or change the structure in any way that means a wrong thing will be "
+            "painted requiring fixing in later layers. NEVER add sharper texture, facial hair/stubble, wrinkles, "
+            "or new details.\n\n"
         )
     elif target_stage_index == 4:
         stage_depth_rule = (
-            "STAGE DEPTH RULE (Stage 4 — Modeled Forms, Stripping Fine Details & Thin Overlays):\n"
-            "- Follow SURGICAL LAYER REMOVAL INSTRUCTION to ONLY subtract crisp fine surface details (sharp "
-            "creases, fine strands, micro-edges, crisp texture marks) and—ONLY if explicitly named in SURGICAL "
-            "LAYER REMOVAL INSTRUCTION for this painting—genuinely thin separate overlapping foreground elements "
-            "(such as branches/twigs, railings, lampposts, wires, window muntins, or small top-layer silhouettes), "
-            "simplifying ONLY the space left behind by each removed element seamlessly into the continuous "
-            "underlying background plane.\n"
-            "- Leave all remaining modeled oil forms pixel-locked underneath. NEVER make up stuff, add stuff, "
-            "or change the structure, NEVER invent new details (such as stubble, extra wrinkles, or altered "
-            "facial features), and NEVER amputate integral anatomy (such as hands, arms, or head).\n\n"
+            "STAGE DEPTH RULE (Stage 4 — Regional Peel: Simplify ONLY Area 3 to Major-Value Block-In, Keep Areas "
+            "1 & 2 Modeled):\n"
+            "- Follow SURGICAL LAYER REMOVAL INSTRUCTION to ONLY subtract painterly surface brushwork, texture dabs, "
+            "and half-tone modulations inside **Area 3**, and simplify ONLY the space left behind into clean, calm, "
+            "broad/flat Stage 2 major value & base-colour block-in planes.\n"
+            "- Keep **Area 1 and Area 2 100% untouched** with all their rich painterly modeling and brushwork "
+            "intact. Leave all remaining oil forms pixel-locked underneath. NEVER make up stuff, add stuff, or "
+            "change the structure, NEVER invent new details (such as stubble, extra wrinkles, or altered facial "
+            "features), and NEVER amputate integral anatomy (such as hands, arms, or head).\n\n"
         )
     elif target_stage_index is not None and target_stage_index >= 5:
         step_label = (
@@ -2142,12 +2375,16 @@ def peel_painting_stage_vlm(
             else f"Stage {target_stage_index}"
         )
         stage_depth_rule = (
-            f"STAGE DEPTH RULE ({step_label} — Peel Flashes of Colour & Topmost Dark/Light Accents):\n"
-            "- Follow SURGICAL LAYER REMOVAL INSTRUCTION to ONLY subtract the final high-chroma flashes/glazes "
-            "of colour and topmost pinpoint dark/light impasto accents (highlights, specular catchlights, crispest "
-            "dark touches), simplifying ONLY the tiny spots left behind into the underlying paint.\n"
-            "- Keep all underlying forms, subject likeness, pose, and structure completely intact and pixel-locked "
-            "without making up, adding, re-rendering, or altering them.\n\n"
+            f"STAGE DEPTH RULE ({step_label} — Peel Final Crisp Details, Thin Overlays & Topmost Dark/Light "
+            "Accents):\n"
+            "- Follow SURGICAL LAYER REMOVAL INSTRUCTION to ONLY subtract final high-chroma colour flashes/glazes, "
+            "topmost pinpoint dark/light impasto accents (highlights, specular catchlights, crispest dark touches), "
+            "crisp defining micro-details, and—ONLY if explicitly named in SURGICAL LAYER REMOVAL INSTRUCTION for "
+            "this painting—genuinely thin separate overlapping linear elements (such as twigs/branches, railings, "
+            "lampposts, wires, window muntins, or rigging), simplifying ONLY the tiny spots/strokes left behind "
+            "into the underlying modeled oil brushwork.\n"
+            "- Keep all 3 spatial areas' painterly modeling, subject likeness, pose, and structure completely "
+            "intact and pixel-locked without making up, adding, re-rendering, or altering them.\n\n"
         )
     else:
         stage_depth_rule = (
@@ -2158,7 +2395,7 @@ def peel_painting_stage_vlm(
             "stuff, or change the structure in any way that requires fixing in later layers.\n\n"
         )
 
-    brief_peel_block = _format_brief_for_peel(strategy_brief, target_stage_index)
+    brief_peel_block = _format_brief_for_peel(strategy_brief, target_stage_index, total_stages=total_stages)
     full_prompt = (
         "You are performing a STRICTLY LOCALIZED, IN-PLACE SUBTRACTIVE edit on this real oil painting to step "
         "it BACKWARDS by one studio painting stage. You are NOT re-imagining, re-composing, or generating a "
@@ -2242,7 +2479,7 @@ def peel_painting_stage_vlm(
     with timed_step("ecc_align", cv_metric=True, server_timing_key="cv", timings_out=timings):
         aligned, align_meta = align_stage_to_reference(unpadded, source_stage_rgb, allow_affine=False)
 
-    if target_stage_index is not None and target_stage_index <= 3:
+    if target_stage_index is not None and target_stage_index <= 4:
         with timed_step("ground_lock", cv_metric=True, server_timing_key="cv", timings_out=timings):
             aligned = preserve_persistent_ground_oklab(
                 aligned,
@@ -2300,6 +2537,13 @@ def get_demo_layer_plan() -> dict[str, Any]:
         },
         "strategy_brief_json": {
             "genre": "streetscape",
+            "spatial_scheme": "back_to_front",
+            "spatial_scheme_rationale": "Clear recession from sky/distant terrace facades to road/midground trunks and foreground shrubbery.",
+            "spatial_areas": [
+                {"label": "Background", "zone_elements": "Winter sky, distant roofline, chimneys, and far terrace facades"},
+                {"label": "Middle Ground", "zone_elements": "Pink stucco terrace walls, left brick bay, and receding street plane"},
+                {"label": "Foreground", "zone_elements": "Turquoise foreground tree trunks, right evergreen shrubbery, and lower curb"},
+            ],
             "subject_summary": (
                 "Plein-air oil painting of a sunlit pink stucco London terrace streetscape with bare winter "
                 "trees, wrought-iron railings, lampposts, a walking figure, and cool blue-violet road shadows."

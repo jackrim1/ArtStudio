@@ -34,6 +34,14 @@ const TECHNIQUE_LABELS = {
   impasto_accent: 'Impasto Accent',
 };
 
+const SPATIAL_SCHEME_LABELS = {
+  back_to_front: 'Back → Front',
+  left_to_right: 'Left → Middle → Right',
+  right_to_left: 'Right → Middle → Left',
+  top_to_bottom: 'Top → Middle → Bottom',
+  surroundings_to_focal: 'Surroundings → Focal',
+};
+
 const DIFF_MAX_DIM = 960;
 const MAX_STREAM_RECONNECTS = 2;
 
@@ -193,6 +201,7 @@ export function createLayerSimulatorController({
     planTier: document.getElementById('ls-plan-tier'),
     briefEditFold: document.getElementById('ls-brief-edit-fold'),
     briefEditMeta: document.getElementById('ls-brief-edit-meta'),
+    editBriefAreas: document.getElementById('ls-edit-brief-areas'),
     editBriefKeep: document.getElementById('ls-edit-brief-keep'),
     editBriefOverlays: document.getElementById('ls-edit-brief-overlays'),
     editBriefForbid: document.getElementById('ls-edit-brief-forbid'),
@@ -461,18 +470,25 @@ export function createLayerSimulatorController({
         .replace(/\b\w/g, (c) => c.toUpperCase());
       dom.briefGenre.textContent = genreLabel;
       const overlays = Array.isArray(brief.true_thin_overlays) ? brief.true_thin_overlays : [];
+      const schemeLbl = SPATIAL_SCHEME_LABELS[brief.spatial_scheme] || '3 areas';
       dom.briefOverlaysPill.textContent = overlays.length
-        ? `${overlays.length} thin overlay${overlays.length === 1 ? '' : 's'}`
-        : 'Pure detail simplification';
+        ? `${schemeLbl} · ${overlays.length} thin overlay${overlays.length === 1 ? '' : 's'}`
+        : `${schemeLbl} · 3 areas`;
       dom.briefSubject.textContent = brief.subject_summary || '';
+      const areas = Array.isArray(brief.spatial_areas) ? brief.spatial_areas : [];
       const keep = Array.isArray(brief.integral_elements_keep_intact) ? brief.integral_elements_keep_intact : [];
       const forbid = Array.isArray(brief.peel_do_not_invent) ? brief.peel_do_not_invent : [];
       const sections = [];
+      if (areas.length) {
+        sections.push(
+          `<div><strong>Areas (S3→S5):</strong> ${esc(areas.map((a, i) => `S${i + 3} ${a.label || `Area ${i + 1}`}`).join(' → '))}</div>`
+        );
+      }
       if (keep.length) {
         sections.push(`<div><strong>Keep intact:</strong> ${esc(keep.join(' · '))}</div>`);
       }
       if (overlays.length) {
-        sections.push(`<div><strong>Strip on S5:</strong> ${esc(overlays.join(' · '))}</div>`);
+        sections.push(`<div><strong>Final overlays (S6):</strong> ${esc(overlays.join(' · '))}</div>`);
       }
       if (forbid.length) {
         sections.push(`<div><strong>Guardrails:</strong> ${esc(forbid.join(' · '))}</div>`);
@@ -663,11 +679,19 @@ export function createLayerSimulatorController({
     const brief = plan.strategy_brief_json;
     if (brief && typeof brief === 'object' && dom.briefEditFold) {
       dom.briefEditFold.classList.remove('hidden');
+      const areas = Array.isArray(brief.spatial_areas) ? brief.spatial_areas : [];
       const keep = Array.isArray(brief.integral_elements_keep_intact) ? brief.integral_elements_keep_intact : [];
       const overlays = Array.isArray(brief.true_thin_overlays) ? brief.true_thin_overlays : [];
       const forbid = Array.isArray(brief.peel_do_not_invent) ? brief.peel_do_not_invent : [];
+      const schemeLbl = SPATIAL_SCHEME_LABELS[brief.spatial_scheme] || '';
       if (dom.briefEditMeta) {
-        dom.briefEditMeta.textContent = `${String(brief.genre || 'painting').replace(/_/g, ' ')} · ${keep.length} keep · ${forbid.length} guardrails`;
+        const schemePart = schemeLbl ? `${schemeLbl} · ` : '';
+        dom.briefEditMeta.textContent = `${String(brief.genre || 'painting').replace(/_/g, ' ')} · ${schemePart}${forbid.length} guardrails`;
+      }
+      if (dom.editBriefAreas) {
+        dom.editBriefAreas.value = areas
+          .map((a) => `${a.label || 'Area'}: ${a.zone_elements || ''}`.trim())
+          .join('\n');
       }
       if (dom.editBriefKeep) dom.editBriefKeep.value = keep.join('\n');
       if (dom.editBriefOverlays) dom.editBriefOverlays.value = overlays.join('\n');
@@ -1083,14 +1107,15 @@ export function createLayerSimulatorController({
           } else if (ev.event === 'brief_ready') {
             const b = ev.brief || {};
             const gLbl = String(b.genre || 'painting').replace(/_/g, ' ');
+            const schemeLbl = SPATIAL_SCHEME_LABELS[b.spatial_scheme] || '3 areas';
             const ovCnt = Array.isArray(b.true_thin_overlays) ? b.true_thin_overlays.length : 0;
             const guardCnt = Array.isArray(b.peel_do_not_invent) ? b.peel_do_not_invent.length : 0;
             const bMs = ev.meta?.elapsed_ms ? ` (${(ev.meta.elapsed_ms / 1000).toFixed(1)}s)` : '';
             setBusy(true, ev.label || 'Step 2/2: Building 7-stage plan…', ev.progress_pct || 48, {
-              sub: `Detected ${gLbl} · ${ovCnt} thin overlays · ${guardCnt} guardrails`,
+              sub: `Detected ${gLbl} · ${schemeLbl} · ${guardCnt} guardrails`,
               canCancel: true,
             });
-            recordDiag(`Phase 0 brief ready: ${gLbl} (${ovCnt} overlays, ${guardCnt} guardrails)${bMs}`, {
+            recordDiag(`Phase 0 brief ready: ${gLbl} (${schemeLbl}, ${ovCnt} overlays, ${guardCnt} guardrails)${bMs}`, {
               requestId: ev.request_id,
             });
           } else if (ev.event === 'retrying') {
@@ -1493,6 +1518,21 @@ export function createLayerSimulatorController({
       .map((s) => s.trim())
       .filter(Boolean);
 
+  dom.editBriefAreas?.addEventListener('input', (e) => {
+    if (!plan?.strategy_brief_json) return;
+    plan.strategy_brief_json.spatial_areas = parseLines(e.target.value)
+      .slice(0, 3)
+      .map((line, i) => {
+        const colonIdx = line.indexOf(':');
+        if (colonIdx === -1) {
+          return { label: `Area ${i + 1}`, zone_elements: line };
+        }
+        return {
+          label: line.slice(0, colonIdx).trim() || `Area ${i + 1}`,
+          zone_elements: line.slice(colonIdx + 1).trim(),
+        };
+      });
+  });
   dom.editBriefKeep?.addEventListener('input', (e) => {
     if (!plan?.strategy_brief_json) return;
     plan.strategy_brief_json.integral_elements_keep_intact = parseLines(e.target.value);

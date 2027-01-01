@@ -201,7 +201,7 @@ def test_peel_prompt_includes_colour_mass_preservation_rules():
         total_stages=7,
         transport=httpx.MockTransport(handler),
     )
-    assert "Basic Structural Blocks of Base Colour, Preserving Bare Ground" in captured_prompts[0]
+    assert "Full-Canvas Major Shapes & Value Block-In" in captured_prompts[0]
     assert "NEVER flat vector shapes" in captured_prompts[0]
     assert "bare toned-ground area open and unpainted" in captured_prompts[0]
     assert "STRICTLY SUBTRACTIVE ONLY" in captured_prompts[0]
@@ -217,7 +217,7 @@ def test_peel_prompt_includes_colour_mass_preservation_rules():
         total_stages=7,
         transport=httpx.MockTransport(handler),
     )
-    assert "Major Value Planes & Secondary Structure" in captured_prompts[1]
+    assert "Simplify ONLY Area 2" in captured_prompts[1]
     assert "chimney stacks" not in captured_prompts[1]
     assert "bush colour blobs" not in captured_prompts[1]
     assert "facial hair/stubble" in captured_prompts[1]
@@ -231,7 +231,7 @@ def test_peel_prompt_includes_colour_mass_preservation_rules():
         total_stages=7,
         transport=httpx.MockTransport(handler),
     )
-    assert "Modeled Forms, Stripping Fine Details & Thin Overlays" in captured_prompts[2]
+    assert "Simplify ONLY Area 3" in captured_prompts[2]
     assert "NEVER amputate integral anatomy" in captured_prompts[2]
     assert "Never paint opaque or saturated colour over ANY area" not in captured_prompts[2]
 
@@ -244,7 +244,7 @@ def test_peel_prompt_includes_colour_mass_preservation_rules():
         total_stages=7,
         transport=httpx.MockTransport(handler),
     )
-    assert "Peel Flashes of Colour & Topmost Dark/Light Accents" in captured_prompts[3]
+    assert "Peel Final Crisp Details, Thin Overlays & Topmost Dark/Light Accents" in captured_prompts[3]
     assert "road-curb lines" not in captured_prompts[3]
     assert "subject likeness, pose, and structure completely intact" in captured_prompts[3]
 
@@ -982,7 +982,7 @@ def test_phase0_strategy_brief_flows_through_planner_peel_and_api(test_env, monk
         painting,
         "Strip crisp eye and collar details.",
         api_key="test-key",
-        target_stage_index=4,
+        target_stage_index=5,
         total_stages=7,
         strategy_brief=plan_res["strategy_brief"],
         transport=httpx.MockTransport(peel_handler),
@@ -1001,13 +1001,26 @@ def test_phase0_strategy_brief_flows_through_planner_peel_and_api(test_env, monk
         painting,
         "Remove bare winter twigs and railings.",
         api_key="test-key",
-        target_stage_index=4,
+        target_stage_index=5,
         total_stages=7,
         strategy_brief=streetscape_brief,
         transport=httpx.MockTransport(peel_handler),
     )
     assert "TRUE THIN OVERLAYS TO REMOVE ON THIS STEP" in peel_prompts[1]
     assert "Bare winter twigs across the sky" in peel_prompts[1]
+
+    # Regional peel on Stage 4 isolates Area 3 and freezes Areas 1 & 2
+    peel_painting_stage_vlm(
+        painting,
+        "Simplify Area 3 brushwork back to clean major-value block-in.",
+        api_key="test-key",
+        target_stage_index=4,
+        total_stages=7,
+        strategy_brief=streetscape_brief,
+        transport=httpx.MockTransport(peel_handler),
+    )
+    assert "ACTIVE REGION TO SIMPLIFY" in peel_prompts[2]
+    assert "FROZEN REGIONS" in peel_prompts[2]
 
     # API lifecycle persists strategy_brief_json, allows PUT edits, and forwards brief to Phase 2 peel
     app = test_env["app"]
@@ -1247,6 +1260,148 @@ def test_strict_subtractive_no_invented_structure_rules_across_all_phases():
     assert "STAGE 2 IN-PLACE SUBTRACTIVE BOUNDARY" in peel_prompts[2]
     assert "SURGICAL LAYER REMOVAL INSTRUCTION" in peel_prompts[2]
     assert "Stage 1's line drawing is traced directly from Stage 2" in peel_prompts[2]
+
+
+def test_vision_spatial_schemes_and_regional_stage_progression():
+    from backend.layer_simulator_engine import (
+        _stage_blueprint_lines,
+        analyze_painting_brief_vlm,
+        normalize_strategy_brief,
+    )
+
+    painting = _make_synthetic_painting(240, 180)
+
+    # 1. Phase 0 prompt asks Vision to choose spatial_scheme & 3 spatial_areas
+    seen_p0: list[str] = []
+
+    def p0_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        seen_p0.append(body["contents"][0]["parts"][0]["text"])
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": json.dumps(
+                                        {
+                                            "genre": "landscape",
+                                            "spatial_scheme": "back_to_front",
+                                            "spatial_scheme_rationale": "Strong river depth planes.",
+                                            "spatial_areas": [
+                                                {"label": "Background", "zone_elements": "Pink sky and far shoreline"},
+                                                {"label": "Middle Ground", "zone_elements": "Trees, trunks, river, and canoe"},
+                                                {"label": "Foreground", "zone_elements": "Lily-pad water and near grass bank"},
+                                            ],
+                                            "subject_summary": "River painting with trees, canoe, and grassy bank.",
+                                            "stage_strategy_rules": {
+                                                "stage_2_blockin": "Full-canvas clean major shapes & value block-in.",
+                                                "stage_3_planes": "Simplify Background to clean S2 value planes.",
+                                                "stage_4_modeling": "Simplify Middle Ground to clean S2 value planes.",
+                                                "stage_5_details": "Simplify Foreground to clean S2 value planes.",
+                                                "stage_6_accents": "Subtract final pinpoint highlights and crisp strokes.",
+                                            },
+                                        }
+                                    )
+                                }
+                            ]
+                        }
+                    }
+                ]
+            },
+        )
+
+    brief_btf = analyze_painting_brief_vlm(
+        painting,
+        api_key="test-key",
+        transport=httpx.MockTransport(p0_handler),
+    )
+    assert len(seen_p0) == 1
+    for scheme_name in ("back_to_front", "left_to_right", "right_to_left", "top_to_bottom", "surroundings_to_focal"):
+        assert scheme_name in seen_p0[0]
+    assert "spatial_areas" in seen_p0[0]
+
+    # 2. normalize_strategy_brief handles explicit schemes and genre-inferred defaults
+    assert brief_btf["spatial_scheme"] == "back_to_front"
+    assert [a["label"] for a in brief_btf["spatial_areas"]] == ["Background", "Middle Ground", "Foreground"]
+
+    ltr = normalize_strategy_brief(
+        {
+            "genre": "still_life",
+            "spatial_scheme": "left_to_right",
+            "spatial_areas": [
+                "Left Side: Ceramic jug and shadow",
+                "Center: Fruit bowl and cloth fold",
+                "Right Side: Glass bottle and rim",
+            ],
+        }
+    )
+    assert ltr["spatial_scheme"] == "left_to_right"
+    assert [a["label"] for a in ltr["spatial_areas"]] == ["Left Side", "Center", "Right Side"]
+    assert ltr["spatial_areas"][1]["zone_elements"] == "Fruit bowl and cloth fold"
+
+    portrait_default = normalize_strategy_brief({"genre": "portrait"})
+    assert portrait_default["spatial_scheme"] == "surroundings_to_focal"
+    assert len(portrait_default["spatial_areas"]) == 3
+
+    landscape_default = normalize_strategy_brief({"genre": "landscape"})
+    assert landscape_default["spatial_scheme"] == "back_to_front"
+    assert [a["label"] for a in landscape_default["spatial_areas"]] == ["Background", "Middle Ground", "Foreground"]
+
+    # 3. _stage_blueprint_lines(7, strategy_brief=...) maps S2 block-in, S3-S5 areas, S6 accents
+    bp = _stage_blueprint_lines(7, strategy_brief=brief_btf)
+    assert "Full-Canvas Major Shapes & Value Block-In" in bp
+    assert "do NOT waste Stage 3 on another global block-in" in bp
+    assert "Stage 3 (`opaque_block_in`, Background Form Modeling & Brushwork)" in bp
+    assert "Stage 4 (`opaque_block_in`, Middle Ground Form Modeling & Brushwork)" in bp
+    assert "Stage 5 (`opaque_block_in`, Foreground Form Modeling & Brushwork)" in bp
+    assert "Crisp Details, Thin Overlays & Final Accents" in bp
+
+    # 4. Phase 2 peel prompts enforce exact regional isolation across S6->S5->S4->S3->S2
+    peel_map: dict[int, str] = {}
+
+    def make_handler(stage_idx: int):
+        def _h(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content.decode("utf-8"))
+            peel_map[stage_idx] = body["contents"][0]["parts"][0]["text"]
+            padded, _ = pad_to_native_aspect(painting)
+            b64 = base64.b64encode(_rgb_to_jpeg_bytes(padded)).decode("ascii")
+            return httpx.Response(
+                200,
+                json={"candidates": [{"content": {"parts": [{"inlineData": {"mimeType": "image/jpeg", "data": b64}}]}}]},
+            )
+
+        return _h
+
+    for idx in (5, 4, 3, 2):
+        peel_painting_stage_vlm(
+            painting,
+            f"Regional peel step targeting Stage {idx}.",
+            ground_hex="#C99A6E",
+            api_key="test-key",
+            target_stage_index=idx,
+            total_stages=7,
+            strategy_brief=brief_btf,
+            transport=httpx.MockTransport(make_handler(idx)),
+        )
+
+    assert "Peel Final Crisp Details, Thin Overlays & Topmost Dark/Light Accents" in peel_map[5]
+    assert "NO SEPARATE OVERLAPPING OBJECTS TO DELETE" in peel_map[5]
+    assert "ACTIVE REGION TO SIMPLIFY TO CLEAN MAJOR-VALUE BLOCK-IN" in peel_map[4]
+    assert "Area 3 (Foreground)" in peel_map[4]
+    assert "Area 1 (Background" in peel_map[4] and "Area 2 (Middle Ground" in peel_map[4]
+    assert "ACTIVE REGION TO SIMPLIFY TO CLEAN MAJOR-VALUE BLOCK-IN" in peel_map[3]
+    assert "Area 2 (Middle Ground)" in peel_map[3]
+    assert "FROZEN MODELED REGION" in peel_map[3]
+    assert "FROZEN BLOCKED-IN REGION" in peel_map[3]
+    assert "ACTIVE REGION TO SIMPLIFY TO CLEAN MAJOR-VALUE BLOCK-IN" in peel_map[2]
+    assert "Area 1 (Background)" in peel_map[2]
+    assert "FROZEN BLOCKED-IN REGIONS" in peel_map[2]
+    assert "STRICTLY SUBTRACTIVE ONLY" in peel_map[2]
+    assert "CRITICAL STAGE 2 STRUCTURAL LOCK" in peel_map[2]
+
 
 
 
