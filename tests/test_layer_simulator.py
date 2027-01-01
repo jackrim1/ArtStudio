@@ -1403,5 +1403,138 @@ def test_vision_spatial_schemes_and_regional_stage_progression():
     assert "CRITICAL STAGE 2 STRUCTURAL LOCK" in peel_map[2]
 
 
+def test_no_unnecessary_colour_changes_across_all_phases():
+    from backend.layer_simulator_engine import (
+        _make_bridge_stage,
+        _stage_blueprint_lines,
+        analyze_painting_brief_vlm,
+    )
+
+    painting = _make_synthetic_painting(240, 180)
+    phase0_prompts: list[str] = []
+
+    def p0_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        phase0_prompts.append(body["contents"][0]["parts"][0]["text"])
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": json.dumps(
+                                        {
+                                            "genre": "landscape",
+                                            "spatial_scheme": "back_to_front",
+                                            "spatial_areas": [
+                                                {"label": "Background", "zone_elements": "Sky and distant trees"},
+                                                {"label": "Middle Ground", "zone_elements": "River, canoe, and banks"},
+                                                {"label": "Foreground", "zone_elements": "Warm yellow-green land bank"},
+                                            ],
+                                            "subject_summary": "River painting with warm yellow-green land.",
+                                            "stage_strategy_rules": {
+                                                "stage_2_blockin": "Hold exact true local hues across all 3 areas.",
+                                                "stage_3_planes": "Simplify Background only; keep land/water 100% colour-identical.",
+                                                "stage_4_modeling": "Simplify Middle Ground only; freeze Background and Foreground colours.",
+                                                "stage_5_details": "Simplify Foreground only; freeze Background and Middle Ground colours.",
+                                                "stage_6_accents": "Subtract final pinpoint highlights only.",
+                                            },
+                                        }
+                                    )
+                                }
+                            ]
+                        }
+                    }
+                ]
+            },
+        )
+
+    brief = analyze_painting_brief_vlm(
+        painting,
+        api_key="test-key",
+        transport=httpx.MockTransport(p0_handler),
+    )
+    assert "NEVER make unnecessary colour changes" in phase0_prompts[0]
+
+    bp7 = _stage_blueprint_lines(7, strategy_brief=brief)
+    assert "NO unnecessary colour changes" in bp7
+    assert "100% untouched and colour-identical" in bp7
+    for idx in (0, 1, 2):
+        assert "colour-identical" in _make_bridge_stage(3 + idx, idx)["reverse_peel_prompt"]
+
+    planner_prompts: list[str] = []
+
+    def planner_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        planner_prompts.append(body["contents"][0]["parts"][0]["text"])
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": json.dumps(
+                                        {
+                                            "artist_summary": "Colour locked plan.",
+                                            "ground": {"name": "Raw Sienna", "hex": "#C99A6E"},
+                                            "stages": [{"stage_index": i, "title": f"Stage {i}"} for i in range(7)],
+                                        }
+                                    )
+                                }
+                            ]
+                        }
+                    }
+                ]
+            },
+        )
+
+    analyze_painting_layers_vlm(
+        painting,
+        api_key="test-key",
+        target_stages=7,
+        strategy_brief=brief,
+        transport=httpx.MockTransport(planner_handler),
+    )
+    assert "NO UNNECESSARY COLOUR CHANGES" in planner_prompts[0]
+    assert "100% colour-identical" in planner_prompts[0]
+
+    peel_map: dict[int, str] = {}
+
+    def make_handler(stage_idx: int):
+        def _h(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content.decode("utf-8"))
+            peel_map[stage_idx] = body["contents"][0]["parts"][0]["text"]
+            padded, _ = pad_to_native_aspect(painting)
+            b64 = base64.b64encode(_rgb_to_jpeg_bytes(padded)).decode("ascii")
+            return httpx.Response(
+                200,
+                json={"candidates": [{"content": {"parts": [{"inlineData": {"mimeType": "image/jpeg", "data": b64}}]}}]},
+            )
+
+        return _h
+
+    for idx in (2, 3, 4, 5):
+        peel_painting_stage_vlm(
+            painting,
+            f"Peel step targeting Stage {idx}.",
+            ground_hex="#C99A6E",
+            api_key="test-key",
+            target_stage_index=idx,
+            total_stages=7,
+            strategy_brief=brief,
+            transport=httpx.MockTransport(make_handler(idx)),
+        )
+        assert "NO UNNECESSARY COLOUR CHANGES" in peel_map[idx]
+        assert "100% PIXEL- AND COLOUR-IDENTICAL" in peel_map[idx]
+
+    assert "do NOT shift, mute, darken, cool, warm, or re-tint the colour of land, water, figures" in peel_map[2]
+    assert "so the entire canvas is now a unified" not in peel_map[2]
+
+
+
 
 
