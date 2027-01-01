@@ -37,3 +37,7 @@ include = ["backend*"]
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+addopts = "-m 'not live_gemini'"
+markers = [
+    "live_gemini: Live Gemini Vision & Image API evaluation tests across multi-painting corpus (manual-only; requires --run-live-gemini)",
+]

@@ -10,6 +10,15 @@ from backend.main import create_app
 from backend.models import User
 
 
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        "--run-live-gemini",
+        action="store_true",
+        default=False,
+        help="Explicitly opt in to live paid Gemini evaluation specs.",
+    )
+
+
 @pytest.fixture()
 def test_env(tmp_path: Path):
     db_path = tmp_path / "test.db"

@@ -201,11 +201,13 @@ def test_peel_prompt_includes_colour_mass_preservation_rules():
         total_stages=7,
         transport=httpx.MockTransport(handler),
     )
-    assert "Full-Canvas Major Shapes & Value Block-In" in captured_prompts[0]
+    assert "Foundational Oil Washes & Core Value Masses" in captured_prompts[0]
     assert "NEVER flat vector shapes" in captured_prompts[0]
     assert "bare toned-ground area open and unpainted" in captured_prompts[0]
     assert "STRICTLY SUBTRACTIVE ONLY" in captured_prompts[0]
     assert "ZERO HALLUCINATION" in captured_prompts[0]
+    assert "ANTI-SHARPENING & ANTI-PATTERN-COMPLETION GUARD" in captured_prompts[0]
+    assert "OVERPAINTING PHYSICS" in captured_prompts[0]
     assert "chimney stacks" not in captured_prompts[0]
 
     peel_painting_stage_vlm(
@@ -246,7 +248,7 @@ def test_peel_prompt_includes_colour_mass_preservation_rules():
     )
     assert "Peel Final Crisp Details, Thin Overlays & Topmost Dark/Light Accents" in captured_prompts[3]
     assert "road-curb lines" not in captured_prompts[3]
-    assert "subject likeness, pose, and structure completely intact" in captured_prompts[3]
+    assert "altering subject likeness, pose, or structure" in captured_prompts[3]
 
 
 def test_analyze_route_upgrades_legacy_target_stages_5_to_7(test_env, monkeypatch):
@@ -1012,7 +1014,7 @@ def test_phase0_strategy_brief_flows_through_planner_peel_and_api(test_env, monk
     # Regional peel on Stage 4 isolates Area 3 and freezes Areas 1 & 2
     peel_painting_stage_vlm(
         painting,
-        "Simplify Area 3 brushwork back to clean major-value block-in.",
+        "Simplify Area 3 brushwork back to soft-edged foundational oil washes.",
         api_key="test-key",
         target_stage_index=4,
         total_stages=7,
@@ -1144,21 +1146,24 @@ def test_strict_subtractive_no_invented_structure_rules_across_all_phases():
     # 2. Phase 1 blueprints, bridge stages, fallback peel prompts & planner prompt
     bp7 = _stage_blueprint_lines(7)
     assert "ONLY subtract" in bp7
-    assert "space left behind" in bp7
+    assert "continuous sky/water/wall" in bp7
+    assert "NEVER turning sparse dabs into a solid opaque block" in bp7
     assert "wrong lines that require fixing in later layers" in bp7
     assert "requiring fixing in later layers" in bp7
     assert "NEVER make up, add, move, resize, or re-compose any structure" in bp7
 
     bp5 = _stage_blueprint_lines(5)
     assert "ONLY subtract" in bp5
-    assert "space left behind" in bp5
-    assert "NEVER make up, add, or change structure" in bp5
+    assert "continuous sky/water/wall" in bp5
+    assert "NEVER merging sparse dabs into a solid opaque block" in bp5
+    assert "NEVER make up, add, sharpen loose dabs, or change structure" in bp5
 
     for missing_idx in (0, 1):
         bridge = _make_bridge_stage(3 + missing_idx, missing_idx)
         rp = bridge["reverse_peel_prompt"]
         assert "Subtract ONLY" in rp
         assert "NEVER make up stuff" in rp
+        assert "solid opaque block" in rp
         assert "big-brush oil base-colour block-in shapes" not in rp
 
     norm = normalize_plan_payload(
@@ -1211,7 +1216,7 @@ def test_strict_subtractive_no_invented_structure_rules_across_all_phases():
         transport=httpx.MockTransport(planner_handler),
     )
     assert len(planner_prompts) == 1
-    assert "NON-NEGOTIABLE SUBTRACTIVE LAW" in planner_prompts[0]
+    assert "NON-NEGOTIABLE SUBTRACTIVE & OVERPAINTING PHYSICS LAW" in planner_prompts[0]
     assert "ONLY SUBTRACT & SIMPLIFY VACATED SPACE" in planner_prompts[0]
     assert "require fixing in later layers" in planner_prompts[0]
     assert "NEVER replace removed elements with invented or relocated shapes" in planner_prompts[0]
@@ -1250,8 +1255,8 @@ def test_strict_subtractive_no_invented_structure_rules_across_all_phases():
         assert "NEVER make up" in p
         assert "NEVER CHANGE THE STRUCTURE" in p
         assert "requires fixing" in p
-        assert "Finished Reference Context (landscape" in p
-        assert "NEVER re-add, relocate, or invent objects mentioned here" in p
+        assert "Detected Genre: landscape" in p
+        assert "River landscape with cows, a boat, and distant trees." not in p
         assert "#10–#12 flat hog bristle" not in p
         assert "squinting local-colour" not in p
         assert f"TARGET STAGE {idx} VISUAL GOAL" not in p
@@ -1350,9 +1355,9 @@ def test_vision_spatial_schemes_and_regional_stage_progression():
     assert landscape_default["spatial_scheme"] == "back_to_front"
     assert [a["label"] for a in landscape_default["spatial_areas"]] == ["Background", "Middle Ground", "Foreground"]
 
-    # 3. _stage_blueprint_lines(7, strategy_brief=...) maps S2 block-in, S3-S5 areas, S6 accents
+    # 3. _stage_blueprint_lines(7, strategy_brief=...) maps S2 washes, S3-S5 areas, S6 accents
     bp = _stage_blueprint_lines(7, strategy_brief=brief_btf)
-    assert "Full-Canvas Major Shapes & Value Block-In" in bp
+    assert "Foundational Oil Washes & Core Value Masses" in bp
     assert "do NOT waste Stage 3 on another global block-in" in bp
     assert "Stage 3 (`opaque_block_in`, Background Form Modeling & Brushwork)" in bp
     assert "Stage 4 (`opaque_block_in`, Middle Ground Form Modeling & Brushwork)" in bp
@@ -1389,16 +1394,16 @@ def test_vision_spatial_schemes_and_regional_stage_progression():
 
     assert "Peel Final Crisp Details, Thin Overlays & Topmost Dark/Light Accents" in peel_map[5]
     assert "NO SEPARATE OVERLAPPING OBJECTS TO DELETE" in peel_map[5]
-    assert "ACTIVE REGION TO SIMPLIFY TO CLEAN MAJOR-VALUE BLOCK-IN" in peel_map[4]
+    assert "ACTIVE REGION TO SIMPLIFY TO SOFT-EDGED FOUNDATIONAL OIL WASHES" in peel_map[4]
     assert "Area 3 (Foreground)" in peel_map[4]
     assert "Area 1 (Background" in peel_map[4] and "Area 2 (Middle Ground" in peel_map[4]
-    assert "ACTIVE REGION TO SIMPLIFY TO CLEAN MAJOR-VALUE BLOCK-IN" in peel_map[3]
+    assert "ACTIVE REGION TO SIMPLIFY TO SOFT-EDGED FOUNDATIONAL OIL WASHES" in peel_map[3]
     assert "Area 2 (Middle Ground)" in peel_map[3]
     assert "FROZEN MODELED REGION" in peel_map[3]
-    assert "FROZEN BLOCKED-IN REGION" in peel_map[3]
-    assert "ACTIVE REGION TO SIMPLIFY TO CLEAN MAJOR-VALUE BLOCK-IN" in peel_map[2]
-    assert "Area 1 (Background)" in peel_map[2]
-    assert "FROZEN BLOCKED-IN REGIONS" in peel_map[2]
+    assert "FROZEN WASH REGION" in peel_map[3]
+    assert "Area 1" not in peel_map[2]
+    assert "Area 2" not in peel_map[2]
+    assert "Area 3" not in peel_map[2]
     assert "STRICTLY SUBTRACTIVE ONLY" in peel_map[2]
     assert "CRITICAL STAGE 2 STRUCTURAL LOCK" in peel_map[2]
 
@@ -1529,7 +1534,8 @@ def test_no_unnecessary_colour_changes_across_all_phases():
             transport=httpx.MockTransport(make_handler(idx)),
         )
         assert "NO UNNECESSARY COLOUR CHANGES" in peel_map[idx]
-        assert "100% PIXEL- AND COLOUR-IDENTICAL" in peel_map[idx]
+        if idx >= 3:
+            assert "100% PIXEL- AND COLOUR-IDENTICAL" in peel_map[idx]
 
     assert "do NOT shift, mute, darken, cool, warm, or re-tint the colour of land, water, figures" in peel_map[2]
     assert "so the entire canvas is now a unified" not in peel_map[2]
@@ -1575,6 +1581,220 @@ def test_mobile_hold_to_peek_buttons_prevent_text_selection_across_pages():
         assert "passive: false" in src and "'touchstart'" in src, f"Missing non-passive touchstart in {rel_path}"
         assert f"{btn_ref}.addEventListener('contextmenu'" in src, f"Missing contextmenu guard in {rel_path}"
         assert f"{btn_ref}.addEventListener('selectstart'" in src, f"Missing selectstart guard in {rel_path}"
+
+
+def test_perforated_overlays_normalization_and_eval_cv_metrics(tmp_path):
+    from backend.layer_sim_eval import CORPUS_CASES, compute_progression_cv_metrics, save_eval_artifacts
+    from backend.layer_simulator_engine import normalize_strategy_brief
+
+    brief = normalize_strategy_brief(
+        {
+            "genre": "landscape",
+            "perforated_or_dabbed_overlays": ["Sparse green leaf dabs over bright blue sky", "  ", "Water-lily dabs"],
+        }
+    )
+    assert brief["perforated_or_dabbed_overlays"] == [
+        "Sparse green leaf dabs over bright blue sky",
+        "Water-lily dabs",
+    ]
+    assert normalize_strategy_brief({"genre": "portrait"})["perforated_or_dabbed_overlays"] == []
+    assert len(CORPUS_CASES) == 4
+    for case in CORPUS_CASES:
+        assert case.path.is_file(), f"Missing corpus fixture: {case.path}"
+
+    # Verify CV metric catches a solid dark-green blob expanding over bright sky
+    h, w = 120, 160
+    s6 = np.full((h, w, 3), (120, 175, 232), dtype=np.uint8)
+    # Scatter a few small green leaf dabs in upper half
+    s6[10:40:6, 20:80:6] = (48, 92, 52)
+    s6[70:, :] = (195, 180, 148)
+    s2_bad = s6.copy()
+    s2_bad[5:55, 10:120] = (38, 82, 42)  # solid opaque dark-green cutout over sky!
+    bad_metrics = compute_progression_cv_metrics({2: s2_bad, 3: s6, 4: s6, 5: s6, 6: s6})
+    assert bad_metrics["sky_occlusion_expansion_pct"] > 25.0
+
+    # Clean subtractive peel exposes continuous sky -> 0% sky occlusion expansion and lower S2 detail energy
+    s2_clean = np.full((h, w, 3), (120, 175, 232), dtype=np.uint8)
+    s2_clean[70:, :] = (195, 180, 148)
+    good_metrics = compute_progression_cv_metrics({2: s2_clean, 3: s2_clean, 4: s6, 5: s6, 6: s6})
+    assert good_metrics["sky_occlusion_expansion_pct"] == 0.0
+    assert good_metrics["detail_energy_by_stage"][2] < good_metrics["detail_energy_by_stage"][6]
+    assert 0.0 <= good_metrics["max_step_share"] <= 1.0
+
+    sheet_path, report_path = save_eval_artifacts(
+        tmp_path,
+        "smoke",
+        {"stages": [{"stage_index": i, "title": f"Stage {i}"} for i in range(7)]},
+        {i: s2_clean for i in range(7)},
+        good_metrics,
+        {"overall_pass": True, "defects": []},
+        {"overall_pass": True, "pacing_score": 4},
+    )
+    assert sheet_path.is_file() and report_path.is_file()
+
+
+def test_spatial_zone_compositing_and_7stage_two_peel_pipeline(test_env, monkeypatch):
+    from backend.layer_simulator_engine import (
+        build_stage2_foundational_peel_prompt,
+        compose_regional_stages_oklab,
+    )
+
+    h, w = 180, 240
+    # Synthetic S2 (smooth washes) vs S5 (rich modeled colors) across 3 horizontal zones
+    s2 = np.full((h, w, 3), (120, 140, 160), dtype=np.uint8)
+    s5 = np.full((h, w, 3), (200, 100, 60), dtype=np.uint8)
+    # Give S5 subtle structure so SLIC superpixels stay cleanly inside each band
+    s5[:60, :] = (165, 195, 228)
+    s5[60:120, :] = (118, 168, 92)
+    s5[120:, :] = (204, 152, 88)
+
+    # 1. Explicit Vision polygons
+    poly_brief = {
+        "genre": "landscape",
+        "spatial_scheme": "back_to_front",
+        "spatial_areas": [
+            {"label": "Background", "zone_elements": "Sky", "polygons": [[[0, 0], [1000, 0], [1000, 333], [0, 333]]]},
+            {"label": "Middle Ground", "zone_elements": "Land", "polygons": [[[0, 333], [1000, 333], [1000, 667], [0, 667]]]},
+            {"label": "Foreground", "zone_elements": "Bank", "polygons": [[[0, 667], [1000, 667], [1000, 1000], [0, 1000]]]},
+        ],
+    }
+    s3, s4, meta = compose_regional_stages_oklab(s2, s5, poly_brief)
+    assert meta["source"] == "vision_polygons_slic"
+    assert s3.shape == s5.shape and s4.shape == s5.shape
+    # Frozen interior pixels are exact byte-identical copies of S2/S5
+    assert np.array_equal(s3[10:35, :], s5[10:35, :])
+    assert np.array_equal(s3[145:170, :], s2[145:170, :])
+    assert np.array_equal(s4[10:35, :], s5[10:35, :])
+    assert np.array_equal(s4[80:100, :], s5[80:100, :])
+    assert np.array_equal(s4[145:170, :], s2[145:170, :])
+
+    # 2. Fallback scheme prior when polygons omitted
+    s3_fb, s4_fb, meta_fb = compose_regional_stages_oklab(s2, s5, {"genre": "portrait"})
+    assert meta_fb["source"] == "scheme_prior_slic"
+    assert meta_fb["scheme"] == "surroundings_to_focal"
+    assert np.array_equal(s3_fb[0:15, 0:15], s5[0:15, 0:15])
+    assert np.array_equal(s4_fb[65:85, 110:130], s2[65:85, 110:130])
+
+    # Monotonic pixel progression distance S2 -> S3 -> S4 -> S5
+    d3 = float(np.abs(s3.astype(np.float32) - s2.astype(np.float32)).mean())
+    d4 = float(np.abs(s4.astype(np.float32) - s2.astype(np.float32)).mean())
+    d5 = float(np.abs(s5.astype(np.float32) - s2.astype(np.float32)).mean())
+    assert 0.0 < d3 < d4 < d5
+
+    # Digit/area-number sanitizer for Stage 2 prompt
+    s2_prompt = build_stage2_foundational_peel_prompt(
+        [{"stage_index": i, "reverse_peel_prompt": ""} for i in range(7)],
+        {
+            **poly_brief,
+            "perforated_or_dabbed_overlays": ["Sparse green leaf dabs over blue sky"],
+            "stage_strategy_rules": {"stage_2_blockin": "Soften Area 1, Area 2, and Area 3 into Stage 2 washes."},
+        },
+    )
+    assert "Area 1" not in s2_prompt and "Area 2" not in s2_prompt and "Area 3" not in s2_prompt
+    assert "Sparse green leaf dabs over blue sky" in s2_prompt
+
+    # 3. 7-stage render-stream executes ONLY 2 peel calls (5 and 2) and emits stage_ready for 5, 4, 3, 2, 1
+    app = test_env["app"]
+    client = test_env["client"]
+    settings = test_env["settings"]
+    user = make_user(test_env["Session"], "sub-ls-2peel", "twopeel@example.com", "TwoPeel")
+    app.dependency_overrides[get_current_user] = lambda: user
+    up = client.post(
+        "/api/uploads/photo",
+        files={"file": ("seven.jpg", _rgb_to_jpeg_bytes(s5), "image/jpeg")},
+    )
+    art = client.post("/api/artworks", json={"title": "Seven Stage", "image_path": up.json()["path"]})
+    settings.gemini_api_key = "fake-key"
+
+    import backend.routes.layer_plans as lp_routes
+
+    def fake_analyze_7(rgb, **kwargs):
+        raw = {
+            "artist_summary": "7-stage 2-peel test.",
+            "ground": {"name": "Raw Sienna", "hex": "#C99A6E"},
+            "stages": [{"stage_index": i, "title": f"Stage {i}"} for i in range(7)],
+        }
+        norm = normalize_plan_payload(raw, target_stages=7)
+        norm["strategy_brief"] = poly_brief
+        return norm
+
+    peel_targets: list[int] = []
+
+    def fake_peel_7(src_rgb, prompt, **kwargs):
+        t_idx = kwargs.get("target_stage_index")
+        peel_targets.append(t_idx)
+        return (s2.copy() if t_idx == 2 else src_rgb.copy()), {
+            "aspect_ratio": "4:3",
+            "model": "mock-img",
+            "attempts": 1,
+            "alignment": {"applied": True, "dx": 0.0, "dy": 0.0, "cc": 1.0},
+            "timings_ms": {"total": 25},
+        }
+
+    monkeypatch.setattr(lp_routes, "analyze_painting_layers_vlm", fake_analyze_7)
+    monkeypatch.setattr(lp_routes, "peel_painting_stage_vlm", fake_peel_7)
+
+    plan_res = client.post(
+        f"/api/artworks/{art.json()['id']}/layer-plans/analyze",
+        json={"quality_tier": "pro", "target_stages": 7},
+    )
+    assert plan_res.status_code == 201
+    plan_id = plan_res.json()["id"]
+
+    stream = client.post(f"/api/layer-plans/{plan_id}/render-stream")
+    assert stream.status_code == 200
+    events = [json.loads(line[6:]) for line in stream.text.splitlines() if line.startswith("data: ")]
+    ready_indices = [ev["stage_index"] for ev in events if ev.get("event") == "stage_ready"]
+    assert peel_targets == [5, 2]
+    assert ready_indices == [5, 4, 3, 2, 1]
+    assert events[-1]["event"] == "complete"
+
+
+def test_chromatic_mass_hue_lock_and_deterministic_fallbacks():
+    from backend.layer_simulator_engine import (
+        _deterministic_stage2_oil_wash_oklab,
+        _deterministic_stage5_accent_peel_oklab,
+        _sobel_mean,
+        preserve_coherent_chromatic_masses_oklab,
+    )
+
+    h, w = 160, 200
+    src = np.full((h, w, 3), (115, 175, 235), dtype=np.uint8)
+    # Coherent 28x28 bright red café chair mass
+    src[90:118, 25:53] = (215, 48, 38)
+    # Bright orange canoe with a small dark low-chroma paddler silhouette inside (must NOT absorb orange!)
+    src[110:128, 100:152] = (232, 118, 32)
+    src[112:120, 122:128] = (34, 30, 28)
+    # Tiny scattered green foliage dab over sky
+    src[20:26, 120:126] = (48, 108, 52)
+
+    peeled = src.copy()
+    # Coherent red chair drifted to muddy olive-brown at similar lightness
+    peeled[90:118, 25:53] = (128, 122, 72)
+    # Canoe drifted dull brown while dark paddler stayed dark neutral
+    peeled[110:128, 100:152] = (118, 112, 86)
+    peeled[112:120, 122:128] = (34, 30, 28)
+    # Green foliage dab subtracted cleanly to expose continuous bright blue sky
+    peeled[20:26, 120:126] = (115, 175, 235)
+
+    locked = preserve_coherent_chromatic_masses_oklab(peeled, src)
+    chair_mean = locked[98:110, 33:45].mean(axis=(0, 1))
+    assert chair_mean[0] > chair_mean[1] + 45.0, f"Expected red chair hue restored, got {chair_mean}"
+    paddler_mean = locked[113:119, 123:127].mean(axis=(0, 1))
+    assert paddler_mean[0] < 60.0 and abs(paddler_mean[0] - paddler_mean[2]) < 20.0, (
+        f"Expected dark paddler to stay neutral without orange bleed, got {paddler_mean}"
+    )
+    sky_patch = locked[20:26, 120:126].mean(axis=(0, 1))
+    assert sky_patch[2] > sky_patch[1] + 35.0, f"Expected continuous blue sky kept, got {sky_patch}"
+
+    # Deterministic fallbacks preserve shape/dtype and reduce Sobel detail monotonically on real oil brushwork
+    with Image.open(REPO_ROOT / "assets" / "demos" / "layer_sim" / "stage_3_finished.jpg") as im:
+        textured = np.array(im.convert("RGB"), dtype=np.uint8)
+    s5_fb = _deterministic_stage5_accent_peel_oklab(textured)
+    s2_fb = _deterministic_stage2_oil_wash_oklab(textured)
+    assert s5_fb.shape == textured.shape and s5_fb.dtype == np.uint8
+    assert s2_fb.shape == textured.shape and s2_fb.dtype == np.uint8
+    assert _sobel_mean(s2_fb) < _sobel_mean(s5_fb) < _sobel_mean(textured)
 
 
 

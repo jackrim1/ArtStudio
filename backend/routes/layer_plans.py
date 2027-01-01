@@ -26,12 +26,16 @@ from backend.layer_simulator_engine import (
     LayerSimError,
     analyze_painting_layers_vlm,
     build_stage1_underdrawing_and_lines,
+    build_stage2_foundational_peel_prompt,
     cap_working_resolution,
+    compose_regional_stages_oklab,
+    compute_spatial_zone_weights,
     get_demo_layer_plan,
     normalize_strategy_brief,
     peel_painting_stage_vlm,
     render_toned_linen_ground,
 )
+from backend.pbn_common import oklab_to_srgb, srgb_to_oklab
 from backend.models import Artwork, PaintingLayerPlan, User, utcnow
 from backend.observability import (
     LAYER_STAGE_DURATION,
@@ -709,37 +713,183 @@ def _start_reverse_peel_job(
             current_rgb = _load_rgb(stages[n_last]["image_path"], user_id, settings)
             finished_rgb = current_rgb.copy()
 
-            for k in range(n_last, 1, -1):
-                if job.cancel_event.is_set():
-                    raise LayerSimError("Render cancelled by user.", code="cancelled")
-
-                target_idx = k - 1
-                t_stage = time.perf_counter()
-
-                # Resume support: reuse already-rendered stages on disk instead of re-spending Gemini calls
-                if resume:
-                    has_stage_img = _media_file_exists(stages[target_idx].get("image_path"), user_id, settings)
-                    has_stage1_ld = (
-                        target_idx != 1
-                        or _media_file_exists(stages[1].get("line_drawing_path"), user_id, settings)
-                    )
-                    if has_stage_img and has_stage1_ld:
-                        current_rgb = _load_rgb(stages[target_idx]["image_path"], user_id, settings)
-                        done += 1
-                        _log.info("layer_stage_skipped_resume", extra={"plan_id": plan_id, "stage": target_idx})
-                        ev_payload: dict[str, Any] = {
+            if len(stages) == 7:
+                # 2-Peel Global Oil Washes (S6->S5, S5->S2) + SLIC-snapped OKLab Regional Compositing (S3, S4)
+                if resume and _media_file_exists(stages[5].get("image_path"), user_id, settings):
+                    s5_rgb = _load_rgb(stages[5]["image_path"], user_id, settings)
+                    done += 1
+                    job.publish(
+                        {
                             "event": "stage_ready",
-                            "stage_index": target_idx,
-                            "image_path": stages[target_idx]["image_path"],
+                            "stage_index": 5,
+                            "image_path": stages[5]["image_path"],
                             "meta": {"skipped_resume": True},
                             "progress_pct": int(round((done / total_steps) * 100)),
                         }
-                        if target_idx == 1 and stages[1].get("line_drawing_path"):
-                            ev_payload["line_drawing_path"] = stages[1]["line_drawing_path"]
-                        job.publish(ev_payload)
-                        continue
+                    )
+                else:
+                    t_stage = time.perf_counter()
+                    peel5_prompt = (stages[6].get("reverse_peel_prompt") or "").strip() or (
+                        "Subtract ONLY final crisp defining details, cross-area thin overlays, and pinpoint "
+                        "impasto accents while keeping mid-sized forms and modeling intact."
+                    )
+                    job.publish(
+                        {
+                            "event": "peeling",
+                            "stage_index": 5,
+                            "from_stage": 6,
+                            "label": f"Peeling Stage 6 → 5: {stages[6].get('title', '')}",
+                            "progress_pct": int(round((done / total_steps) * 100)),
+                        }
+                    )
+                    s5_rgb, meta5 = peel_painting_stage_vlm(
+                        finished_rgb,
+                        peel5_prompt,
+                        ground_hex=ground_hex,
+                        api_key=settings.gemini_api_key,
+                        image_model=image_model,
+                        target_stage_index=5,
+                        total_stages=7,
+                        finished_rgb=finished_rgb,
+                        strategy_brief=strategy_brief,
+                        cancel_event=job.cancel_event,
+                        on_progress=job.publish,
+                    )
+                    old_p5 = stages[5].get("image_path")
+                    stages[5]["image_path"] = _save_stage_jpeg(s5_rgb, user_id, settings)
+                    _commit_plan()
+                    _delete_layer_file(old_p5, user_id, settings)
+                    LAYER_STAGE_DURATION.labels(stage_kind="gemini_peel", outcome="ok").observe(
+                        time.perf_counter() - t_stage
+                    )
+                    done += 1
+                    job.publish(
+                        {
+                            "event": "stage_ready",
+                            "stage_index": 5,
+                            "image_path": stages[5]["image_path"],
+                            "meta": meta5,
+                            "progress_pct": int(round((done / total_steps) * 100)),
+                        }
+                    )
 
-                if target_idx == 1:
+                if job.cancel_event.is_set():
+                    raise LayerSimError("Render cancelled by user.", code="cancelled")
+
+                if resume and _media_file_exists(stages[2].get("image_path"), user_id, settings):
+                    s2_rgb = _load_rgb(stages[2]["image_path"], user_id, settings)
+                    meta2: dict[str, Any] = {"skipped_resume": True}
+                else:
+                    t_stage = time.perf_counter()
+                    s2_prompt = build_stage2_foundational_peel_prompt(stages, strategy_brief)
+                    job.publish(
+                        {
+                            "event": "peeling",
+                            "stage_index": 2,
+                            "from_stage": 5,
+                            "label": "Creating foundational oil washes & regional stages…",
+                            "progress_pct": int(round((done / total_steps) * 100)),
+                        }
+                    )
+                    s2_rgb, meta2 = peel_painting_stage_vlm(
+                        s5_rgb,
+                        s2_prompt,
+                        ground_hex=ground_hex,
+                        api_key=settings.gemini_api_key,
+                        image_model=image_model,
+                        target_stage_index=2,
+                        total_stages=7,
+                        finished_rgb=finished_rgb,
+                        strategy_brief=strategy_brief,
+                        cancel_event=job.cancel_event,
+                        on_progress=job.publish,
+                    )
+                    old_p2 = stages[2].get("image_path")
+                    stages[2]["image_path"] = _save_stage_jpeg(s2_rgb, user_id, settings)
+                    _commit_plan()
+                    _delete_layer_file(old_p2, user_id, settings)
+                    LAYER_STAGE_DURATION.labels(stage_kind="gemini_peel", outcome="ok").observe(
+                        time.perf_counter() - t_stage
+                    )
+
+                if job.cancel_event.is_set():
+                    raise LayerSimError("Render cancelled by user.", code="cancelled")
+
+                if (
+                    resume
+                    and _media_file_exists(stages[4].get("image_path"), user_id, settings)
+                    and _media_file_exists(stages[3].get("image_path"), user_id, settings)
+                ):
+                    for r_idx in (4, 3):
+                        done += 1
+                        job.publish(
+                            {
+                                "event": "stage_ready",
+                                "stage_index": r_idx,
+                                "image_path": stages[r_idx]["image_path"],
+                                "meta": {"skipped_resume": True},
+                                "progress_pct": int(round((done / total_steps) * 100)),
+                            }
+                        )
+                else:
+                    t_comp = time.perf_counter()
+                    s3_rgb, s4_rgb, comp_meta = compose_regional_stages_oklab(s2_rgb, s5_rgb, strategy_brief)
+                    old_p4 = stages[4].get("image_path")
+                    old_p3 = stages[3].get("image_path")
+                    stages[4]["image_path"] = _save_stage_jpeg(s4_rgb, user_id, settings)
+                    stages[3]["image_path"] = _save_stage_jpeg(s3_rgb, user_id, settings)
+                    _commit_plan()
+                    _delete_layer_file(old_p4, user_id, settings)
+                    _delete_layer_file(old_p3, user_id, settings)
+                    comp_ms = int(round((time.perf_counter() - t_comp) * 1000))
+                    LAYER_STAGE_DURATION.labels(stage_kind="regional_composite", outcome="ok").observe(
+                        max(0.0, time.perf_counter() - t_comp)
+                    )
+                    for r_idx in (4, 3):
+                        done += 1
+                        job.publish(
+                            {
+                                "event": "stage_ready",
+                                "stage_index": r_idx,
+                                "image_path": stages[r_idx]["image_path"],
+                                "meta": {
+                                    "source": "oklab_regional_composite",
+                                    "composite": comp_meta,
+                                    "timings_ms": {"total": comp_ms},
+                                },
+                                "progress_pct": int(round((done / total_steps) * 100)),
+                            }
+                        )
+
+                done += 1
+                job.publish(
+                    {
+                        "event": "stage_ready",
+                        "stage_index": 2,
+                        "image_path": stages[2]["image_path"],
+                        "meta": meta2,
+                        "progress_pct": int(round((done / total_steps) * 100)),
+                    }
+                )
+
+                if (
+                    resume
+                    and _media_file_exists(stages[1].get("image_path"), user_id, settings)
+                    and _media_file_exists(stages[1].get("line_drawing_path"), user_id, settings)
+                ):
+                    done += 1
+                    job.publish(
+                        {
+                            "event": "stage_ready",
+                            "stage_index": 1,
+                            "image_path": stages[1]["image_path"],
+                            "line_drawing_path": stages[1]["line_drawing_path"],
+                            "meta": {"skipped_resume": True},
+                            "progress_pct": int(round((done / total_steps) * 100)),
+                        }
+                    )
+                else:
+                    t_stage = time.perf_counter()
                     job.publish(
                         {
                             "event": "peeling",
@@ -750,12 +900,11 @@ def _start_reverse_peel_job(
                         }
                     )
                     new_path, new_ld_path, old_path, old_ld_path = _refresh_stage1_from_blockin(
-                        stages, current_rgb, ground_rgb, user_id, settings
+                        stages, s2_rgb, ground_rgb, user_id, settings
                     )
                     _commit_plan()
                     _delete_layer_file(old_path, user_id, settings)
                     _delete_layer_file(old_ld_path, user_id, settings)
-
                     stage_s = time.perf_counter() - t_stage
                     LAYER_STAGE_DURATION.labels(stage_kind="stage1_underdrawing", outcome="ok").observe(stage_s)
                     done += 1
@@ -772,57 +921,121 @@ def _start_reverse_peel_job(
                             "progress_pct": int(round((done / total_steps) * 100)),
                         }
                     )
-                    continue
+            else:
+                for k in range(n_last, 1, -1):
+                    if job.cancel_event.is_set():
+                        raise LayerSimError("Render cancelled by user.", code="cancelled")
 
-                peel_prompt = (stages[k].get("reverse_peel_prompt") or "").strip()
-                if not peel_prompt:
-                    peel_prompt = (
-                        f"Subtract ONLY the paint strokes and elements added in stage '{stages[k].get('title', k)}', "
-                        "and simplify ONLY the space left behind by any removed object into the continuous underlying "
-                        "background wash—NEVER make up, add, or change any remaining structure."
+                    target_idx = k - 1
+                    t_stage = time.perf_counter()
+
+                    # Resume support: reuse already-rendered stages on disk instead of re-spending Gemini calls
+                    if resume:
+                        has_stage_img = _media_file_exists(stages[target_idx].get("image_path"), user_id, settings)
+                        has_stage1_ld = (
+                            target_idx != 1
+                            or _media_file_exists(stages[1].get("line_drawing_path"), user_id, settings)
+                        )
+                        if has_stage_img and has_stage1_ld:
+                            current_rgb = _load_rgb(stages[target_idx]["image_path"], user_id, settings)
+                            done += 1
+                            _log.info("layer_stage_skipped_resume", extra={"plan_id": plan_id, "stage": target_idx})
+                            ev_payload: dict[str, Any] = {
+                                "event": "stage_ready",
+                                "stage_index": target_idx,
+                                "image_path": stages[target_idx]["image_path"],
+                                "meta": {"skipped_resume": True},
+                                "progress_pct": int(round((done / total_steps) * 100)),
+                            }
+                            if target_idx == 1 and stages[1].get("line_drawing_path"):
+                                ev_payload["line_drawing_path"] = stages[1]["line_drawing_path"]
+                            job.publish(ev_payload)
+                            continue
+
+                    if target_idx == 1:
+                        job.publish(
+                            {
+                                "event": "peeling",
+                                "stage_index": 1,
+                                "from_stage": 2,
+                                "label": "Creating Stage 1 line drawing & wash from Stage 2…",
+                                "progress_pct": int(round((done / total_steps) * 100)),
+                            }
+                        )
+                        new_path, new_ld_path, old_path, old_ld_path = _refresh_stage1_from_blockin(
+                            stages, current_rgb, ground_rgb, user_id, settings
+                        )
+                        _commit_plan()
+                        _delete_layer_file(old_path, user_id, settings)
+                        _delete_layer_file(old_ld_path, user_id, settings)
+
+                        stage_s = time.perf_counter() - t_stage
+                        LAYER_STAGE_DURATION.labels(stage_kind="stage1_underdrawing", outcome="ok").observe(stage_s)
+                        done += 1
+                        job.publish(
+                            {
+                                "event": "stage_ready",
+                                "stage_index": 1,
+                                "image_path": new_path,
+                                "line_drawing_path": new_ld_path,
+                                "meta": {
+                                    "source": "blockin_underdrawing_wash",
+                                    "timings_ms": {"total": int(round(stage_s * 1000))},
+                                },
+                                "progress_pct": int(round((done / total_steps) * 100)),
+                            }
+                        )
+                        continue
+
+                    peel_prompt = (stages[k].get("reverse_peel_prompt") or "").strip()
+                    if not peel_prompt:
+                        peel_prompt = (
+                            f"Subtract ONLY the paint strokes and elements added in stage '{stages[k].get('title', k)}', "
+                            "and simplify ONLY the space left behind by any removed object into the continuous underlying "
+                            "background wash—NEVER make up, add, or change any remaining structure."
+                        )
+                    job.publish(
+                        {
+                            "event": "peeling",
+                            "stage_index": target_idx,
+                            "from_stage": k,
+                            "label": f"Peeling Stage {k} → {target_idx}: {stages[k].get('title', '')}",
+                            "progress_pct": int(round((done / total_steps) * 100)),
+                        }
                     )
-                job.publish(
-                    {
-                        "event": "peeling",
-                        "stage_index": target_idx,
-                        "from_stage": k,
-                        "label": f"Peeling Stage {k} → {target_idx}: {stages[k].get('title', '')}",
-                        "progress_pct": int(round((done / total_steps) * 100)),
-                    }
-                )
-                peeled_rgb, meta = peel_painting_stage_vlm(
-                    current_rgb,
-                    peel_prompt,
-                    ground_hex=ground_hex,
-                    api_key=settings.gemini_api_key,
-                    image_model=image_model,
-                    target_stage_index=target_idx,
-                    total_stages=len(stages),
-                    finished_rgb=finished_rgb,
-                    strategy_brief=strategy_brief,
-                    cancel_event=job.cancel_event,
-                    on_progress=job.publish,
-                )
-                old_path = stages[target_idx].get("image_path")
-                new_path = _save_stage_jpeg(peeled_rgb, user_id, settings)
-                stages[target_idx]["image_path"] = new_path
-                current_rgb = peeled_rgb
+                    peeled_rgb, meta = peel_painting_stage_vlm(
+                        current_rgb,
+                        peel_prompt,
+                        ground_hex=ground_hex,
+                        api_key=settings.gemini_api_key,
+                        image_model=image_model,
+                        target_stage_index=target_idx,
+                        total_stages=len(stages),
+                        finished_rgb=finished_rgb,
+                        strategy_brief=strategy_brief,
+                        cancel_event=job.cancel_event,
+                        on_progress=job.publish,
+                    )
+                    old_path = stages[target_idx].get("image_path")
+                    new_path = _save_stage_jpeg(peeled_rgb, user_id, settings)
+                    stages[target_idx]["image_path"] = new_path
+                    current_rgb = peeled_rgb
 
-                _commit_plan()
-                _delete_layer_file(old_path, user_id, settings)
+                    _commit_plan()
+                    _delete_layer_file(old_path, user_id, settings)
 
-                stage_s = time.perf_counter() - t_stage
-                LAYER_STAGE_DURATION.labels(stage_kind="gemini_peel", outcome="ok").observe(stage_s)
-                done += 1
-                job.publish(
-                    {
-                        "event": "stage_ready",
-                        "stage_index": target_idx,
-                        "image_path": new_path,
-                        "meta": meta,
-                        "progress_pct": int(round((done / total_steps) * 100)),
-                    }
-                )
+                    stage_s = time.perf_counter() - t_stage
+                    LAYER_STAGE_DURATION.labels(stage_kind="gemini_peel", outcome="ok").observe(stage_s)
+                    done += 1
+                    job.publish(
+                        {
+                            "event": "stage_ready",
+                            "stage_index": target_idx,
+                            "image_path": new_path,
+                            "meta": meta,
+                            "progress_pct": int(round((done / total_steps) * 100)),
+                        }
+                    )
 
             final_plan_dict = _commit_plan(new_status="ready", clear_err=True)
             total_ms = int(round((time.perf_counter() - t_job) * 1000))
@@ -1006,7 +1219,12 @@ def repeel_layer_stage(
             detail="GEMINI_API_KEY is not configured yet.",
         )
 
-    source_idx = stage_index + 1
+    strategy_brief = plan.strategy_brief_json if isinstance(plan.strategy_brief_json, dict) else None
+    source_idx = (
+        5
+        if (len(stages) == 7 and stage_index == 2 and _media_file_exists(stages[5].get("image_path"), user.id, settings))
+        else stage_index + 1
+    )
     if not stages[source_idx].get("image_path"):
         raise HTTPException(status_code=400, detail="The upper stage must be rendered first.")
 
@@ -1018,50 +1236,194 @@ def repeel_layer_stage(
     image_model = _pick_image_model(plan.quality_tier, settings)
     t0 = time.perf_counter()
 
+    def _ensure_ground_rgb(ref_w: int, ref_h: int) -> np.ndarray:
+        if stages[0].get("image_path"):
+            return _load_rgb(stages[0]["image_path"], user.id, settings)
+        g_rgb = render_toned_linen_ground(ref_w, ref_h, ground_hex)
+        stages[0]["image_path"] = _save_stage_jpeg(g_rgb, user.id, settings)
+        return g_rgb
+
+    def _recompose_and_save_3_4(s2_arr: np.ndarray, s5_arr: np.ndarray) -> None:
+        s3_arr, s4_arr, _ = compose_regional_stages_oklab(s2_arr, s5_arr, strategy_brief)
+        old_3 = stages[3].get("image_path")
+        old_4 = stages[4].get("image_path")
+        stages[3]["image_path"] = _save_stage_jpeg(s3_arr, user.id, settings)
+        stages[4]["image_path"] = _save_stage_jpeg(s4_arr, user.id, settings)
+        _delete_layer_file(old_3, user.id, settings)
+        _delete_layer_file(old_4, user.id, settings)
+
     try:
-        current_rgb = _load_rgb(stages[source_idx]["image_path"], user.id, settings)
         finished_rgb = (
             _load_rgb(stages[-1]["image_path"], user.id, settings)
             if stages[-1].get("image_path")
             else None
         )
         end_idx = 2 if payload.cascade else stage_index
-        for target_idx in range(stage_index, end_idx - 1, -1):
-            upper_idx = target_idx + 1
-            prompt = (stages[upper_idx].get("reverse_peel_prompt") or "").strip()
-            if not prompt:
-                prompt = (
-                    f"Subtract ONLY the paint strokes and elements added in stage '{stages[upper_idx].get('title', upper_idx)}', "
-                    "and simplify ONLY the space left behind by any removed object into the continuous underlying "
-                    "background wash—NEVER make up, add, or change any remaining structure."
-                )
-            peeled_rgb, _ = peel_painting_stage_vlm(
-                current_rgb,
-                prompt,
-                ground_hex=ground_hex,
-                api_key=settings.gemini_api_key,
-                image_model=image_model,
-                target_stage_index=target_idx,
-                total_stages=len(stages),
-                finished_rgb=finished_rgb,
-                strategy_brief=plan.strategy_brief_json if isinstance(plan.strategy_brief_json, dict) else None,
-            )
-            old_path = stages[target_idx].get("image_path")
-            stages[target_idx]["image_path"] = _save_stage_jpeg(peeled_rgb, user.id, settings)
-            _delete_layer_file(old_path, user.id, settings)
-            current_rgb = peeled_rgb
 
-        if end_idx <= 2 <= stage_index:
-            if stages[0].get("image_path"):
-                ground_rgb = _load_rgb(stages[0]["image_path"], user.id, settings)
+        if len(stages) == 7:
+            if stage_index == 5:
+                s6_rgb = _load_rgb(stages[6]["image_path"], user.id, settings)
+                prompt5 = (
+                    payload.reverse_peel_prompt.strip()
+                    if payload.reverse_peel_prompt and payload.reverse_peel_prompt.strip()
+                    else (stages[6].get("reverse_peel_prompt") or "").strip()
+                    or "Subtract ONLY final crisp defining details, thin overlays, and pinpoint impasto accents."
+                )
+                s5_rgb, _ = peel_painting_stage_vlm(
+                    s6_rgb,
+                    prompt5,
+                    ground_hex=ground_hex,
+                    api_key=settings.gemini_api_key,
+                    image_model=image_model,
+                    target_stage_index=5,
+                    total_stages=7,
+                    finished_rgb=finished_rgb,
+                    strategy_brief=strategy_brief,
+                )
+                old_5 = stages[5].get("image_path")
+                stages[5]["image_path"] = _save_stage_jpeg(s5_rgb, user.id, settings)
+                _delete_layer_file(old_5, user.id, settings)
+                if payload.cascade:
+                    s2_prompt = build_stage2_foundational_peel_prompt(stages, strategy_brief)
+                    s2_rgb, _ = peel_painting_stage_vlm(
+                        s5_rgb,
+                        s2_prompt,
+                        ground_hex=ground_hex,
+                        api_key=settings.gemini_api_key,
+                        image_model=image_model,
+                        target_stage_index=2,
+                        total_stages=7,
+                        finished_rgb=finished_rgb,
+                        strategy_brief=strategy_brief,
+                    )
+                    old_2 = stages[2].get("image_path")
+                    stages[2]["image_path"] = _save_stage_jpeg(s2_rgb, user.id, settings)
+                    _delete_layer_file(old_2, user.id, settings)
+                    _recompose_and_save_3_4(s2_rgb, s5_rgb)
+                    g_rgb = _ensure_ground_rgb(s2_rgb.shape[1], s2_rgb.shape[0])
+                    _, _, old_s1_img, old_s1_ld = _refresh_stage1_from_blockin(
+                        stages, s2_rgb, g_rgb, user.id, settings
+                    )
+                    _delete_layer_file(old_s1_img, user.id, settings)
+                    _delete_layer_file(old_s1_ld, user.id, settings)
+                elif _media_file_exists(stages[2].get("image_path"), user.id, settings):
+                    s2_rgb = _load_rgb(stages[2]["image_path"], user.id, settings)
+                    _recompose_and_save_3_4(s2_rgb, s5_rgb)
+            elif stage_index == 2:
+                src_rgb = _load_rgb(stages[source_idx]["image_path"], user.id, settings)
+                s2_prompt = (
+                    payload.reverse_peel_prompt.strip()
+                    if payload.reverse_peel_prompt and payload.reverse_peel_prompt.strip()
+                    else build_stage2_foundational_peel_prompt(stages, strategy_brief)
+                )
+                s2_rgb, _ = peel_painting_stage_vlm(
+                    src_rgb,
+                    s2_prompt,
+                    ground_hex=ground_hex,
+                    api_key=settings.gemini_api_key,
+                    image_model=image_model,
+                    target_stage_index=2,
+                    total_stages=7,
+                    finished_rgb=finished_rgb,
+                    strategy_brief=strategy_brief,
+                )
+                old_2 = stages[2].get("image_path")
+                stages[2]["image_path"] = _save_stage_jpeg(s2_rgb, user.id, settings)
+                _delete_layer_file(old_2, user.id, settings)
+                if _media_file_exists(stages[5].get("image_path"), user.id, settings):
+                    s5_rgb = _load_rgb(stages[5]["image_path"], user.id, settings)
+                    _recompose_and_save_3_4(s2_rgb, s5_rgb)
+                g_rgb = _ensure_ground_rgb(s2_rgb.shape[1], s2_rgb.shape[0])
+                _, _, old_s1_img, old_s1_ld = _refresh_stage1_from_blockin(
+                    stages, s2_rgb, g_rgb, user.id, settings
+                )
+                _delete_layer_file(old_s1_img, user.id, settings)
+                _delete_layer_file(old_s1_ld, user.id, settings)
+            elif payload.cascade and _media_file_exists(stages[5].get("image_path"), user.id, settings):
+                s5_rgb = _load_rgb(stages[5]["image_path"], user.id, settings)
+                s2_prompt = build_stage2_foundational_peel_prompt(stages, strategy_brief)
+                s2_rgb, _ = peel_painting_stage_vlm(
+                    s5_rgb,
+                    s2_prompt,
+                    ground_hex=ground_hex,
+                    api_key=settings.gemini_api_key,
+                    image_model=image_model,
+                    target_stage_index=2,
+                    total_stages=7,
+                    finished_rgb=finished_rgb,
+                    strategy_brief=strategy_brief,
+                )
+                old_2 = stages[2].get("image_path")
+                stages[2]["image_path"] = _save_stage_jpeg(s2_rgb, user.id, settings)
+                _delete_layer_file(old_2, user.id, settings)
+                _recompose_and_save_3_4(s2_rgb, s5_rgb)
+                g_rgb = _ensure_ground_rgb(s2_rgb.shape[1], s2_rgb.shape[0])
+                _, _, old_s1_img, old_s1_ld = _refresh_stage1_from_blockin(
+                    stages, s2_rgb, g_rgb, user.id, settings
+                )
+                _delete_layer_file(old_s1_img, user.id, settings)
+                _delete_layer_file(old_s1_ld, user.id, settings)
             else:
-                ground_rgb = render_toned_linen_ground(current_rgb.shape[1], current_rgb.shape[0], ground_hex)
-                stages[0]["image_path"] = _save_stage_jpeg(ground_rgb, user.id, settings)
-            _, _, old_s1_img, old_s1_ld = _refresh_stage1_from_blockin(
-                stages, current_rgb, ground_rgb, user.id, settings
-            )
-            _delete_layer_file(old_s1_img, user.id, settings)
-            _delete_layer_file(old_s1_ld, user.id, settings)
+                upper_rgb = _load_rgb(stages[stage_index + 1]["image_path"], user.id, settings)
+                prompt = (stages[stage_index + 1].get("reverse_peel_prompt") or "").strip() or (
+                    f"Subtract ONLY the paint strokes and elements added in stage '{stages[stage_index + 1].get('title', stage_index + 1)}'."
+                )
+                peeled_rgb, _ = peel_painting_stage_vlm(
+                    upper_rgb,
+                    prompt,
+                    ground_hex=ground_hex,
+                    api_key=settings.gemini_api_key,
+                    image_model=image_model,
+                    target_stage_index=stage_index,
+                    total_stages=7,
+                    finished_rgb=finished_rgb,
+                    strategy_brief=strategy_brief,
+                )
+                _w1, w2, w3, _ = compute_spatial_zone_weights(upper_rgb, strategy_brief)
+                active_w = (w2 if stage_index == 3 else w3)[..., None]
+                blended = oklab_to_srgb(
+                    (1.0 - active_w) * srgb_to_oklab(upper_rgb) + active_w * srgb_to_oklab(peeled_rgb)
+                )
+                blended = np.where(active_w <= 0.0, upper_rgb, np.where(active_w >= 1.0, peeled_rgb, blended)).astype(
+                    np.uint8
+                )
+                old_path = stages[stage_index].get("image_path")
+                stages[stage_index]["image_path"] = _save_stage_jpeg(blended, user.id, settings)
+                _delete_layer_file(old_path, user.id, settings)
+        else:
+            current_rgb = _load_rgb(stages[source_idx]["image_path"], user.id, settings)
+            for target_idx in range(stage_index, end_idx - 1, -1):
+                upper_idx = target_idx + 1
+                prompt = (stages[upper_idx].get("reverse_peel_prompt") or "").strip()
+                if not prompt:
+                    prompt = (
+                        f"Subtract ONLY the paint strokes and elements added in stage '{stages[upper_idx].get('title', upper_idx)}', "
+                        "and simplify ONLY the space left behind by any removed object into the continuous underlying "
+                        "background wash—NEVER make up, add, or change any remaining structure."
+                    )
+                peeled_rgb, _ = peel_painting_stage_vlm(
+                    current_rgb,
+                    prompt,
+                    ground_hex=ground_hex,
+                    api_key=settings.gemini_api_key,
+                    image_model=image_model,
+                    target_stage_index=target_idx,
+                    total_stages=len(stages),
+                    finished_rgb=finished_rgb,
+                    strategy_brief=strategy_brief,
+                )
+                old_path = stages[target_idx].get("image_path")
+                stages[target_idx]["image_path"] = _save_stage_jpeg(peeled_rgb, user.id, settings)
+                _delete_layer_file(old_path, user.id, settings)
+                current_rgb = peeled_rgb
+
+            if end_idx <= 2 <= stage_index:
+                ground_rgb = _ensure_ground_rgb(current_rgb.shape[1], current_rgb.shape[0])
+                _, _, old_s1_img, old_s1_ld = _refresh_stage1_from_blockin(
+                    stages, current_rgb, ground_rgb, user.id, settings
+                )
+                _delete_layer_file(old_s1_img, user.id, settings)
+                _delete_layer_file(old_s1_ld, user.id, settings)
 
         plan.stages_json = stages
         plan.status = "ready"

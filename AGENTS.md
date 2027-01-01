@@ -10,7 +10,8 @@ Read **[docs/DESIGN_DECISIONS.md](docs/DESIGN_DECISIONS.md)** before making arch
 ## Commands
 Run from the repo root (`/Users/j/code/colour-eye`):
 - **Start app (dev):** `.venv/bin/uvicorn backend.main:app --reload --reload-dir backend --port 8000`
-- **Run backend tests:** `.venv/bin/pytest -v`
+- **Run backend tests:** `.venv/bin/pytest -v` *(automatically excludes `live_gemini` via `pyproject.toml`)*
+- **Manual-only live Gemini Layer Simulator eval (NEVER run on deployments or routine checks unless explicitly asked by the user; saves contact sheets to `data/eval_runs/`):** `.venv/bin/pytest tests/test_layer_sim_live_eval.py -m live_gemini --run-live-gemini -v -s --tb=short`
 - **Run migrations:** `.venv/bin/alembic upgrade head`
 - **Create migration after changing `backend/models.py`:** `.venv/bin/alembic revision --autogenerate -m "describe change"`
 - **JS syntax check:** `node --check src/color.js src/styleEngine.js src/semantics.js src/forms.js src/studioGuide.js src/api.js src/lineDrawing.js src/paintByNumbers.js src/layerSimulator.js src/mixerIsometric.js src/mixerOption3Carousel.js src/paintMixer.js src/app.js`

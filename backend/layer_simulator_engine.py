@@ -499,8 +499,9 @@ def extract_blockin_line_drawing(
         if (default_dir / "teed" / "teed.onnx").is_file():
             effective_models_dir = default_dir
 
-    lines_bw: np.ndarray | None = None
-    if effective_models_dir is not None:
+    def _run_teed(edge_thr: int, focus: int, floor: float) -> np.ndarray | None:
+        if effective_models_dir is None:
+            return None
         try:
             from backend.line_drawing_engine import get_line_drawing_engine
 
@@ -510,8 +511,8 @@ def extract_blockin_line_drawing(
             engine = get_line_drawing_engine(effective_models_dir)
             png_out, _ = engine.generate(
                 raw_bytes,
-                edge_threshold=edge_threshold,
-                feature_focus=feature_focus,
+                edge_threshold=edge_thr,
+                feature_focus=focus,
                 subject_prompt="",
                 thin_lines=False,
             )
@@ -524,14 +525,24 @@ def extract_blockin_line_drawing(
                     ink = cv2.dilate(ink, np.ones((dk, dk), dtype=np.uint8))
                 interp = cv2.INTER_AREA if ratio > 1.0 else cv2.INTER_CUBIC
                 ink = cv2.resize(ink, (w, h), interpolation=interp)
-            ink = np.clip((ink.astype(np.float32) - 35.0) * (255.0 / 130.0), 0.0, 255.0).astype(np.uint8)
-            lines_bw = 255 - ink
+            ink = np.clip((ink.astype(np.float32) - floor) * (255.0 / max(1.0, 165.0 - floor)), 0.0, 255.0).astype(
+                np.uint8
+            )
+            return 255 - ink
         except Exception as exc:
             _log.warning("stage1_teed_fallback_to_sobel", extra={"err": str(exc), "dims": f"{w}x{h}"})
-            lines_bw = None
+            return None
+
+    lines_bw: np.ndarray | None = _run_teed(edge_threshold, feature_focus, 35.0)
+    if lines_bw is not None and float((lines_bw < 180).mean()) < 0.008:
+        soft_lines = _run_teed(48, 62, 20.0)
+        if soft_lines is not None:
+            lines_bw = np.minimum(lines_bw, soft_lines)
 
     if lines_bw is None:
         lines_bw = _fallback_structural_lines_bw(coarse_rgb)
+    elif float((lines_bw < 180).mean()) < 0.005:
+        lines_bw = np.minimum(lines_bw, _fallback_structural_lines_bw(coarse_rgb))
 
     return lines_bw, _encode_gray_png_bytes(lines_bw)
 
@@ -689,17 +700,19 @@ def _make_bridge_stage(slot: int, total_missing_idx: int) -> dict[str, Any]:
             },
             "artist_notes": (
                 "Develop painterly form modeling, brushwork texture, and local colour variations inside Area 1 "
-                "ONLY, while leaving Areas 2 and 3 in Stage 2's clean major-value block-in—still before final "
-                "crisp highlights and cross-area linear accents."
+                "ONLY, while leaving Areas 2 and 3 in Stage 2's soft-edged foundational oil washes—still before final "
+                "crisp highlights, airy top-layer dabs, and cross-area linear accents."
             ),
             "reverse_peel_prompt": (
-                "Subtract ONLY the painterly surface brushwork, texture strokes, and localized colour variations "
-                "added in Area 1, and simplify ONLY the space left behind by any removed stroke seamlessly into "
-                "Stage 2's clean underlying major-value block-in planes while preserving Area 1's exact true "
-                "average local hue, value, and colour temperature. Keep Areas 2 and 3 untouched in clean block-in "
-                "and 100% colour-identical strictly inside their exact pixel boundaries—NEVER make up stuff, add "
-                "stuff, move edges, make unnecessary colour changes, or change the structure in any way that "
-                "would cause a wrong thing to be drawn or painted requiring fixing in later layers."
+                "Subtract ONLY the painterly surface brushwork, perforated/dabbed top-layer strokes (extending the "
+                "continuous sky, water, wall, or ground wash behind them—NEVER merging sparse foliage/dabs into a "
+                "solid opaque block), and localized colour variations added in Area 1, and soften solid forms "
+                "inside Area 1 into Stage 2's softer-edged, loose oil underpainting washes while preserving Area 1's "
+                "exact true average local hue, value, and colour temperature. Keep Areas 2 and 3 untouched in soft "
+                "foundational washes and 100% colour-identical strictly inside their exact pixel boundaries—NEVER "
+                "make up stuff, add stuff, move edges, sharpen blurry dabs into invented objects, make unnecessary "
+                "colour changes, or change the structure in any way that would cause a wrong thing to be drawn or "
+                "painted requiring fixing in later layers."
             ),
         },
         {
@@ -716,17 +729,19 @@ def _make_bridge_stage(slot: int, total_missing_idx: int) -> dict[str, Any]:
             },
             "artist_notes": (
                 "Develop painterly form modeling, mid-tone transitions, and local colour variations inside Area 2 "
-                "ONLY, keeping Area 1 modeled and Area 3 in Stage 2's clean major-value block-in—still before "
-                "final crisp detail strokes and highlights."
+                "ONLY, keeping Area 1 modeled and Area 3 in Stage 2's soft-edged foundational oil washes—still before "
+                "final crisp detail strokes, airy top-layer dabs, and highlights."
             ),
             "reverse_peel_prompt": (
-                "Subtract ONLY the painterly surface brushwork, half-tone subdivisions, and localized colour "
-                "variations added in Area 2, and simplify ONLY the space left behind seamlessly into Stage 2's "
-                "clean underlying major-value block-in planes while preserving Area 2's exact true average local "
-                "hue, value, and colour temperature. Keep Area 1 100% untouched and colour-identical with full "
-                "painterly brushwork intact and keep Area 3 untouched and colour-identical in clean block-in—"
-                "NEVER make up stuff, add stuff, make unnecessary colour changes, relocate, or alter any "
-                "structure, pose, or likeness."
+                "Subtract ONLY the painterly surface brushwork, perforated/dabbed top-layer strokes (extending the "
+                "continuous underlying sky, water, wall, or ground wash—NEVER merging sparse foliage/dabs into a solid "
+                "opaque block), half-tone subdivisions, and localized colour variations added in Area 2, and soften "
+                "solid forms inside Area 2 into Stage 2's softer-edged, loose oil underpainting washes while "
+                "preserving Area 2's exact true average local hue, value, and colour temperature. Keep Area 1 100% "
+                "untouched and colour-identical with full painterly brushwork intact and keep Area 3 untouched and "
+                "colour-identical in soft foundational washes—NEVER make up stuff, add stuff, sharpen blurry dabs "
+                "into invented objects, make unnecessary colour changes, relocate, or alter any structure, pose, or "
+                "likeness."
             ),
         },
         {
@@ -747,12 +762,14 @@ def _make_bridge_stage(slot: int, total_missing_idx: int) -> dict[str, Any]:
                 "before final crisp defining details and highlights."
             ),
             "reverse_peel_prompt": (
-                "Subtract ONLY the painterly surface brushwork, texture dabs, and localized colour variations "
-                "added in Area 3, and simplify ONLY the space left behind seamlessly into Stage 2's clean "
-                "underlying major-value block-in planes while preserving Area 3's exact true average local hue, "
-                "value, and colour temperature. Keep Areas 1 and 2 100% untouched and colour-identical with full "
-                "painterly brushwork intact—NEVER make up stuff, add stuff, make unnecessary colour changes, "
-                "relocate, or alter any structure, pose, or likeness."
+                "Subtract ONLY the painterly surface brushwork, perforated/dabbed top-layer strokes (extending the "
+                "continuous underlying sky, water, wall, or ground wash—NEVER merging sparse foliage/dabs into a solid "
+                "opaque block), and localized colour variations added in Area 3, and soften solid forms inside Area 3 "
+                "into Stage 2's softer-edged, loose oil underpainting washes while preserving Area 3's exact true "
+                "average local hue, value, and colour temperature. Keep Areas 1 and 2 100% untouched and "
+                "colour-identical with full painterly brushwork intact—NEVER make up stuff, add stuff, sharpen blurry "
+                "dabs into invented objects, make unnecessary colour changes, relocate, or alter any structure, pose, "
+                "or likeness."
             ),
         },
     ]
@@ -812,16 +829,19 @@ def _stage_blueprint_lines(target_stages: int, strategy_brief: dict[str, Any] | 
         "moved, or reshaped elements, or Stage 1 would draw wrong lines that require fixing in later layers."
     )
     lines.append(
-        "- Stage 2 (`thin_wash` or `opaque_block_in`, Full-Canvas Major Shapes & Value Block-In — Preserving Bare "
-        "Ground): Complete, clean, calm, broad/flat block-in of ALL major shapes and light-vs-shadow value planes "
-        "across 100% of the canvas locked strictly to the EXACT pixel coordinates and structural boundaries of the "
-        "finished painting — zero surface brushwork clutter, texture dabs, or fine details (do NOT waste Stage 3 "
-        "on another global block-in; Stage 2 IS the unified major-value block-in across all three spatial areas!). "
-        "Carefully leave bare warm toned ground open wherever toned ground remains visible; preserve the "
-        "exact true local hue, value, and colour temperature of every mass from the finished painting (NO "
-        "unnecessary colour changes or invented muted/earth underpainting shifts that would force repainting "
-        "the colour later); keep genuine thin oil paint texture on linen (`NO flat cartoon/vector cutouts, NO "
-        "fine details, and NEVER make up, add, move, resize, or re-compose any structure — nothing may appear "
+        "- Stage 2 (`thin_wash` or `opaque_block_in`, Foundational Oil Washes & Core Value Masses — Preserving Bare "
+        "Ground): Soft-edged, loose, brushy oil underpainting washes establishing continuous background/ground planes "
+        "and solid primary core masses across 100% of the canvas locked strictly to the EXACT pixel coordinates and "
+        "structural boundaries of the finished painting — zero surface brushwork clutter, texture dabs, or fine "
+        "details (do NOT waste Stage 3 on another global block-in; Stage 2 IS the unified foundational wash across "
+        "all three spatial areas!). Airy/perforated foliage dabs over sky, floating water-surface dabs/lily pads, "
+        "small distant top-layer craft/props, and crisp details MUST be subtracted so the continuous sky/water/wall "
+        "wash runs cleanly beneath them (NEVER turn sparse dabs into a solid opaque green/dark blob!). Carefully "
+        "leave bare warm toned ground open wherever toned ground remains visible; preserve the exact true local "
+        "hue, value, and colour temperature of every mass from the finished painting (NO unnecessary colour changes "
+        "or invented muted/earth underpainting shifts that would force repainting the colour later); keep authentic "
+        "soft-edged thin oil paint texture on linen (`NO flat cartoon/vector cutouts, NO hard-edged gouache polygons, "
+        "NO fine details, and NEVER make up, add, move, resize, or re-compose any structure — nothing may appear "
         "in Stage 2 that would draw or paint a wrong thing requiring fixing in later layers`; "
         "`reverse_peel_prompt`: \"\")."
     )
@@ -832,42 +852,48 @@ def _stage_blueprint_lines(target_stages: int, strategy_brief: dict[str, Any] | 
             [
                 f"- Stage 3 (`opaque_block_in`, {a1_label} Form Modeling & Brushwork): Develop painterly form "
                 f"modeling, brushwork texture, and local colour variations in **Area 1 ({a1_label}: {a1_desc}) "
-                "ONLY**, while **Area 2 and Area 3 remain in Stage 2's clean major-value block-in**. The stage "
+                "ONLY**, while **Area 2 and Area 3 remain in Stage 2's soft-edged foundational oil washes**. The stage "
                 f"`title` MUST name this spatial area (e.g., `Stage 3 · {a1_label}: ...`). `reverse_peel_prompt` "
-                "MUST ONLY subtract the painterly modeling, surface texture strokes, and colour variations added "
-                f"in {a1_label} (simplifying any space left behind by removed small strokes into {a1_label}'s "
-                f"clean underlying value planes) keeping {a1_label}'s exact true average local hue and value so "
-                f"{a1_label} returns to Stage 2's clean major-value block-in smoothness matching {a2_label} and "
-                f"{a3_label}, while keeping {a2_label} and {a3_label} 100% untouched and colour-identical (NO "
-                "unnecessary colour changes, re-tinting, or global shifts) and NEVER making up stuff, adding "
-                "stuff, or changing the structure in any way that means a wrong thing will be drawn or painted "
-                "requiring fixing in later layers.",
+                "MUST ONLY subtract perforated/dabbed top-layer strokes (extending the continuous sky/water/wall "
+                "wash behind them—NEVER turning sparse dabs into a solid opaque block) and painterly modeling/surface "
+                f"texture added in {a1_label}, softening solid forms into softer-edged, looser oil underpainting "
+                f"washes keeping {a1_label}'s exact true average local hue and value so {a1_label} returns to Stage "
+                f"2's soft-edged foundational wash matching {a2_label} and {a3_label}, while keeping {a2_label} and "
+                f"{a3_label} 100% untouched and colour-identical (NO unnecessary colour changes, re-tinting, or global "
+                "shifts) and NEVER making up stuff, adding stuff, sharpening loose dabs into invented objects, or "
+                "changing the structure in any way that means a wrong thing will be drawn or painted requiring fixing "
+                "in later layers.",
                 f"- Stage 4 (`opaque_block_in`, {a2_label} Form Modeling & Brushwork): Develop painterly form "
                 f"modeling, brushwork texture, and local colour variations in **Area 2 ({a2_label}: {a2_desc}) "
-                f"ONLY**, while **{a1_label} stays modeled from Stage 3 and {a3_label} remains in Stage 2's clean "
-                f"major-value block-in**. The stage `title` MUST name {a2_label} (e.g., `Stage 4 · {a2_label}: ...`). "
-                "`reverse_peel_prompt` MUST ONLY subtract the painterly modeling and surface brushwork added in "
-                f"{a2_label} (simplifying the space left behind into Stage 2's clean major-value block-in planes "
-                f"keeping {a2_label}'s exact true average local hue and value), while keeping **{a1_label} 100% "
-                f"untouched and colour-identical with full painterly brushwork intact** and **{a3_label} 100% "
-                "untouched and colour-identical in clean block-in**—NO unnecessary colour changes, and NEVER "
-                "making up stuff, adding stuff, or altering structure.",
+                f"ONLY**, while **{a1_label} stays modeled from Stage 3 and {a3_label} remains in Stage 2's "
+                f"soft-edged foundational oil washes**. The stage `title` MUST name {a2_label} (e.g., `Stage 4 · "
+                f"{a2_label}: ...`). `reverse_peel_prompt` MUST ONLY subtract perforated/dabbed top-layer strokes "
+                "(extending the continuous underlying wash—NEVER turning sparse dabs into a solid opaque block) and "
+                f"painterly modeling added in {a2_label}, softening solid forms into Stage 2's softer-edged, looser "
+                f"oil underpainting washes keeping {a2_label}'s exact true average local hue and value, while keeping "
+                f"**{a1_label} 100% untouched and colour-identical with full painterly brushwork intact** and "
+                f"**{a3_label} 100% untouched and colour-identical in soft foundational washes**—NO unnecessary "
+                "colour changes, and NEVER making up stuff, adding stuff, sharpening loose dabs into invented objects, "
+                "or altering structure.",
                 f"- Stage 5 (`opaque_block_in`, {a3_label} Form Modeling & Brushwork): Develop painterly form "
                 f"modeling, brushwork texture, and local colour variations in **Area 3 ({a3_label}: {a3_desc}) "
                 f"ONLY**, while **{a1_label} and {a2_label} stay modeled** (so all 3 areas across the canvas now "
                 "have full painterly modeling, just before final crisp top-layer details & highlights). The stage "
                 f"`title` MUST name {a3_label} (e.g., `Stage 5 · {a3_label}: ...`). `reverse_peel_prompt` MUST "
-                f"ONLY subtract the painterly modeling and surface brushwork added in {a3_label} (simplifying the "
-                f"space left behind into Stage 2's clean major-value block-in planes keeping {a3_label}'s exact "
-                f"true average local hue and value), while keeping **{a1_label} and {a2_label} 100% untouched "
+                "ONLY subtract perforated/dabbed top-layer strokes (extending the continuous underlying wash—NEVER "
+                f"turning sparse dabs into a solid opaque block) and painterly modeling added in {a3_label}, softening "
+                f"solid forms into Stage 2's softer-edged, looser oil underpainting washes keeping {a3_label}'s exact "
+                f"true average local hue and value, while keeping **{a1_label} and {a2_label} 100% untouched "
                 "and colour-identical with full painterly brushwork intact**—NO unnecessary colour changes, NEVER "
-                "removing integral body parts, and NEVER making up, adding, or changing structure.",
+                "removing integral body parts, NEVER sharpening loose dabs into invented objects, and NEVER making "
+                "up, adding, or changing structure.",
                 "- Stage 6 (`linear_overstroke` or `impasto_accent`, Crisp Details, Thin Overlays & Final "
                 "Accents — Finished Painting): Add crisp defining micro-details, thin separate linear overlays "
                 "crossing zones (ONLY if genuinely present in this painting, such as winter twigs, railings, "
                 "lampposts, wires, window muntins, rigging), vibrant colour flashes, and topmost pinpoint impasto "
                 "highlights unifying all three areas. `reverse_peel_prompt` MUST ONLY subtract these crisp "
-                "defining details, thin linear overlays (if present), colour flashes, and topmost pinpoint accents, "
+                "defining details, thin linear overlays (if present), colour flashes, and topmost pinpoint accents "
+                "(NEVER erase soft hazy background tree canopy masses or whole windows/structures), "
                 "simplifying the tiny spots/strokes left behind into Stage 5's modeled brushwork while leaving all "
                 "3 areas' form modeling and structure 100% intact.",
             ]
@@ -877,20 +903,20 @@ def _stage_blueprint_lines(target_stages: int, strategy_brief: dict[str, Any] | 
             (
                 "opaque_block_in",
                 f"{a1_label} Form Modeling & Brushwork",
-                f"Painterly form modeling, brushwork texture, and local colour variations in {a1_label} ({a1_desc}) ONLY—keeping remaining areas in Stage 2's clean major-value block-in.",
-                f"ONLY subtract the painterly modeling and surface brushwork added in {a1_label}, simplify the exact space left behind seamlessly into Stage 2's clean underlying major-value planes keeping {a1_label}'s exact true average local hue and value, keep remaining areas 100% untouched and colour-identical, and NEVER make up, add, or change structure.",
+                f"Painterly form modeling, brushwork texture, and local colour variations in {a1_label} ({a1_desc}) ONLY—keeping remaining areas in Stage 2's soft-edged foundational oil washes.",
+                f"ONLY subtract perforated/dabbed top-layer strokes (extending continuous sky/water/wall behind them—NEVER merging sparse dabs into a solid opaque block) and painterly modeling added in {a1_label}, soften solid forms into Stage 2's softer-edged loose oil underpainting washes keeping {a1_label}'s exact true average local hue and value, keep remaining areas 100% untouched and colour-identical, and NEVER make up, add, sharpen loose dabs, or change structure.",
             ),
             (
                 "opaque_block_in",
                 f"{a2_label} Form Modeling & Brushwork",
-                f"Painterly form modeling, brushwork texture, and local colour variations in {a2_label} ({a2_desc}) ONLY—keeping {a1_label} modeled and remaining area in Stage 2's clean block-in.",
-                f"ONLY subtract the painterly modeling and surface brushwork added in {a2_label}, simplifying the space left behind seamlessly into Stage 2's clean underlying planes keeping {a2_label}'s exact true average local hue and value while keeping {a1_label} 100% untouched and colour-identical with full brushwork intact—NEVER make up, add, or change structure.",
+                f"Painterly form modeling, brushwork texture, and local colour variations in {a2_label} ({a2_desc}) ONLY—keeping {a1_label} modeled and remaining area in Stage 2's soft-edged foundational oil washes.",
+                f"ONLY subtract perforated/dabbed top-layer strokes (extending continuous underlying wash—NEVER merging sparse dabs into a solid opaque block) and painterly modeling added in {a2_label}, softening solid forms into Stage 2's softer-edged loose oil underpainting washes keeping {a2_label}'s exact true average local hue and value while keeping {a1_label} 100% untouched and colour-identical with full brushwork intact—NEVER make up, add, sharpen loose dabs, or change structure.",
             ),
             (
                 "opaque_block_in",
                 f"{a3_label} Form Modeling & Brushwork",
                 f"Painterly form modeling, brushwork texture, and local colour variations in {a3_label} ({a3_desc}) ONLY—completing painterly modeling across all three areas.",
-                f"ONLY subtract the painterly modeling and surface brushwork added in {a3_label}, simplifying the space left behind seamlessly into Stage 2's clean underlying planes keeping {a3_label}'s exact true average local hue and value while keeping {a1_label} and {a2_label} 100% untouched and colour-identical with full brushwork intact—NEVER remove integral anatomy and NEVER make up, add, or change structure.",
+                f"ONLY subtract perforated/dabbed top-layer strokes (extending continuous underlying wash—NEVER merging sparse dabs into a solid opaque block) and painterly modeling added in {a3_label}, softening solid forms into Stage 2's softer-edged loose oil underpainting washes keeping {a3_label}'s exact true average local hue and value while keeping {a1_label} and {a2_label} 100% untouched and colour-identical with full brushwork intact—NEVER remove integral anatomy and NEVER make up, add, sharpen loose dabs, or change structure.",
             ),
         ]
         mid_count = max(0, last_idx - 3)
@@ -1572,20 +1598,43 @@ def _default_spatial_areas_for_scheme(scheme: str) -> list[dict[str, str]]:
     return [dict(item) for item in chosen]
 
 
-def _normalize_spatial_areas(raw_areas: Any, scheme: str) -> list[dict[str, str]]:
+def _sanitize_polygons(raw_polys: Any) -> list[list[list[float]]]:
+    if not isinstance(raw_polys, list):
+        return []
+    out: list[list[list[float]]] = []
+    for poly in raw_polys[:4]:
+        if not isinstance(poly, list) or len(poly) < 3:
+            continue
+        pts: list[list[float]] = []
+        for pt in poly[:64]:
+            if isinstance(pt, (list, tuple)) and len(pt) >= 2:
+                try:
+                    x = max(0.0, min(1000.0, float(pt[0])))
+                    y = max(0.0, min(1000.0, float(pt[1])))
+                    pts.append([round(x, 1), round(y, 1)])
+                except (TypeError, ValueError):
+                    continue
+        if len(pts) >= 3:
+            out.append(pts)
+    return out
+
+
+def _normalize_spatial_areas(raw_areas: Any, scheme: str) -> list[dict[str, Any]]:
     fallbacks = _default_spatial_areas_for_scheme(scheme)
-    parsed: list[dict[str, str]] = []
+    parsed: list[dict[str, Any]] = []
     if isinstance(raw_areas, list):
         for item in raw_areas[:3]:
             if isinstance(item, dict):
                 label = str(item.get("label") or item.get("name") or "").strip()[:80]
                 zone = str(item.get("zone_elements") or item.get("elements") or item.get("description") or "").strip()[:280]
+                polys = _sanitize_polygons(item.get("polygons"))
                 if label or zone:
                     idx = len(parsed)
                     parsed.append(
                         {
                             "label": label or fallbacks[idx]["label"],
                             "zone_elements": zone or fallbacks[idx]["zone_elements"],
+                            "polygons": polys,
                         }
                     )
             elif isinstance(item, str):
@@ -1599,6 +1648,7 @@ def _normalize_spatial_areas(raw_areas: Any, scheme: str) -> list[dict[str, str]
                         {
                             "label": lbl.strip()[:80] or fallbacks[idx]["label"],
                             "zone_elements": desc.strip()[:280] or fallbacks[idx]["zone_elements"],
+                            "polygons": [],
                         }
                     )
                 else:
@@ -1606,11 +1656,388 @@ def _normalize_spatial_areas(raw_areas: Any, scheme: str) -> list[dict[str, str]
                         {
                             "label": fallbacks[idx]["label"],
                             "zone_elements": s[:280],
+                            "polygons": [],
                         }
                     )
     while len(parsed) < 3:
-        parsed.append(dict(fallbacks[len(parsed)]))
+        fb = dict(fallbacks[len(parsed)])
+        fb["polygons"] = []
+        parsed.append(fb)
     return parsed[:3]
+
+
+def _scheme_prior_zone_map(h: int, w: int, scheme: str) -> np.ndarray:
+    """Return uint8 spatial zone labels {0, 1, 2} from the composition's build-up scheme."""
+    labels = np.zeros((h, w), dtype=np.uint8)
+    if scheme in ("back_to_front", "top_to_bottom"):
+        y1 = int(round(h * 0.35))
+        y2 = int(round(h * 0.68))
+        labels[y1:y2, :] = 1
+        labels[y2:, :] = 2
+    elif scheme == "left_to_right":
+        x1 = int(round(w * 0.34))
+        x2 = int(round(w * 0.67))
+        labels[:, x1:x2] = 1
+        labels[:, x2:] = 2
+    elif scheme == "right_to_left":
+        x1 = int(round(w * 0.33))
+        x2 = int(round(w * 0.66))
+        labels[:, x1:x2] = 1
+        labels[:, :x1] = 2
+    elif scheme == "surroundings_to_focal":
+        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+        cx, cy = w * 0.50, h * 0.42
+        rx, ry = max(1.0, w * 0.27), max(1.0, h * 0.28)
+        ell = np.sqrt(((xx - cx) / rx) ** 2 + ((yy - cy) / ry) ** 2)
+        supporting = (ell <= 1.65) | ((yy >= h * 0.55) & (np.abs(xx - w * 0.50) <= w * 0.42))
+        labels[supporting] = 1
+        labels[ell <= 1.0] = 2
+    else:
+        y1 = int(round(h * 0.35))
+        y2 = int(round(h * 0.68))
+        labels[y1:y2, :] = 1
+        labels[y2:, :] = 2
+    return labels
+
+
+def compute_spatial_zone_weights(
+    ref_rgb: np.ndarray,
+    strategy_brief: dict[str, Any] | None,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict[str, Any]]:
+    """
+    Compute SLIC-snapped, softly feathered OKLab compositing weights (W1, W2, W3) summing to 1.0
+    so regional stages S3 and S4 isolate each spatial zone without drifting frozen areas.
+    """
+    from scipy.ndimage import distance_transform_edt
+    from skimage.segmentation import slic
+
+    h, w = ref_rgb.shape[:2]
+    norm = normalize_strategy_brief(strategy_brief or {})
+    scheme = norm["spatial_scheme"]
+    areas = norm["spatial_areas"]
+
+    scale = min(1.0, 320.0 / float(max(1, max(h, w))))
+    sh = max(24, int(round(h * scale)))
+    sw = max(24, int(round(w * scale)))
+    small_ref = (
+        cv2.resize(ref_rgb, (sw, sh), interpolation=cv2.INTER_AREA)
+        if (sh, sw) != (h, w)
+        else ref_rgb
+    )
+
+    source = "scheme_prior_slic"
+    zone_map: np.ndarray | None = None
+
+    valid_zone_polys = [bool(a.get("polygons")) for a in areas]
+    if sum(valid_zone_polys) >= 2:
+        layer_masks: list[np.ndarray] = []
+        total_claimed = np.zeros((sh, sw), dtype=bool)
+        for a in areas:
+            m = np.zeros((sh, sw), dtype=np.uint8)
+            for poly in a.get("polygons") or []:
+                pts = np.array(
+                    [[int(round((p[0] / 1000.0) * (sw - 1))), int(round((p[1] / 1000.0) * (sh - 1)))] for p in poly],
+                    dtype=np.int32,
+                )
+                if len(pts) >= 3:
+                    cv2.fillPoly(m, [pts], 1)
+            mask_b = m > 0
+            layer_masks.append(mask_b)
+            total_claimed |= mask_b
+
+        if float(total_claimed.mean()) >= 0.25:
+            # Resolve overlaps in priority order 2 > 1 > 0 so focal/foreground zones win ties
+            claimed_lbl = np.full((sh, sw), -1, dtype=np.int32)
+            for idx in (0, 1, 2):
+                claimed_lbl[layer_masks[idx]] = idx
+            if not (claimed_lbl >= 0).all():
+                # Fill unclaimed gaps using nearest Euclidean distance to each zone (ties broken 2 > 1 > 0)
+                best_dist = np.full((sh, sw), np.inf, dtype=np.float32)
+                filled = claimed_lbl.copy()
+                for idx in (2, 1, 0):
+                    if not layer_masks[idx].any():
+                        continue
+                    dist = distance_transform_edt(~layer_masks[idx]).astype(np.float32)
+                    closer = (claimed_lbl < 0) & (dist < best_dist)
+                    best_dist[closer] = dist[closer]
+                    filled[closer] = idx
+                candidate = filled.astype(np.uint8)
+            else:
+                candidate = claimed_lbl.astype(np.uint8)
+
+            shares = [float((candidate == i).mean()) for i in (0, 1, 2)]
+            if all(s >= 0.08 for s in shares):
+                zone_map = candidate
+                source = "vision_polygons_slic"
+
+    if zone_map is None:
+        zone_map = _scheme_prior_zone_map(sh, sw, scheme)
+
+    # Snap zone boundaries to actual painted edges via perceptual OKLab SLIC superpixels
+    small_lab = srgb_to_oklab(small_ref).astype(np.float64)
+    try:
+        segs = slic(
+            small_lab,
+            n_segments=200,
+            compactness=0.12,
+            start_label=0,
+            convert2lab=False,
+            channel_axis=-1,
+        )
+        snapped = np.zeros_like(zone_map)
+        for seg_id in np.unique(segs):
+            pix = segs == seg_id
+            counts = np.bincount(zone_map[pix], minlength=3)
+            snapped[pix] = int(np.argmax(counts))
+        # Guard against SLIC collapsing a zone completely
+        if all(float((snapped == i).mean()) >= 0.04 for i in (0, 1, 2)):
+            zone_map = snapped
+    except Exception as exc:
+        _log.warning("spatial_zone_slic_skipped", extra={"err": str(exc)})
+
+    sigma = max(4.5, min(h, w) * 0.014)
+    weights: list[np.ndarray] = []
+    for idx in (0, 1, 2):
+        ind = (zone_map == idx).astype(np.float32)
+        if (sh, sw) != (h, w):
+            ind = cv2.resize(ind, (w, h), interpolation=cv2.INTER_LINEAR)
+        blurred = cv2.GaussianBlur(ind, (0, 0), sigmaX=sigma, sigmaY=sigma)
+        blurred = np.where(blurred < 0.02, 0.0, blurred)
+        blurred = np.where(blurred > 0.98, 1.0, blurred)
+        weights.append(blurred.astype(np.float32))
+
+    w_sum = weights[0] + weights[1] + weights[2]
+    safe = w_sum > 1e-6
+    for idx in (0, 1, 2):
+        weights[idx] = np.where(safe, weights[idx] / np.where(safe, w_sum, 1.0), 1.0 if idx == 0 else 0.0).astype(
+            np.float32
+        )
+
+    meta = {
+        "source": source,
+        "scheme": scheme,
+        "zone_shares": [round(float((zone_map == i).mean()), 3) for i in (0, 1, 2)],
+    }
+    return weights[0], weights[1], weights[2], meta
+
+
+def compose_regional_stages_oklab(
+    s2_rgb: np.ndarray,
+    s5_rgb: np.ndarray,
+    strategy_brief: dict[str, Any] | None,
+) -> tuple[np.ndarray, np.ndarray, dict[str, Any]]:
+    """
+    Deterministically synthesize regional stages S3 and S4 in perceptual OKLab from
+    coherent global washes (S2) and modeled painting (S5):
+      - S3: Area 1 modeled (S5), Areas 2 & 3 locked 100% pixel-identical to S2
+      - S4: Areas 1 & 2 modeled (S5), Area 3 locked 100% pixel-identical to S2
+    """
+    h, w = s5_rgb.shape[:2]
+    if s2_rgb.shape[:2] != (h, w):
+        s2_rgb = cv2.resize(s2_rgb, (w, h), interpolation=cv2.INTER_CUBIC)
+    w1, w2, _w3, meta = compute_spatial_zone_weights(s5_rgb, strategy_brief)
+    lab_s2 = srgb_to_oklab(s2_rgb)
+    lab_s5 = srgb_to_oklab(s5_rgb)
+
+    a3 = np.clip(w1, 0.0, 1.0)[..., None]
+    s3_rgb = oklab_to_srgb((1.0 - a3) * lab_s2 + a3 * lab_s5)
+    # Exact byte-level identity wherever weight is strictly 0 or 1
+    s3_rgb = np.where(a3 <= 0.0, s2_rgb, np.where(a3 >= 1.0, s5_rgb, s3_rgb)).astype(np.uint8)
+
+    a4 = np.clip(w1 + w2, 0.0, 1.0)[..., None]
+    s4_rgb = oklab_to_srgb((1.0 - a4) * lab_s2 + a4 * lab_s5)
+    s4_rgb = np.where(a4 <= 0.0, s2_rgb, np.where(a4 >= 1.0, s5_rgb, s4_rgb)).astype(np.uint8)
+
+    return s3_rgb, s4_rgb, meta
+
+
+def _strip_zone_numbers(text: str) -> str:
+    cleaned = re.sub(r"\b(?:Area|Zone|Stage)\s*\d+\b", "this part of the painting", text, flags=re.IGNORECASE)
+    return re.sub(r"\s{2,}", " ", cleaned).strip()
+
+
+def build_stage2_foundational_peel_prompt(
+    stages: list[dict[str, Any]],
+    strategy_brief: dict[str, Any] | None,
+) -> str:
+    """Build a digit-free, label-free global S5 -> S2 foundational oil-wash removal prompt."""
+    norm = normalize_strategy_brief(strategy_brief or {})
+    bullets: list[str] = [
+        "Across the entire canvas uniformly in one coherent pass, strip away surface brushwork texture, "
+        "fine internal subdivisions, small decorative strokes, and top-layer dabs to leave soft-edged, "
+        "loose, thinned-oil foundational underpainting washes establishing only the main tonal masses and "
+        "continuous background planes at their exact pixel locations and true local hues/values."
+    ]
+    if norm["perforated_or_dabbed_overlays"]:
+        joined = "; ".join(_strip_zone_numbers(x) for x in norm["perforated_or_dabbed_overlays"])
+        bullets.append(
+            f"Subtract these perforated/dabbed top-layer overlays completely and extend the continuous "
+            f"underlying sky, water, wall, or ground wash cleanly beneath them (NEVER merge sparse dabs into "
+            f"solid dark or green opaque cutout blobs): {joined}."
+        )
+    s2_rule = norm["stage_strategy_rules"].get("stage_2_blockin") or ""
+    if s2_rule:
+        bullets.append(_strip_zone_numbers(s2_rule))
+
+    # Extract the active removal clause from stages 3..5 (dropping single-region freeze clauses)
+    for st in stages[3:6]:
+        if not isinstance(st, dict):
+            continue
+        rp = str(st.get("reverse_peel_prompt") or "").strip()
+        if not rp:
+            continue
+        # Keep only clauses before any "Keep Area..." / "Keep ..." freeze directive
+        parts = re.split(r"(?<=[.!?])\s+(?=Keep\b|Leave\b|Freeze\b|Maintain\b)", rp, maxsplit=1)
+        active = parts[0]
+        # Strip inline trailing ", while keeping..." / " while keeping..." freeze tails
+        active = re.sub(r",?\s*\bwhile\s+keeping\b.*$", ".", active, flags=re.IGNORECASE | re.DOTALL)
+        active = _strip_zone_numbers(active)
+        active = re.sub(r"\bin\s+ONLY\s+this\s+part\s+of\s+the\s+painting\b", "", active, flags=re.IGNORECASE)
+        active = re.sub(r"\s{2,}", " ", active).strip()
+        if active:
+            bullets.append(active)
+
+    if norm["genre"] in ("portrait", "figure"):
+        bullets.append(
+            "For the head, face, and hand: keep their exact silhouettes and placement intact, softened into "
+            "broad featureless light-and-shadow oil washes — soft shadow planes over the eye sockets with NO "
+            "sharp open eyes, pupils, eyelashes, brows, wrinkles, or lip creases, and NO invented stubble."
+        )
+    bullets.append(
+        "When subtracting grass blades, foliage dabs, blossoms, or lilies, replace them ONLY with the continuous "
+        "painted pigment wash right underneath them (soft green/ochre grass wash on painted land/banks, soft blue/pink "
+        "wash on water, continuous sky colour wash in sky) — NEVER replace a painted grass bank or land mass with "
+        "raw/bare toned canvas!"
+    )
+    bullets.append(
+        "Paint with bold, loose, squinting-eye early lay-in strokes (#12 flat brush, roughly 25-30% finished): "
+        "visibly simplify EVERY area of the canvas so this layer reads unmistakably as an early oil underpainting "
+        "rather than a near-finished painting."
+    )
+    bullets.append(
+        "Do NOT paint any numbers, digits, labels, text, borders, or newly invented objects/buildings/figures."
+    )
+    return " ".join(bullets)
+
+
+def _sobel_mean(rgb: np.ndarray) -> float:
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY).astype(np.float32)
+    gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
+    gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
+    return float(np.sqrt(gx * gx + gy * gy).mean())
+
+
+def _is_in_place_aligned(align_m: dict[str, Any], min_cc: float) -> bool:
+    return bool(align_m.get("applied")) and float(align_m.get("cc", 0.0)) >= min_cc
+
+
+def _deterministic_stage5_accent_peel_oklab(rgb: np.ndarray) -> np.ndarray:
+    """Gentle perceptual-OKLab micro-detail & pinpoint-highlight softening fallback for S6 -> S5."""
+    smooth = cv2.bilateralFilter(rgb, d=7, sigmaColor=38, sigmaSpace=38)
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY).astype(np.float32)
+    lap = np.abs(cv2.Laplacian(gray, cv2.CV_32F))
+    w = np.clip(lap / 45.0, 0.0, 1.0)
+    w = cv2.GaussianBlur(w, (3, 3), 0.7)[..., None]
+    alpha = 0.55 * w
+    out_lab = (1.0 - alpha) * srgb_to_oklab(rgb) + alpha * srgb_to_oklab(smooth)
+    return oklab_to_srgb(out_lab)
+
+
+def _deterministic_stage2_oil_wash_oklab(rgb: np.ndarray) -> np.ndarray:
+    """Coherent early oil-wash simplification preserving major boundaries & true OKLab hues/values."""
+    h, w = rgb.shape[:2]
+    kern = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    cleaned = cv2.morphologyEx(rgb, cv2.MORPH_OPEN, kern)
+    cleaned = cv2.morphologyEx(cleaned, cv2.MORPH_CLOSE, kern)
+    wash = cleaned
+    for _ in range(3):
+        wash = cv2.bilateralFilter(wash, d=9, sigmaColor=52, sigmaSpace=52)
+    sigma = max(1.6, min(h, w) * 0.003)
+    wash = cv2.GaussianBlur(wash, (0, 0), sigmaX=sigma, sigmaY=sigma)
+    return wash.astype(np.uint8)
+
+
+def preserve_coherent_chromatic_masses_oklab(
+    peeled_rgb: np.ndarray,
+    source_stage_rgb: np.ndarray,
+) -> np.ndarray:
+    """
+    Restore hue/chroma ONLY on coherent high-chroma kept masses (e.g. red chairs, yellow jackets,
+    orange canoes, blue shirts) that drifted to muddy olive/grey during Stage 2 wash simplification,
+    leaving lightness washed and leaving tiny removed dabs untouched.
+    """
+    h, w = source_stage_rgb.shape[:2]
+    if peeled_rgb.shape[:2] != (h, w):
+        peeled_rgb = cv2.resize(peeled_rgb, (w, h), interpolation=cv2.INTER_CUBIC)
+    src_lab = srgb_to_oklab(source_stage_rgb)
+    peel_lab = srgb_to_oklab(peeled_rgb)
+
+    sigma = max(3.0, min(h, w) * 0.010)
+    src_s = cv2.GaussianBlur(src_lab, (0, 0), sigmaX=sigma, sigmaY=sigma)
+    peel_s = cv2.GaussianBlur(peel_lab, (0, 0), sigmaX=sigma, sigmaY=sigma)
+
+    c_src_px = np.hypot(src_lab[..., 1], src_lab[..., 2])
+    c_src = np.hypot(src_s[..., 1], src_s[..., 2])
+    c_peel = np.hypot(peel_s[..., 1], peel_s[..., 2])
+    dot = src_s[..., 1] * peel_s[..., 1] + src_s[..., 2] * peel_s[..., 2]
+    cos_h = dot / np.maximum(c_src * c_peel, 1e-6)
+
+    candidate = (
+        (c_src >= 0.078)
+        & (c_src_px >= 0.072)
+        & (np.abs(peel_lab[..., 0] - src_lab[..., 0]) <= 0.12)
+        & ((c_peel < 0.48 * c_src) | (cos_h < 0.78))
+    )
+    if not candidate.any():
+        return peeled_rgb
+
+    min_area = max(80, int(round(0.0010 * h * w)))
+    n_cc, labels, stats, _ = cv2.connectedComponentsWithStats(candidate.astype(np.uint8), connectivity=8)
+    mask = np.zeros((h, w), dtype=np.float32)
+    any_kept = False
+    for i in range(1, n_cc):
+        if stats[i, cv2.CC_STAT_AREA] >= min_area:
+            mask[labels == i] = 1.0
+            any_kept = True
+    if not any_kept:
+        return peeled_rgb
+
+    src_bilat_lab = srgb_to_oklab(cv2.bilateralFilter(source_stage_rgb, d=7, sigmaColor=42, sigmaSpace=42))
+    mask = np.clip(cv2.GaussianBlur(mask, (0, 0), sigmaX=3.0, sigmaY=3.0), 0.0, 1.0)
+    mask = mask * (c_src_px >= 0.055).astype(np.float32)
+    alpha = (0.78 * mask)[..., None]
+    out_lab = peel_lab.copy()
+    out_lab[..., 1:3] = (1.0 - alpha) * peel_lab[..., 1:3] + alpha * src_bilat_lab[..., 1:3]
+    return oklab_to_srgb(out_lab)
+
+
+def _measure_stage2_drift(
+    peeled_rgb: np.ndarray,
+    source_rgb: np.ndarray,
+    finished_rgb: np.ndarray | None,
+) -> tuple[float, float]:
+    """Return (coarse_32x32_mean_oklab_de, upper_sky_occlusion_pct) to catch wholesale hallucinations."""
+    s_peel = cv2.resize(peeled_rgb, (32, 32), interpolation=cv2.INTER_AREA)
+    s_src = cv2.resize(source_rgb, (32, 32), interpolation=cv2.INTER_AREA)
+    diff = srgb_to_oklab(s_peel) - srgb_to_oklab(s_src)
+    coarse_de = float(np.sqrt(np.sum(diff * diff, axis=-1)).mean())
+
+    ref = finished_rgb if finished_rgb is not None else source_rgb
+    h, w = ref.shape[:2]
+    if peeled_rgb.shape[:2] != (h, w):
+        peeled_cmp = cv2.resize(peeled_rgb, (w, h), interpolation=cv2.INTER_AREA)
+    else:
+        peeled_cmp = peeled_rgb
+    upper_end = max(1, int(round(h * 0.55)))
+    ref_L = srgb_to_oklab(ref[:upper_end, :, :])[:, :, 0]
+    peel_L = srgb_to_oklab(peeled_cmp[:upper_end, :, :])[:, :, 0]
+    bright = ref_L >= 0.60
+    denom = int(bright.sum())
+    if denom == 0:
+        sky_occ = 0.0
+    else:
+        sky_occ = 100.0 * float(((peel_L < (ref_L - 0.14)) & bright).sum()) / float(denom)
+    return coarse_de, sky_occ
 
 
 def normalize_strategy_brief(raw: dict[str, Any]) -> dict[str, Any]:
@@ -1648,6 +2075,7 @@ def normalize_strategy_brief(raw: dict[str, Any]) -> dict[str, Any]:
         "subject_summary": str(raw.get("subject_summary") or "").strip()[:500],
         "painting_style": str(raw.get("painting_style") or "").strip()[:300],
         "integral_elements_keep_intact": _clean_str_list(raw.get("integral_elements_keep_intact")),
+        "perforated_or_dabbed_overlays": _clean_str_list(raw.get("perforated_or_dabbed_overlays")),
         "true_thin_overlays": _clean_str_list(raw.get("true_thin_overlays")),
         "bare_ground_strategy": str(raw.get("bare_ground_strategy") or "").strip()[:350],
         "stage_strategy_rules": stage_rules,
@@ -1669,6 +2097,11 @@ def _format_brief_for_planner(brief: dict[str, Any] | None) -> str:
     )
     rationale_part = f" ({norm['spatial_scheme_rationale']})" if norm["spatial_scheme_rationale"] else ""
     keep_lines = "\n".join(f"  - {x}" for x in norm["integral_elements_keep_intact"]) or "  - Keep main subject layout and anatomy intact."
+    perforated_lines = (
+        "\n".join(f"  - {x}" for x in norm["perforated_or_dabbed_overlays"])
+        if norm["perforated_or_dabbed_overlays"]
+        else "  - None flagged (still subtract any airy leaf/blossom dabs, floating water dabs, or scattered grass/props to reveal the continuous underlying wash rather than merging them into solid opaque blocks)."
+    )
     overlay_lines = (
         "\n".join(f"  - {x}" for x in norm["true_thin_overlays"])
         if norm["true_thin_overlays"]
@@ -1679,7 +2112,7 @@ def _format_brief_for_planner(brief: dict[str, Any] | None) -> str:
     rule_lines = "\n".join(
         f"  - {k}: {v}"
         for k, v in (
-            ("Stage 2 (Full-Canvas Major Shapes & Value Block-In)", sr["stage_2_blockin"]),
+            ("Stage 2 (Foundational Oil Washes & Core Value Masses)", sr["stage_2_blockin"]),
             (f"Stage 3 (Area 1 — {a1['label']})", sr["stage_3_planes"]),
             (f"Stage 4 (Area 2 — {a2['label']})", sr["stage_4_modeling"]),
             (f"Stage 5 (Area 3 — {a3['label']})", sr["stage_5_details"]),
@@ -1689,12 +2122,16 @@ def _format_brief_for_planner(brief: dict[str, Any] | None) -> str:
     )
     return (
         "PRE-ANALYSED VISUAL STRATEGY BRIEF FOR THIS EXACT PAINTING (OBEY STRICTLY):\n"
-        "- NON-NEGOTIABLE SUBTRACTIVE LAW: At every stage going backwards (6 -> 5 -> 4 -> 3 -> 2), ONLY subtract "
-        "elements/strokes/details and simplify the space left behind by any removed object into the continuous "
-        "underlying plane. NEVER make up stuff, add stuff, or move/resize/change the structure in any way that "
-        "means a wrong thing will be drawn or painted that requires fixing in later layers! NEVER make "
-        "unnecessary colour changes—keep exact true local hues, values, and colour temperatures in every "
-        "blocked-in mass and keep non-active areas 100% colour-identical!\n"
+        "- NON-NEGOTIABLE SUBTRACTIVE & OVERPAINTING PHYSICS LAW: At every stage going backwards (6 -> 5 -> 4 -> "
+        "3 -> 2), ONLY subtract elements/strokes/details and simplify the space left behind by any removed object "
+        "into the continuous underlying wash. Broken, airy, or sparse dabs painted over visible continuous sky, water, "
+        "or wall (foliage/blossom dabs, lily-pad dabs, small distant props/boats) were painted LAST and MUST be "
+        "subtracted to reveal the continuous background wash—NEVER merged into a solid opaque cutout block! Solid "
+        "core masses soften internally into softer-edged, loose oil underpainting washes at exact true local hues "
+        "and values. NEVER make up stuff, add stuff, sharpen vague dabs into invented objects, or move/resize/change "
+        "the structure in any way that means a wrong thing will be drawn or painted that requires fixing in later "
+        "layers! NEVER make unnecessary colour changes—keep exact true local hues, values, and colour temperatures "
+        "in every area and keep non-active areas 100% colour-identical!\n"
         f"- Detected Genre: {norm['genre']}\n"
         f"- Spatial Build-Up Scheme ({scheme}): {scheme_lbl}{rationale_part}\n"
         f"- SPATIAL AREAS FOR STAGES 3, 4, 5 (PARTITION 100% OF CANVAS):\n{area_lines}\n"
@@ -1702,6 +2139,7 @@ def _format_brief_for_planner(brief: dict[str, Any] | None) -> str:
         f"- Painting Style: {norm['painting_style']}\n"
         f"- Bare Ground Strategy: {norm['bare_ground_strategy']}\n"
         f"- INTEGRAL ELEMENTS THAT MUST STAY INTACT ACROSS STAGES 2..6:\n{keep_lines}\n"
+        f"- PERFORATED / DABBED OVERLAYS (SUBTRACT TO EXPOSE CONTINUOUS WASH, NEVER SOLIDIFY INTO A BLOB):\n{perforated_lines}\n"
         f"- TRUE THIN SEPARATE OVERLAYS (ONLY remove these on Stage 6 if listed):\n{overlay_lines}\n"
         f"- ANTI-HALLUCINATION GUARDRAILS (NEVER VIOLATE):\n{forbid_lines}\n"
         + (f"- TAILORED STAGE-BY-STAGE STRATEGY:\n{rule_lines}\n\n" if rule_lines else "\n")
@@ -1717,96 +2155,112 @@ def _format_brief_for_peel(
     if not isinstance(brief, dict) or not brief:
         return ""
     norm = normalize_strategy_brief(brief)
-    lines = [
-        "PAINTING-SPECIFIC RULES (PRE-ANALYSED FROM THIS EXACT REFERENCE IMAGE — OBEY STRICTLY):",
-        (
-            f"- Finished Reference Context ({norm['genre']} — context ONLY; NEVER re-add, relocate, or invent "
-            f"objects mentioned here if they were subtracted or are being subtracted on this step): "
-            f"{norm['subject_summary']}"
-            if norm["subject_summary"]
-            else f"- Genre: {norm['genre']}"
-        ),
-        "- NO UNNECESSARY COLOUR CHANGES (STRICT HUE, VALUE & TEMPERATURE LOCK): Keep 100% identical pixel "
+    colour_rule_line = (
+        "- NO UNNECESSARY COLOUR CHANGES (STRICT HUE, VALUE & TEMPERATURE LOCK): Match each painted mass's exact "
+        "true average local hue, lightness/value, warmth/coolness, and saturation from the input image as soft, "
+        "broad, thinned-oil washes—NEVER shift hues (e.g., never shift warm yellow-green land to olive, teal water "
+        "to blue, or warm coral sky to cool pink), NEVER mute or darken colours into invented underpainting tones, "
+        "and NEVER globally colour-grade or re-tint the canvas!"
+        if target_stage_index == 2
+        else "- NO UNNECESSARY COLOUR CHANGES (STRICT HUE, VALUE & TEMPERATURE LOCK): Keep 100% identical pixel "
         "colours (exact hue, lightness/value, warmth/coolness, and saturation) across all untouched and "
         "already-blocked-in areas with ZERO global colour grading, white-balance drift, or re-tinting. Inside "
         "the active area being simplified, match the exact true average local colour already present in that "
         "zone of the input image—NEVER shift hues (e.g., never shift warm yellow-green land to olive, teal "
         "water to blue, or warm coral sky to cool pink) and NEVER mute or darken colours into invented "
-        "underpainting tones!",
+        "underpainting tones!"
+    )
+    lines = [
+        "PAINTING-SPECIFIC RULES (PRE-ANALYSED FROM THIS EXACT REFERENCE IMAGE — OBEY STRICTLY):",
+        f"- Detected Genre: {norm['genre']}",
+        colour_rule_line,
     ]
     if norm["painting_style"]:
         lines.append(f"- Brushwork & Style: {norm['painting_style']}")
     if norm["integral_elements_keep_intact"]:
-        lines.append("- MUST KEEP INTACT (NEVER erase, amputate, or alter):")
+        if target_stage_index == 2:
+            lines.append(
+                "- COARSE OUTER SILHOUETTES & PLACEMENT ONLY (keep exact positions; ignore any phrase below "
+                "asking to preserve fine expression, likeness detail, texture, or sharp interior features — "
+                "smooth ALL interiors into broad, quiet, blurry-edged early oil washes!):"
+            )
+        else:
+            lines.append("- MUST KEEP INTACT (NEVER erase, amputate, or alter):")
         lines.extend(f"  * {x}" for x in norm["integral_elements_keep_intact"])
+    if norm["perforated_or_dabbed_overlays"] and target_stage_index != 5:
+        lines.append(
+            "- PERFORATED / DABBED OVERLAYS (SUBTRACT THESE DABS & EXTEND THE CONTINUOUS UNDERLYING "
+            "SKY/WATER/WALL/GROUND WASH — NEVER MERGE SPARSE DABS INTO A SOLID OPAQUE BLOB):"
+        )
+        lines.extend(f"  * {x}" for x in norm["perforated_or_dabbed_overlays"])
     if norm["peel_do_not_invent"]:
-        lines.append("- DO NOT INVENT OR HALLUCINATE:")
-        lines.extend(f"  * {x}" for x in norm["peel_do_not_invent"])
+        guardrails = (
+            [
+                x
+                for x in norm["peel_do_not_invent"]
+                if not re.search(r"\b(gaze|expression|smiling|smile|likeness|identity)\b", x, flags=re.IGNORECASE)
+            ]
+            if target_stage_index == 2
+            else norm["peel_do_not_invent"]
+        )
+        if guardrails:
+            lines.append("- DO NOT INVENT OR HALLUCINATE:")
+            lines.extend(f"  * {x}" for x in guardrails)
 
     sr = norm["stage_strategy_rules"]
     stage_rule_map = {
-        2: sr.get("stage_3_planes") or sr.get("stage_2_blockin"),
+        2: sr.get("stage_2_blockin"),
         3: sr.get("stage_4_modeling"),
         4: sr.get("stage_5_details"),
         5: sr.get("stage_6_accents") or sr.get("stage_5_details"),
     }
     target_goal = stage_rule_map.get(target_stage_index) if target_stage_index is not None else None
     if target_goal:
+        goal_text = _strip_zone_numbers(target_goal) if target_stage_index == 2 else target_goal
         lines.append(
             f"- STAGE {target_stage_index} IN-PLACE SUBTRACTIVE BOUNDARY (ONLY subtract later-stage elements "
             "and simplify the space left behind them; keep all remaining structure pixel-locked to the input "
-            f"image and NEVER make up, add, move, or re-compose shapes): {target_goal}"
+            f"image and NEVER make up, add, move, or re-compose shapes): {goal_text}"
         )
 
     is_7plus = total_stages is None or total_stages >= 7
-    if is_7plus and target_stage_index in (2, 3, 4):
+    if is_7plus and target_stage_index in (3, 4):
         a1, a2, a3 = norm["spatial_areas"]
         scheme_lbl = SPATIAL_SCHEME_LABELS.get(norm["spatial_scheme"], norm["spatial_scheme"])
         lines.append(f"- REGIONAL ISOLATION LOCK (Scheme: {scheme_lbl}):")
         if target_stage_index == 4:
             lines.append(
-                f"  * ACTIVE REGION TO SIMPLIFY TO CLEAN MAJOR-VALUE BLOCK-IN (EDIT ONLY THIS AREA): "
-                f"Area 3 ({a3['label']}) — {a3['zone_elements']}. Strip surface texture strokes, local "
-                "brushwork dabs, and fine modulations in THIS area ONLY down to clean, calm, broad/flat major "
-                "value & base-colour block-in planes while preserving Area 3's exact true average local hue, "
-                "value, and warmth/coolness from the input image."
+                f"  * ACTIVE REGION TO SIMPLIFY TO SOFT-EDGED FOUNDATIONAL OIL WASHES (EDIT ONLY THIS AREA): "
+                f"Area 3 ({a3['label']}) — {a3['zone_elements']}. First SUBTRACT any perforated/dabbed top-layer "
+                "strokes in this area (extending the continuous sky, water, wall, or ground wash across the vacated "
+                "space — NEVER turning sparse foliage dabs over blue sky into a solid opaque green block!). Second, "
+                "soften solid opaque forms in THIS area ONLY into softer-edged, looser, quieter oil underpainting "
+                "washes (NOT hard-edged flat cutouts) while preserving Area 3's exact true average local hue, value, "
+                "and warmth/coolness from the input image."
             )
             lines.append(
                 "  * FROZEN REGIONS — KEEP 100% PIXEL- AND COLOUR-IDENTICAL WITH FULL PAINTERLY BRUSHWORK INTACT "
-                "(ZERO HUE, VALUE, OR SATURATION SHIFT; DO NOT SIMPLIFY OR BLUR): "
+                "(ZERO HUE, VALUE, OR SATURATION SHIFT; DO NOT SIMPLIFY, SHARPEN, OR BLUR): "
                 f"Area 1 ({a1['label']}: {a1['zone_elements']}) AND "
                 f"Area 2 ({a2['label']}: {a2['zone_elements']})."
             )
         elif target_stage_index == 3:
             lines.append(
-                f"  * ACTIVE REGION TO SIMPLIFY TO CLEAN MAJOR-VALUE BLOCK-IN (EDIT ONLY THIS AREA): "
-                f"Area 2 ({a2['label']}) — {a2['zone_elements']}. Simplify ONLY this area down to clean, calm, "
-                "broad/flat major value & base-colour block-in planes matching the clean block-in smoothness "
-                "already visible in Area 3 while preserving Area 2's exact true average local hue, value, and "
-                "temperature from the input image."
+                f"  * ACTIVE REGION TO SIMPLIFY TO SOFT-EDGED FOUNDATIONAL OIL WASHES (EDIT ONLY THIS AREA): "
+                f"Area 2 ({a2['label']}) — {a2['zone_elements']}. First SUBTRACT any perforated/dabbed top-layer "
+                "strokes in this area (extending the continuous sky, water, wall, or ground wash across the vacated "
+                "space — NEVER turning sparse foliage dabs over blue sky into a solid opaque green block!). Second, "
+                "soften solid opaque forms in ONLY this area into softer-edged, looser, quieter oil underpainting "
+                "washes matching the soft foundational wash smoothness already visible in Area 3 while preserving "
+                "Area 2's exact true average local hue, value, and temperature from the input image."
             )
             lines.append(
                 "  * FROZEN MODELED REGION — KEEP 100% PIXEL- AND COLOUR-IDENTICAL WITH FULL PAINTERLY BRUSHWORK "
                 f"INTACT: Area 1 ({a1['label']}: {a1['zone_elements']})."
             )
             lines.append(
-                "  * FROZEN BLOCKED-IN REGION — KEEP UNTOUCHED IN CLEAN BLOCK-IN AND 100% COLOUR-IDENTICAL "
+                "  * FROZEN WASH REGION — KEEP UNTOUCHED IN SOFT FOUNDATIONAL WASHES AND 100% COLOUR-IDENTICAL "
                 f"(ZERO HUE OR VALUE SHIFT): Area 3 ({a3['label']}: {a3['zone_elements']})."
-            )
-        elif target_stage_index == 2:
-            lines.append(
-                f"  * ACTIVE REGION TO SIMPLIFY TO CLEAN MAJOR-VALUE BLOCK-IN (EDIT ONLY THIS AREA): "
-                f"Area 1 ({a1['label']}) — {a1['zone_elements']}. Simplify ONLY this final modeled area down to "
-                "clean, calm, broad/flat major value & base-colour block-in planes matching the clean block-in "
-                "smoothness of Areas 2 and 3 while preserving Area 1's exact true average local hue, value, and "
-                "warmth/coolness from the input image (completing the Full-Canvas Major Shapes & Value Block-In "
-                "without re-tinting the canvas)."
-            )
-            lines.append(
-                "  * FROZEN BLOCKED-IN REGIONS — KEEP UNTOUCHED IN CLEAN BLOCK-IN AND 100% PIXEL- AND "
-                "COLOUR-IDENTICAL (ZERO HUE, VALUE, TEMPERATURE, OR SATURATION SHIFT—do NOT alter the colour of "
-                f"land, water, or any shape in Areas 2 and 3!): Area 2 ({a2['label']}: {a2['zone_elements']}) "
-                f"AND Area 3 ({a3['label']}: {a3['zone_elements']})."
             )
 
     is_overlay_step = (
@@ -1859,20 +2313,29 @@ def analyze_painting_brief_vlm(
     prompt = (
         "You are a master oil painting instructor inspecting a finished painting BEFORE planning a "
         "7-stage step-by-step painting breakdown (Stage 0 toned ground -> Stage 1 outlines & placement wash -> "
-        "Stage 2 full-canvas clean major shapes & value block-in -> Stage 3 Area 1 form & brushwork -> "
+        "Stage 2 foundational oil washes & core value masses -> Stage 3 Area 1 form & brushwork -> "
         "Stage 4 Area 2 form & brushwork -> Stage 5 Area 3 form & brushwork -> Stage 6 crisp details, thin "
         "overlays & final accents).\n\n"
+        "UNIVERSAL OVERPAINTING PHYSICS RULE (CRITICAL FOR REALISTIC OIL LAYERS):\n"
+        "Ask yourself: 'HOW would a real oil painter lay paint over paint here?' Broken, airy, or sparse dabs "
+        "painted OVER a visible continuous sky, water, or wall (e.g., scattered green tree leaf/blossom dabs over "
+        "blue sky, floating lily-pad dabs or tiny distant boats/buoys on continuous water, wispy grass strokes over "
+        "a ground wash, or small tabletop/cafe props) are painted LAST on top of the continuous wash. Going "
+        "backwards (6 -> 5 -> 4 -> 3 -> 2), those perforated/dabbed overlays MUST be SUBTRACTED to reveal the "
+        "continuous sky/water/wall/ground wash behind them — NEVER merged or filled into a solid opaque dark or "
+        "green cutout blob covering the background!\n\n"
         "NON-NEGOTIABLE SUBTRACTIVE & STRUCTURAL LOCK RULE:\n"
         "At EACH stage going backwards (6 -> 5 -> 4 -> 3 -> 2), the image edit MUST ONLY subtract stuff "
-        "(strokes, details, or foreground objects painted on top in later stages) AND THEN simplify the space "
-        "left behind by the removed object into the continuous underlying background plane (or bare ground), "
-        "or simplify internal subdivisions strictly inside a kept shape's exact outline. It must NEVER make up "
-        "stuff, NEVER add stuff, and NEVER move, resize, relocate, or change the structure in any way that "
-        "means a wrong thing will be drawn (in Stage 1) or painted (in Stages 2..5) that will require fixing "
-        "in later layers. In addition, NEVER make unnecessary colour changes: every stage MUST preserve the "
-        "painting's exact true local colours (hue, value/lightness, warmth/coolness, and saturation)—never "
-        "invent muted, darkened, desaturated, or hue-shifted underpainting tones, and never shift the colour "
-        "of areas outside the active region being simplified.\n\n"
+        "(strokes, details, or foreground objects/dabs painted on top in later stages) AND THEN simplify the space "
+        "left behind by the removed object into the continuous underlying background wash (or bare ground), "
+        "or soften solid internal subdivisions strictly inside a kept shape's exact outline into softer-edged, "
+        "loose painterly oil underpainting washes. It must NEVER make up stuff, NEVER add stuff, NEVER sharpen "
+        "loose impressionist smudges into invented people/boats/props, and NEVER move, resize, relocate, or change "
+        "the structure in any way that means a wrong thing will be drawn (in Stage 1) or painted (in Stages 2..5) "
+        "that will require fixing in later layers. In addition, NEVER make unnecessary colour changes: every stage "
+        "MUST preserve the painting's exact true local colours (hue, value/lightness, warmth/coolness, and "
+        "saturation)—never invent muted, darkened, desaturated, or hue-shifted underpainting tones, and never shift "
+        "the colour of areas outside the active region being simplified.\n\n"
         "Look closely at what is ACTUALLY in this painting and write concrete, painting-specific strategic "
         "rules that will keep every middle stage authentic, strictly simpler than the stage after it, and "
         "100% free of hallucinated details, relocated structures, or amputated subject parts.\n\n"
@@ -1893,8 +2356,19 @@ def analyze_painting_brief_vlm(
         "4. `spatial_areas`: EXACTLY 3 mutually exclusive spatial zones following natural painted form boundaries "
         "that together cover 100% of the canvas, ordered in forward build-up sequence (index 0 = Stage 3 Area 1, "
         "index 1 = Stage 4 Area 2, index 2 = Stage 5 Area 3). Each item has `label` (short name like "
-        "`Background`, `Middle Ground`, `Foreground`, `Left Area`, or `Primary Focal Subject`) and `zone_elements` "
-        "(exact painted objects/planes in that zone).\n"
+        "`Background`, `Middle Ground`, `Foreground`, `Left Area`, or `Primary Focal Subject`), `zone_elements` "
+        "(exact painted objects/planes in that zone), and `polygons` (1-2 coarse outer polygons `[[[x, y], ...]]` "
+        "in normalized `0..1000` coordinates where `[0,0]` is top-left and `[1000,1000]` is bottom-right tracing "
+        "that zone's painted forms—e.g., for `Foreground`, include a foreground tree trunk and its upper canopy "
+        "if it reaches into the sky; for `Primary Focal Area` in a portrait, trace the head, hair, neck, and hand "
+        "resting on the face; ensure all 3 zones together cover the whole canvas with each covering at least ~15%). "
+        "CRITICAL FOR `polygons`: Do NOT draw lazy full-width horizontal strips `[0..1000]` if tall foreground/midground "
+        "buildings, trees, or figures on the left/right/center extend into the upper canvas! Trace around tall closer "
+        "facades and tree trunks so each whole building facade or tree stays in ONE spatial zone instead of slicing "
+        "its upper windows or branches into Background. POLYGON-ELEMENT CONSISTENCY: Every object named in an area's "
+        "`zone_elements` MUST lie inside that area's `polygons`! Never list a foreground tree canopy in Area 3 while "
+        "leaving the upper canvas inside Area 1's polygon—either extend Area 3's polygon upward around that tree "
+        "canopy, or assign the upper canopy dabs to the area whose polygon covers that region.\n"
         "5. `subject_summary`: 1-2 factual sentences naming what is actually depicted (for a portrait/figure: "
         "explicitly note pose, hand placement, expression, and whether the face is clean-shaven or bearded).\n"
         "6. `painting_style`: Brief description of the brushwork and oil technique observed.\n"
@@ -1903,54 +2377,73 @@ def analyze_painting_brief_vlm(
         "expression, hands resting on cheek/lap, arms, clothing silhouette, major background masses; for "
         "landscapes/waterscapes/streetscapes/still-lifes: exact horizon line, riverbanks/water channels/walls, "
         "primary foundational structural boundaries, and outer canvas/easel border if photographed on an easel).\n"
-        "8. `true_thin_overlays`: ONLY list genuinely separate thin linear foreground elements painted ON TOP "
+        "8. `perforated_or_dabbed_overlays`: List ANY broken, sparse, airy, or dabbed top-layer elements painted "
+        "OVER a visible continuous background wash — e.g., sparse/airy tree foliage & leaf/blossom dabs over blue "
+        "sky or a wall; floating lily-pad dabs, water ripples/reflections, buoys, or small distant boat smudges over "
+        "continuous water; scattered grass blades, wildflowers, or small café/tabletop props over ground or wall. "
+        "Explain briefly what continuous wash lies underneath each (e.g., 'Sparse green leaf & orange blossom dabs "
+        "in tree canopy over continuous bright blue sky'). CRITICAL: NEVER list a person's hand, fingers, arm, head, "
+        "collar, or solid primary subject/torso here! Return `[]` if none are present (e.g., a tight indoor portrait). "
+        "NEVER list people/figures, faces, hands, animals, furniture/chairs, or primary boats here!\n"
+        "9. `true_thin_overlays`: ONLY list genuinely separate thin linear foreground elements painted ON TOP "
         "of a continuous background plane (e.g., bare winter twigs/branches crossing sky/walls, wrought-iron "
         "railings, lampposts, overhead wires, window muntins, boat rigging). CRITICAL: For portraits, figures, "
         "interiors, or still lifes without thin linear overlays crossing a background, return an EMPTY array "
-        "`[]`! NEVER list a person's hand, fingers, arm, head, collar, or main furniture as an overlay.\n"
-        "9. `bare_ground_strategy`: Note whether bare toned canvas/linen shows through and where to keep it open.\n"
-        "10. `stage_strategy_rules`: Write one crisp, painting-specific **in-place subtractive boundary** for "
+        "`[]`! NEVER list a person's hand, fingers, arm, head, collar, soft hazy background tree canopies, or main "
+        "furniture as an overlay.\n"
+        "10. `bare_ground_strategy`: Note whether bare toned canvas/linen shows through and where to keep it open.\n"
+        "11. `stage_strategy_rules`: Write one crisp, painting-specific **in-place subtractive boundary** for "
         "each of `stage_2_blockin`, `stage_3_planes`, `stage_4_modeling`, `stage_5_details`, `stage_6_accents`:\n"
-        "    - `stage_2_blockin`: Full-canvas clean major shapes & light/shadow value block-in across all 3 areas "
-        "(clean flat/broad value planes pixel-locked to final geometry, holding the exact true average local hue, "
-        "value, and temperature of each painted zone with zero surface brushwork clutter, preserving bare ground; "
-        "NEVER ask for shifted/muted underpainting colours or describe it as a re-composed abstract scene).\n"
-        "    - `stage_3_planes`: Simplify ONLY Area 1 down to Stage 2's clean block-in (preserving Area 1's exact "
-        "true average local hue, value, and temperature) while Areas 2 & 3 stay 100% colour-identical in clean "
-        "block-in (forward: paint Area 1 modeling & brushwork).\n"
-        "    - `stage_4_modeling`: Simplify ONLY Area 2 down to Stage 2's clean block-in (preserving Area 2's "
-        "exact true average local hue, value, and temperature) while keeping Area 1 100% untouched and "
-        "colour-identical with full brushwork and Area 3 100% colour-identical in clean block-in (forward: paint "
-        "Area 2 modeling & brushwork).\n"
-        "    - `stage_5_details`: Simplify ONLY Area 3 down to Stage 2's clean block-in (preserving Area 3's "
-        "exact true average local hue, value, and temperature) while keeping Areas 1 & 2 100% untouched and "
-        "colour-identical with full brushwork (forward: paint Area 3 modeling & brushwork).\n"
+        "    - `stage_2_blockin`: Foundational soft-edged, loose painterly oil underpainting washes establishing "
+        "continuous background/ground planes and solid core masses across all 3 areas (pixel-locked to final "
+        "geometry, holding the exact true average local hue, value, and temperature of each painted zone with "
+        "perforated/dabbed overlays subtracted to expose the continuous sky/water/wall behind them—NEVER flat "
+        "cutouts or solid opaque blobs replacing airy foliage; NEVER subtract people/figures, faces, hands, animals, "
+        "furniture/chairs, or primary boats in `stage_2_blockin` — keep figures, chairs, and main solid subjects "
+        "blocked in as soft, featureless local-colour washes preserving their true local hue, e.g., red chairs stay "
+        "soft red wash; NEVER ask for shifted/muted underpainting colours or describe it as a re-composed abstract scene).\n"
+        "    - `stage_3_planes`: Subtract perforated/dabbed overlays and surface brushwork in ONLY Area 1, softening "
+        "solid forms into Stage 2's soft-edged, loose painterly oil underpainting washes (preserving Area 1's exact "
+        "true average local hue, value, and temperature) while Areas 2 & 3 stay 100% colour-identical in soft "
+        "foundational washes (forward: paint Area 1 modeling, brushwork & overlays).\n"
+        "    - `stage_4_modeling`: Subtract perforated/dabbed overlays and surface brushwork in ONLY Area 2, softening "
+        "solid forms into Stage 2's soft-edged, loose painterly oil underpainting washes (preserving Area 2's exact "
+        "true average local hue, value, and temperature) while keeping Area 1 100% untouched and colour-identical "
+        "with full brushwork and Area 3 100% colour-identical in soft foundational washes (forward: paint Area 2 "
+        "modeling, brushwork & overlays).\n"
+        "    - `stage_5_details`: Subtract perforated/dabbed overlays and surface brushwork in ONLY Area 3, softening "
+        "solid forms into Stage 2's soft-edged, loose painterly oil underpainting washes (preserving Area 3's exact "
+        "true average local hue, value, and temperature) while keeping Areas 1 & 2 100% untouched and colour-identical "
+        "with full brushwork (forward: paint Area 3 modeling, brushwork & overlays).\n"
         "    - `stage_6_accents`: Subtract ONLY final crisp defining details, cross-area thin overlays (if any), "
         "colour flashes, and pinpoint impasto highlights across the painting while keeping all 3 areas' painterly "
         "modeling and colours intact.\n"
-        "11. `peel_do_not_invent`: 3-6 specific anti-hallucination rules tailored to THIS image's risks "
-        "(e.g. for landscapes/scenes: 'Do NOT invent, relocate, or resize any tree trunk, branch, animal, boat, "
-        "figure, or building', 'When removing foreground objects (boats, figures, animals, trunks), fill ONLY "
-        "the space they occupied with the continuous surrounding water/grass/sky — NEVER invent replacement "
-        "shapes elsewhere', 'Do NOT make unnecessary colour changes or shift the hue, value, temperature, or "
-        "saturation of land, water, sky, skin, or any already-blocked-in / frozen area between stages', 'NEVER "
-        "alter structural geometry in any way that draws or paints a wrong thing requiring fixing in later "
-        "layers'; for a clean-shaven portrait: 'Do NOT invent stubble or facial hair', 'Do NOT remove the hand "
-        "resting against the cheek or leave an empty sleeve cuff', 'Do NOT alter facial identity or expression', "
-        "'Do NOT sharpen background books or fabric folds').\n\n"
+        "12. `peel_do_not_invent`: 3-6 specific anti-hallucination rules tailored to THIS image's risks "
+        "(e.g. for landscapes/scenes: 'Do NOT merge airy/sparse foliage dabs into a solid opaque green block covering "
+        "the sky', 'Do NOT sharpen loose smudges into newly invented people, clothing stripes, boats, buoys, or "
+        "props', 'Do NOT invent, relocate, or resize any tree trunk, branch, animal, boat, figure, or building', "
+        "'When removing foreground objects/dabs, fill ONLY the space they occupied with the continuous surrounding "
+        "water/grass/sky — NEVER invent replacement shapes elsewhere', 'Do NOT make unnecessary colour changes or "
+        "shift the hue, value, temperature, or saturation of land, water, sky, skin, or any frozen area between "
+        "stages', 'NEVER alter structural geometry in any way that draws or paints a wrong thing requiring fixing "
+        "in later layers'; for a clean-shaven portrait: 'Do NOT invent stubble or facial hair', 'Do NOT remove the "
+        "hand resting against the cheek or leave an empty sleeve cuff', 'Do NOT invent a different person or add "
+        "stubble/facial hair (softening eyes and facial features into broad early light/shadow washes in Stage 2 "
+        "is expected)', 'Do NOT sharpen background books or fabric folds').\n\n"
         "Return strict JSON matching this exact structure:\n"
         "{\n"
         '  "genre": "landscape",\n'
         '  "spatial_scheme": "back_to_front",\n'
         '  "spatial_scheme_rationale": "...",\n'
         '  "spatial_areas": [\n'
-        '    { "label": "Background", "zone_elements": "..." },\n'
-        '    { "label": "Middle Ground", "zone_elements": "..." },\n'
-        '    { "label": "Foreground", "zone_elements": "..." }\n'
+        '    { "label": "Background", "zone_elements": "...", "polygons": [[[180, 0], [820, 0], [820, 420], [520, 440], [180, 390]]] },\n'
+        '    { "label": "Middle Ground", "zone_elements": "...", "polygons": [[[0, 120], [180, 120], [180, 390], [520, 440], [1000, 420], [1000, 720], [0, 720]]] },\n'
+        '    { "label": "Foreground", "zone_elements": "...", "polygons": [[[0, 720], [680, 720], [740, 220], [880, 220], [1000, 620], [1000, 1000], [0, 1000]]] }\n'
         '  ],\n'
         '  "subject_summary": "...",\n'
         '  "painting_style": "...",\n'
         '  "integral_elements_keep_intact": ["..."],\n'
+        '  "perforated_or_dabbed_overlays": [],\n'
         '  "true_thin_overlays": [],\n'
         '  "bare_ground_strategy": "...",\n'
         '  "stage_strategy_rules": {\n'
@@ -1995,7 +2488,7 @@ def analyze_painting_brief_vlm(
         transport=transport,
         cancel_event=cancel_event,
         on_progress=on_progress,
-        deadline_s=50.0,
+        deadline_s=75.0,
         max_retries=2,
         require_image=False,
     )
@@ -2138,13 +2631,15 @@ def analyze_painting_layers_vlm(
         "frozen/already-blocked-in areas MUST remain 100% colour-identical between stages (for example, land, "
         "water, sky, skin, or clothing outside the active area must NEVER change colour from Stage 3 to Stage 2).\n"
         "- CONSOLIDATED STAGE 2 + REGIONAL 3-AREA BUILD-UP (STAGES 3, 4, 5): Stage 2 is ALREADY the complete, "
-        "clean Major Shapes & Value Block-In across the entire canvas — do NOT waste Stage 3 on another global "
-        "block-in! Never model the whole canvas in one jump across Stage 4: partition the canvas across Stages 3, "
-        "4, and 5 following the 3 spatial areas from the brief (`Background -> Middle Ground -> Foreground`, "
-        "`Left -> Middle -> Right`, `Right -> Middle -> Left`, `Top -> Middle -> Bottom`, or `Background "
+        "soft-edged Foundational Oil Washes & Core Value Masses across the entire canvas — do NOT waste Stage 3 on "
+        "another global block-in! Never model the whole canvas in one jump across Stage 4: partition the canvas "
+        "across Stages 3, 4, and 5 following the 3 spatial areas from the brief (`Background -> Middle Ground -> "
+        "Foreground`, `Left -> Middle -> Right`, `Right -> Middle -> Left`, `Top -> Middle -> Bottom`, or `Background "
         "Surroundings -> Supporting Area -> Primary Focal Area`). Name each stage title after its specific "
-        "spatial area and write its `reverse_peel_prompt` to simplify **ONLY that stage's area** back to Stage "
-        "2's clean major-value block-in while freezing the other two areas!\n"
+        "spatial area and write its `reverse_peel_prompt` to subtract perforated/dabbed overlays (extending the "
+        "continuous sky/water/wall behind them—NEVER merging sparse foliage into a solid opaque block) and soften "
+        "solid forms in **ONLY that stage's area** back to Stage 2's soft-edged, loose oil underpainting washes "
+        "while freezing the other two areas!\n"
         "- Tailor EVERY stage title, note, and `reverse_peel_prompt` strictly to the ACTUAL genre and contents "
         "of THIS painting (portrait/figure, interior, still life, landscape, or architectural streetscape). "
         "NEVER mention buildings, roofs, trees, railings, or objects that are not in this painting.\n"
@@ -2155,20 +2650,22 @@ def analyze_painting_layers_vlm(
         "NEVER ask to remove a hand, arm, ear, or main body part to reconstruct unseen face/body behind it! "
         "Instead, each regional stage simply strips off painterly surface brushwork and modeling inside its own "
         "assigned area.\n"
-        "- LANDSCAPE / STREETSCAPE DE-OCCLUSION RULE: ONLY when this painting genuinely has thin separate "
-        "overlapping linear elements painted over continuous background planes (winter twigs, branches, railings, "
-        "lampposts, wires, window muntins, rigging), remove those cross-area thin overlays cleanly in Stage 6's "
-        "peel. When subtracted, simplify ONLY the space left behind by the removed object into the continuous "
-        "underlying plane, and NEVER replace removed elements with invented or relocated shapes elsewhere.\n"
+        "- LANDSCAPE / STREETSCAPE / PERFORATED-DAB DE-OCCLUSION RULE: Broken, airy, or sparse dabs painted over "
+        "visible continuous sky, water, or wall (leaf/blossom dabs, floating lily pads, small distant boats/buoys) "
+        "are subtracted cleanly during their area's peel (or Stage 6 for cross-area thin linear overlays like "
+        "winter twigs, railings, lampposts, wires, window muntins, rigging). When subtracted, extend ONLY the "
+        "continuous underlying plane across the vacated space—NEVER turn sparse foliage dabs over blue sky into a "
+        "solid opaque green block, and NEVER replace removed elements with invented or relocated shapes elsewhere.\n"
         "- Indicate genuine drying breaks (`wet_on_wet`, `tacky_lean`, or `let_dry`). Crisp over-strokes and "
         "bright final accents often follow a `let_dry` break.\n"
         "- Recommend `line_drawing_aid.recommended = true` on Stage 1 and precision/structural stages.\n"
         f"- For `reverse_peel_prompt` on stages 3..{target_stages - 1}: explicitly state (1) WHICH spatial area "
-        "(for Stages 3, 4, 5) or crisp top-layer details/overlays (for Stage 6) to subtract, (2) how to simplify "
-        "the space left behind into Stage 2's clean major-value block-in planes (or Stage 5's modeled brushwork), "
+        "(for Stages 3, 4, 5) or crisp top-layer details/overlays (for Stage 6) to subtract, (2) which "
+        "perforated/dabbed overlays to remove so continuous sky/water/wall shows through (and how to soften solid "
+        "forms into Stage 2's soft-edged, loose oil underpainting washes or Stage 5's modeled brushwork), "
         "(3) WHICH other areas MUST stay 100% frozen/untouched, and (4) that all remaining structural geometry "
-        "MUST stay pixel-locked in place with zero invented, added, moved, or resized shapes. Preserve subject "
-        "identity, pose, and bare toned ground.\n"
+        "MUST stay pixel-locked in place with zero invented, added, sharpened, moved, or resized shapes. Preserve "
+        "subject identity, pose, and bare toned ground.\n"
         "- Stages 0, 1, and 2 must have empty `reverse_peel_prompt`.\n\n"
         "Return strict JSON matching this structure:\n"
         "{\n"
@@ -2368,53 +2865,68 @@ def peel_painting_stage_vlm(
 
     if target_stage_index == 2:
         stage_depth_rule = (
-            "STAGE DEPTH RULE (Stage 2 — Full-Canvas Major Shapes & Value Block-In, Peel Area 1 to Block-In, "
-            "Preserving Bare Ground):\n"
-            "- Follow SURGICAL LAYER REMOVAL INSTRUCTION to ONLY subtract the painterly surface brushwork, texture "
-            "strokes, and fine modulations inside Area 1, and simplify ONLY the space left behind by removed "
-            "strokes/elements into clean, calm, broad/flat major value & base-colour block-in planes matching the "
-            "clean flat/broad block-in smoothness of Areas 2 and 3 while preserving Area 1's exact true local hues "
-            "and values from the input image.\n"
-            "- Keep Areas 2 and 3 untouched in their clean major-value block-in and 100% PIXEL- AND "
-            "COLOUR-IDENTICAL to the input image (do NOT shift, mute, darken, cool, warm, or re-tint the colour "
-            "of land, water, figures, or any shape in Areas 2 and 3; zero global palette shift across the canvas), "
-            "and keep every remaining shape strictly inside its EXACT existing pixel boundaries and silhouette "
-            "from the input image.\n"
+            "STAGE DEPTH RULE (Stage 2 — Foundational Oil Washes & Core Value Masses — Preserving Bare Ground):\n"
+            "- Transform the ENTIRE canvas uniformly in ONE coherent pass into an authentic early thinned-oil "
+            "underpainting: soft-edged, loose, brushy foundational washes establishing only continuous background "
+            "planes and solid core value masses at the exact pixel coordinates of the input image.\n"
+            "- SUBTRACT all scattered/perforated top-layer dabs (airy leaf/blossom dabs over sky, floating water-lily "
+            "dabs, small water ripples, tiny distant craft/props, impasto grass blades, window muntins/panes, brick "
+            "clutter, shirt buttons) to expose continuous smooth sky, water, wall, road, or ground oil washes "
+            "underneath — NEVER merge sparse foliage into solid dark/green cutout blocks and NEVER leave flat green "
+            "lily-pad ovals on the water.\n"
+            "- For portraits/figures: keep the head, hair mass, torso, and hands/arms at their EXACT pixel silhouettes, "
+            "softened into broad, featureless early oil light-and-shadow washes (soft eye-socket shadow planes with "
+            "NO sharp open eyes, pupils, brows, lip creases, or wrinkles, and NO invented stubble).\n"
+            "- Use a bold early lay-in (#12 flat brush, squinting heavily — roughly 25-30% finished): visibly "
+            "simplify EVERY zone across 100% of the canvas so this layer reads unmistakably as an early oil "
+            "underpainting rather than a near-finished painting. Soften bookshelves/foliage/clothing folds/fabric "
+            "weaves/masonry into broad, loose, low-detail tonal washes.\n"
+            "- Hold exact true local hue, value, and warmth/coolness in every mass — do NOT shift, mute, darken, cool, "
+            "warm, or re-tint the colour of land, water, figures, sky, walls, or clothing, and zero global palette "
+            "drift across the canvas. Painted land, grass banks, trees, water, sky, walls, and clothing keep their "
+            "true local pigment wash colour (e.g., yellow-green grass stays soft yellow-green oil wash, blue water "
+            "stays soft blue wash) — NEVER replace a painted grass bank, land mass, or subject with bare toned canvas!\n"
             "- CRITICAL STAGE 2 STRUCTURAL LOCK: Stage 1's line drawing is traced directly from Stage 2. NEVER "
-            "re-compose or redesign the scene, NEVER move, shift, or resize any boundary, and NEVER make up, add, "
-            "or relocate any tree trunk, branch, animal, figure, boat, building, or shape so that nothing wrong is "
-            "drawn or painted that would require fixing in later layers.\n"
-            f"- Retain genuine oil brushwork texture on linen (NEVER flat vector polygons), and strictly leave "
-            f"every {ground_hex} bare toned-ground area open and unpainted!\n\n"
+            "re-compose or redesign the scene, NEVER move, shift, or resize any boundary, NEVER draw ANY numbers, "
+            "digits, text, or zone markers on the canvas, and NEVER make up, add, or relocate any tree trunk, branch, "
+            "animal, figure, boat, fence, building, or shape.\n"
+            f"- Retain genuine soft-edged oil wash brushwork texture on linen (NEVER flat vector polygons or "
+            f"hard-edged gouache cutouts), and strictly leave every {ground_hex} bare toned-ground area open and "
+            "unpainted!\n\n"
         )
     elif target_stage_index == 3:
         stage_depth_rule = (
-            "STAGE DEPTH RULE (Stage 3 — Regional Peel: Simplify ONLY Area 2 to Major-Value Block-In, Keep Area 1 "
+            "STAGE DEPTH RULE (Stage 3 — Regional Peel: Simplify ONLY Area 2 to Soft Foundational Washes, Keep Area 1 "
             "Modeled):\n"
-            "- Follow SURGICAL LAYER REMOVAL INSTRUCTION to ONLY subtract painterly surface brushwork, texture "
-            "strokes, and half-tone modulations inside **Area 2**, and simplify ONLY the space left behind into "
-            "clean, calm, broad/flat Stage 2 major value & base-colour block-in planes matching the clean smoothness "
-            "of Area 3 while preserving Area 2's exact true average local hue and value from the input image.\n"
+            "- Follow SURGICAL LAYER REMOVAL INSTRUCTION to: (1) SUBTRACT any perforated/dabbed top-layer strokes "
+            "inside **Area 2** (extending the continuous underlying sky, water, wall, or ground wash across the "
+            "vacated space — NEVER turning sparse foliage/blossom dabs over sky into a solid opaque green/dark "
+            "cutout blob!), and (2) soften solid opaque forms inside **Area 2** into softer-edged, looser, quieter "
+            "Stage 2 oil underpainting washes matching the soft smoothness of Area 3 while preserving Area 2's exact "
+            "true average local hue and value from the input image.\n"
             "- Keep **Area 1 100% untouched and 100% PIXEL- AND COLOUR-IDENTICAL** (zero hue, value, or saturation "
             "drift) with all its rich painterly modeling and brushwork intact, and keep **Area 3** untouched and "
-            "100% colour-identical in its clean block-in. Keep all structures pixel-locked with the exact same "
-            f"subject layout, likeness, pose, and every bare {ground_hex} toned-ground area. NEVER make up stuff, "
+            "100% colour-identical in its soft foundational washes. Keep all structures pixel-locked with the exact "
+            f"same subject layout, likeness, pose, and every bare {ground_hex} toned-ground area. NEVER make up stuff, "
             "add stuff, move boundaries, or change the structure in any way that means a wrong thing will be "
-            "painted requiring fixing in later layers. NEVER add sharper texture, facial hair/stubble, wrinkles, "
-            "or new details.\n\n"
+            "painted requiring fixing in later layers. NEVER sharpen loose dabs into invented people, boats, or "
+            "objects, and NEVER add sharper texture, facial hair/stubble, wrinkles, or new details.\n\n"
         )
     elif target_stage_index == 4:
         stage_depth_rule = (
-            "STAGE DEPTH RULE (Stage 4 — Regional Peel: Simplify ONLY Area 3 to Major-Value Block-In, Keep Areas "
+            "STAGE DEPTH RULE (Stage 4 — Regional Peel: Simplify ONLY Area 3 to Soft Foundational Washes, Keep Areas "
             "1 & 2 Modeled):\n"
-            "- Follow SURGICAL LAYER REMOVAL INSTRUCTION to ONLY subtract painterly surface brushwork, texture dabs, "
-            "and half-tone modulations inside **Area 3**, and simplify ONLY the space left behind into clean, calm, "
-            "broad/flat Stage 2 major value & base-colour block-in planes while preserving Area 3's exact true "
-            "average local hue and value from the input image.\n"
+            "- Follow SURGICAL LAYER REMOVAL INSTRUCTION to: (1) SUBTRACT any perforated/dabbed top-layer strokes "
+            "inside **Area 3** (extending the continuous underlying sky, water, wall, or ground wash across the "
+            "vacated space — NEVER turning sparse foliage/blossom dabs over sky into a solid opaque green/dark "
+            "cutout blob!), and (2) soften solid opaque forms inside **Area 3** into softer-edged, looser, quieter "
+            "Stage 2 oil underpainting washes while preserving Area 3's exact true average local hue and value from "
+            "the input image.\n"
             "- Keep **Area 1 and Area 2 100% untouched and 100% PIXEL- AND COLOUR-IDENTICAL** (zero hue, value, or "
             "saturation drift) with all their rich painterly modeling and brushwork intact. Leave all remaining oil "
-            "forms pixel-locked underneath. NEVER make up stuff, add stuff, or change the structure, NEVER invent "
-            "new details (such as stubble, extra wrinkles, or altered facial features), and NEVER amputate integral "
+            "forms pixel-locked underneath. NEVER make up stuff, add stuff, or change the structure, NEVER sharpen "
+            "loose smudges into newly invented people, clothing stripes, boats, buoys, or props, NEVER invent new "
+            "details (such as stubble, extra wrinkles, or altered facial features), and NEVER amputate integral "
             "anatomy (such as hands, arms, or head).\n\n"
         )
     elif target_stage_index is not None and target_stage_index >= 5:
@@ -2430,11 +2942,16 @@ def peel_painting_stage_vlm(
             "topmost pinpoint dark/light impasto accents (highlights, specular catchlights, crispest dark touches), "
             "crisp defining micro-details, and—ONLY if explicitly named in SURGICAL LAYER REMOVAL INSTRUCTION for "
             "this painting—genuinely thin separate overlapping linear elements (such as twigs/branches, railings, "
-            "lampposts, wires, window muntins, or rigging), simplifying ONLY the tiny spots/strokes left behind "
-            "into the underlying modeled oil brushwork.\n"
-            "- Keep all 3 spatial areas' painterly modeling, colours (100% PIXEL- AND COLOUR-IDENTICAL, zero hue, "
-            "value, or saturation drift), subject likeness, pose, and structure completely intact and pixel-locked "
-            "without making up, adding, re-rendering, or altering them.\n\n"
+            "lampposts, wires, window muntins, thin masts/rigging, thin oars, or stray hair wisps), simplifying ONLY "
+            "the tiny spots/strokes left behind into the underlying modeled oil brushwork.\n"
+            "- KEEP mid-sized painted forms (boat hulls, canoe, floating water lilies, tree foliage dabs, soft hazy "
+            "background tree canopy masses, whole windows/structures, facial features, hands) and all painterly "
+            "modeling intact and 100% PIXEL- AND COLOUR-IDENTICAL (zero hue, value, or saturation drift), without "
+            "making up, adding, re-rendering, or altering subject likeness, pose, or structure. In Stage 6, subtract "
+            "ONLY crisp thin linear overlays (twigs, lampposts, railings, rigging, oars) and pinpoint highlights! "
+            "When removing thin masts, rigging, oars, or twigs attached to a boat hull, canoe, or tree trunk, "
+            "erase ONLY the hair-thin linear mast/rigging/oar/twig strokes and KEEP every solid white or coloured "
+            "boat hull, figure, and trunk body 100% intact!\n\n"
         )
     else:
         stage_depth_rule = (
@@ -2447,6 +2964,47 @@ def peel_painting_stage_vlm(
         )
 
     brief_peel_block = _format_brief_for_peel(strategy_brief, target_stage_index, total_stages=total_stages)
+    if target_stage_index == 2:
+        zero_hallucination_line = (
+            "- ZERO HALLUCINATION: NEVER make up, invent, fabricate, sharpen, re-draw, or add ANY object, tree trunk, "
+            "branch, animal, figure, boat, building, fence, shadow, facial hair/stubble, extra wrinkles, sharper "
+            "fabric folds, or extra background detail anywhere in the image.\n"
+        )
+        colour_lock_line = (
+            "- NO UNNECESSARY COLOUR CHANGES (STRICT HUE, VALUE & TEMPERATURE LOCK): NEVER shift, re-tint, mute, "
+            "darken, lighten, warm, cool, or globally colour-grade the image! Smooth brushwork into the EXACT average "
+            "local hue, value, and colour temperature already present in those pixels of the input image—NEVER invent "
+            "shifted underpainting colours that would require repainting the colour in later layers!\n"
+        )
+    else:
+        zero_hallucination_line = (
+            "- ZERO HALLUCINATION: NEVER make up, invent, fabricate, sharpen, re-draw, or add ANY object, tree trunk, "
+            "branch, animal, figure, boat, building, shadow, facial hair/stubble, extra wrinkles, altered "
+            "eyes/eyebrows/nose/mouth, a different expression, a different person's likeness, sharper fabric folds, "
+            "or extra background detail anywhere in the image.\n"
+        )
+        colour_lock_line = (
+            "- NO UNNECESSARY COLOUR CHANGES (STRICT HUE, VALUE & TEMPERATURE LOCK): NEVER shift, re-tint, mute, "
+            "darken, lighten, warm, cool, or globally colour-grade the image! Every untouched or already-blocked-in "
+            "region outside the active edit zone (such as land, water, sky, walls, clothing, or skin) MUST remain "
+            "100% PIXEL- AND COLOUR-IDENTICAL to the input image with zero hue, value, saturation, or white-balance "
+            "drift. Inside the active region being simplified, smooth brushwork into the EXACT average local hue, "
+            "value, and colour temperature already present in those pixels of the input image—NEVER invent shifted "
+            "underpainting colours that would require repainting the colour in later layers!\n"
+        )
+    identity_line = (
+        "- PRESERVE PROPORTIONS, INTEGRAL ANATOMY & FRAMING: Keep the EXACT same subject placement, pose, "
+        "proportions, framing, camera perspective, outer canvas/easel framing (if photographed on an easel), "
+        "and integral body parts (head, hands, arms, limbs, main objects) in the EXACT same pixel positions. "
+        "NEVER delete a hand, limb, or main subject mass — soften all interior features into broad, quiet early "
+        "oil value washes instead.\n"
+        if target_stage_index == 2
+        else "- PRESERVE IDENTITY, INTEGRAL ANATOMY & FRAMING: Keep the EXACT same subject, likeness, expression, "
+        "pose, proportions, framing, camera perspective, outer canvas/easel framing (if photographed on an "
+        "easel), and integral body parts (head, face, hands, limbs, main objects) in the EXACT same pixel "
+        "positions. NEVER delete a hand, limb, or main subject mass to invent unseen features behind it—simplify "
+        "existing forms into broader, quieter oil planes strictly inside their exact boundaries instead.\n"
+    )
     full_prompt = (
         "You are performing a STRICTLY LOCALIZED, IN-PLACE SUBTRACTIVE edit on this real oil painting to step "
         "it BACKWARDS by one studio painting stage. You are NOT re-imagining, re-composing, or generating a "
@@ -2457,10 +3015,7 @@ def peel_painting_stage_vlm(
         "(continuing the surrounding underlying wash across its vacated footprint) or quieten internal "
         "subdivisions strictly inside a kept shape's exact boundary. Your output MUST have STRICTLY LESS detail, "
         "FEWER strokes, and SIMPLER shapes than the input image—NEVER adding or inventing new detail!\n"
-        "- ZERO HALLUCINATION: NEVER make up, invent, fabricate, sharpen, re-draw, or add ANY object, tree trunk, "
-        "branch, animal, figure, boat, building, shadow, facial hair/stubble, extra wrinkles, altered "
-        "eyes/eyebrows/nose/mouth, a different expression, a different person's likeness, sharper fabric folds, "
-        "or extra background detail anywhere in the image.\n"
+        f"{zero_hallucination_line}"
         "- NEVER CHANGE THE STRUCTURE ('NO WRONG PAINT TO FIX IN LATER LAYERS' RULE): NEVER move, shift, "
         "relocate, resize, re-pose, merge-into-a-new-location, or alter the structure or layout of ANY object, "
         "horizon, riverbank, wall, tree, figure, or boundary. An artist painting forward from earlier stages to "
@@ -2469,21 +3024,21 @@ def peel_painting_stage_vlm(
         "at its EXACT pixel coordinates and true silhouette (with simpler internal paint), OR (when instructed) "
         "subtract it completely and simplify its vacated space into the continuous surrounding background plane—"
         "NEVER replace removed elements with invented or relocated shapes!\n"
-        "- NO UNNECESSARY COLOUR CHANGES (STRICT HUE, VALUE & TEMPERATURE LOCK): NEVER shift, re-tint, mute, "
-        "darken, lighten, warm, cool, or globally colour-grade the image! Every untouched or already-blocked-in "
-        "region outside the active edit zone (such as land, water, sky, walls, clothing, or skin) MUST remain "
-        "100% PIXEL- AND COLOUR-IDENTICAL to the input image with zero hue, value, saturation, or white-balance "
-        "drift. Inside the active region being simplified, smooth brushwork into the EXACT average local hue, "
-        "value, and colour temperature already present in those pixels of the input image—NEVER invent shifted "
-        "underpainting colours that would require repainting the colour in later layers!\n"
-        "- PRESERVE IDENTITY, INTEGRAL ANATOMY & FRAMING: Keep the EXACT same subject, likeness, expression, "
-        "pose, proportions, framing, camera perspective, outer canvas/easel framing (if photographed on an "
-        "easel), and integral body parts (head, face, hands, limbs, main objects) in the EXACT same pixel "
-        "positions. NEVER delete a hand, limb, or main subject mass to invent unseen features behind it—simplify "
-        "existing forms into broader, quieter oil planes strictly inside their exact boundaries instead.\n"
-        "- REALISTIC OIL PAINTING TEXTURE ONLY: Preserve the artist's palette hues, lighting, organic oil "
-        "brushwork, and visible woven linen canvas texture (NEVER flat vector shapes, gouache cutouts, or "
-        "cartoon poster-paint polygons).\n"
+        f"{colour_lock_line}"
+        f"{identity_line}"
+        "- ANTI-SHARPENING & ANTI-PATTERN-COMPLETION GUARD: Every shape boundary inside the active edit zone "
+        "MUST be SOFTER and LESS defined than in the input image—NEVER sharper, crisper, or more vector-like! "
+        "NEVER resolve vague/loose impressionist dabs or smudges into newly invented people, seated figures, "
+        "clothing stripes, boats, buoys, animals, signs, or recognizable objects that were not clearly painted "
+        "in the input image.\n"
+        "- OVERPAINTING PHYSICS (NO SOLID BLOBS OVER AIRY BACKGROUNDS): When broken, sparse, or airy dabs (leaf "
+        "or blossom dabs over sky, floating lily-pad dabs over water, scattered grass/props) are inside the active "
+        "edit zone, SUBTRACT the dabs and extend the continuous underlying sky, water, wall, or ground wash across "
+        "the vacated space. NEVER fill or merge sparse dabs into a solid opaque dark or green cutout shape covering "
+        "the sky or water!\n"
+        "- REALISTIC SOFT-EDGED OIL UNDERPAINTING TEXTURE ONLY: Preserve the artist's palette hues, lighting, "
+        "soft-edged organic oil brushwork, and visible woven linen canvas texture (NEVER flat vector shapes, "
+        "hard-edged gouache cutouts, or cartoon poster-paint polygons).\n"
         "- Do NOT crop, zoom, pan, re-frame, add borders, or invent new objects.\n\n"
         f"{brief_peel_block}"
         f"{stage_depth_rule}"
@@ -2491,22 +3046,57 @@ def peel_painting_stage_vlm(
         f"{reverse_peel_prompt.strip()}"
     )
 
-    def _build_body(include_image_config: bool) -> dict[str, Any]:
-        gen_cfg: dict[str, Any] = {"responseModalities": ["TEXT", "IMAGE"]}
-        if include_image_config:
-            gen_cfg["imageConfig"] = {"aspectRatio": pad_meta.aspect_ratio}
-        return {
-            "contents": [
-                {
-                    "role": "user",
-                    "parts": [
-                        {"text": full_prompt},
-                        {"inlineData": {"mimeType": "image/jpeg", "data": b64_img}},
-                    ],
-                }
-            ],
-            "generationConfig": gen_cfg,
-        }
+    def _make_build_body(prompt_text: str) -> Callable[[bool], dict[str, Any]]:
+        def _build_body(include_image_config: bool) -> dict[str, Any]:
+            gen_cfg: dict[str, Any] = {"responseModalities": ["TEXT", "IMAGE"]}
+            if include_image_config:
+                gen_cfg["imageConfig"] = {"aspectRatio": pad_meta.aspect_ratio}
+            return {
+                "contents": [
+                    {
+                        "role": "user",
+                        "parts": [
+                            {"text": prompt_text},
+                            {"inlineData": {"mimeType": "image/jpeg", "data": b64_img}},
+                        ],
+                    }
+                ],
+                "generationConfig": gen_cfg,
+            }
+
+        return _build_body
+
+    def _run_and_postprocess(prompt_text: str) -> tuple[np.ndarray, dict[str, Any], dict[str, Any]]:
+        data, meta_out = _post_gemini_with_fallback(
+            phase="peel",
+            candidates=candidates,
+            headers=headers,
+            build_body=_make_build_body(prompt_text),
+            stage_index=target_stage_index,
+            transport=transport,
+            cancel_event=cancel_event,
+            on_progress=on_progress,
+            deadline_s=95.0,
+            max_retries=2,
+            require_image=True,
+        )
+        with timed_step("peel_decode_unpad", cv_metric=True, server_timing_key="cv", timings_out=timings):
+            out_bytes = _extract_inline_image_bytes(data)
+            edited_rgb = np.array(Image.open(io.BytesIO(out_bytes)).convert("RGB"), dtype=np.uint8)
+            unpadded = unpad_to_original(edited_rgb, pad_meta)
+
+        with timed_step("ecc_align", cv_metric=True, server_timing_key="cv", timings_out=timings):
+            aligned_out, align_out = align_stage_to_reference(unpadded, source_stage_rgb, allow_affine=False)
+
+        if target_stage_index is not None and target_stage_index <= 4:
+            with timed_step("ground_lock", cv_metric=True, server_timing_key="cv", timings_out=timings):
+                aligned_out = preserve_persistent_ground_oklab(
+                    aligned_out,
+                    source_stage_rgb,
+                    ground_hex,
+                    finished_rgb=finished_rgb,
+                )
+        return aligned_out, meta_out, align_out
 
     headers = {"x-goog-api-key": api_key.strip(), "Content-Type": "application/json"}
     candidates = _dedupe_models(
@@ -2514,37 +3104,139 @@ def peel_painting_stage_vlm(
         ("gemini-3-pro-image", "gemini-3.1-flash-image", "gemini-2.5-flash-image"),
     )
 
-    data, call_meta = _post_gemini_with_fallback(
-        phase="peel",
-        candidates=candidates,
-        headers=headers,
-        build_body=_build_body,
-        stage_index=target_stage_index,
-        transport=transport,
-        cancel_event=cancel_event,
-        on_progress=on_progress,
-        deadline_s=95.0,
-        max_retries=2,
-        require_image=True,
-    )
+    aligned, call_meta, align_meta = _run_and_postprocess(full_prompt)
     timings["gemini"] = int(call_meta.get("elapsed_ms", 0))
 
-    with timed_step("peel_decode_unpad", cv_metric=True, server_timing_key="cv", timings_out=timings):
-        out_bytes = _extract_inline_image_bytes(data)
-        edited_rgb = np.array(Image.open(io.BytesIO(out_bytes)).convert("RGB"), dtype=np.uint8)
-        unpadded = unpad_to_original(edited_rgb, pad_meta)
-
-    with timed_step("ecc_align", cv_metric=True, server_timing_key="cv", timings_out=timings):
-        aligned, align_meta = align_stage_to_reference(unpadded, source_stage_rgb, allow_affine=False)
-
-    if target_stage_index is not None and target_stage_index <= 4:
-        with timed_step("ground_lock", cv_metric=True, server_timing_key="cv", timings_out=timings):
-            aligned = preserve_persistent_ground_oklab(
-                aligned,
-                source_stage_rgb,
-                ground_hex,
-                finished_rgb=finished_rgb,
+    # Runtime ECC + OKLab in-place guards for live peels (prevent pose swaps, wild drift, timid washes & hue flips)
+    if transport is None and target_stage_index is not None and target_stage_index >= 5:
+        coarse_de, sky_occ = _measure_stage2_drift(aligned, source_stage_rgb, finished_rgb)
+        s5_ok = _is_in_place_aligned(align_meta, 0.28) and coarse_de <= 0.068 and sky_occ <= 11.0
+        if not s5_ok:
+            _log.warning(
+                "stage5_drift_retry_triggered",
+                extra={
+                    "coarse_de": round(coarse_de, 4),
+                    "sky_occ_pct": round(sky_occ, 2),
+                    "ecc_applied": align_meta.get("applied"),
+                    "ecc_cc": align_meta.get("cc"),
+                },
             )
+            anchor_s5 = (
+                f"{full_prompt}\n\n"
+                "CRITICAL IN-PLACE EDIT ONLY: Do NOT alter the pose, hands, head angle, architecture, trees, "
+                "or framing! Keep every mass at its EXACT pixel coordinates in the input image and ONLY erase "
+                "tiny pinpoint highlights and thin linear overlays."
+            )
+            try:
+                retry_aligned, retry_meta, retry_align = _run_and_postprocess(anchor_s5)
+                r_de, r_sky = _measure_stage2_drift(retry_aligned, source_stage_rgb, finished_rgb)
+                r_ok = _is_in_place_aligned(retry_align, 0.28) and r_de <= 0.068 and r_sky <= 11.0
+                if r_ok or (
+                    _is_in_place_aligned(retry_align, 0.24)
+                    and (r_de + r_sky / 100.0) < (coarse_de + sky_occ / 100.0)
+                ):
+                    aligned, call_meta, align_meta = retry_aligned, retry_meta, retry_align
+                    coarse_de, sky_occ = r_de, r_sky
+                timings["gemini"] += int(retry_meta.get("elapsed_ms", 0))
+            except LayerSimError as exc:
+                if exc.code in ("cancelled", "gemini_credits_depleted", "gemini_auth_error", "gemini_not_configured"):
+                    raise
+                _log.warning("stage5_drift_retry_failed", extra={"err": str(exc), "code": exc.code})
+        if not (_is_in_place_aligned(align_meta, 0.24) and coarse_de <= 0.080):
+            _log.warning(
+                "stage5_deterministic_fallback_used",
+                extra={"coarse_de": round(coarse_de, 4), "ecc_cc": align_meta.get("cc")},
+            )
+            aligned = _deterministic_stage5_accent_peel_oklab(source_stage_rgb)
+            align_meta = {"applied": True, "source": "deterministic_fallback", "cc": 1.0, "dx": 0.0, "dy": 0.0}
+
+    if transport is None and target_stage_index == 2:
+        coarse_de, sky_occ = _measure_stage2_drift(aligned, source_stage_rgb, finished_rgb)
+        s2_ok = _is_in_place_aligned(align_meta, 0.22) and coarse_de <= 0.105 and sky_occ <= 10.5
+        if not s2_ok:
+            _log.warning(
+                "stage2_drift_retry_triggered",
+                extra={
+                    "coarse_de": round(coarse_de, 4),
+                    "sky_occ_pct": round(sky_occ, 2),
+                    "ecc_applied": align_meta.get("applied"),
+                    "ecc_cc": align_meta.get("cc"),
+                },
+            )
+            anchor_prompt = (
+                f"{full_prompt}\n\n"
+                "CRITICAL IN-PLACE LOCK: Keep the exact pose, hands, head angle, architecture, and layout of "
+                "the input image! Do NOT expand dark tree/palm canopies over open bright sky gaps—keep sky gaps "
+                "open and bright! Paint ZERO numbers or text."
+            )
+            try:
+                retry_aligned, retry_meta, retry_align = _run_and_postprocess(anchor_prompt)
+                r_de, r_sky = _measure_stage2_drift(retry_aligned, source_stage_rgb, finished_rgb)
+                r_good = _is_in_place_aligned(retry_align, 0.20) and r_de <= 0.110 and r_sky <= 11.5
+                r_better_aligned = bool(retry_align.get("applied")) and (
+                    (not bool(align_meta.get("applied")))
+                    or (r_de + r_sky / 100.0) < (coarse_de + sky_occ / 100.0)
+                )
+                if r_good or r_better_aligned:
+                    aligned, call_meta, align_meta = retry_aligned, retry_meta, retry_align
+                    coarse_de, sky_occ = r_de, r_sky
+                timings["gemini"] += int(retry_meta.get("elapsed_ms", 0))
+            except LayerSimError as exc:
+                if exc.code in ("cancelled", "gemini_credits_depleted", "gemini_auth_error", "gemini_not_configured"):
+                    raise
+                _log.warning("stage2_drift_retry_failed", extra={"err": str(exc), "code": exc.code})
+            if not bool(align_meta.get("applied")) or coarse_de > 0.115:
+                _log.warning(
+                    "stage2_deterministic_fallback_used",
+                    extra={"coarse_de": round(coarse_de, 4), "ecc_cc": align_meta.get("cc")},
+                )
+                aligned = _deterministic_stage2_oil_wash_oklab(source_stage_rgb)
+                align_meta = {"applied": True, "source": "deterministic_fallback", "cc": 1.0, "dx": 0.0, "dy": 0.0}
+        else:
+            src_sobel = _sobel_mean(source_stage_rgb)
+            peel_sobel = _sobel_mean(aligned)
+            if peel_sobel > 0.66 * max(1.0, src_sobel):
+                _log.warning(
+                    "stage2_undersimplified_retry_triggered",
+                    extra={
+                        "src_sobel": round(src_sobel, 2),
+                        "peel_sobel": round(peel_sobel, 2),
+                        "ratio": round(peel_sobel / max(1.0, src_sobel), 3),
+                    },
+                )
+                concise_prompt = (
+                    "Repaint the attached oil painting in-place as a bold, loose first-session thinned-oil "
+                    "underpainting lay-in (~25% finished, painted with a large #12 flat bristle brush). "
+                    "Scrub out all fine details, crisp edges, sharp eyes/pupils/eyelashes/brows/wrinkles, "
+                    "shirt seams/buttons/small folds, book spines, window muntins, and scattered leaf/lily/grass "
+                    "dabs into broad, soft-edged, brushy oil tonal washes at the EXACT same pixel positions and "
+                    "true local hues and values. Never replace painted grass, land, or clothing with bare canvas, "
+                    "and never merge airy foliage over sky into solid dark blobs. Keep head, hand, arm, limb, "
+                    "and major mass silhouettes in exact place with softened featureless interiors. Invent nothing "
+                    "new and draw zero text or numbers."
+                )
+                try:
+                    retry_aligned, retry_meta, retry_align = _run_and_postprocess(concise_prompt)
+                    r_coarse_de, r_sky_occ = _measure_stage2_drift(retry_aligned, source_stage_rgb, finished_rgb)
+                    if (
+                        _is_in_place_aligned(retry_align, 0.22)
+                        and r_coarse_de <= 0.105
+                        and r_sky_occ <= 10.5
+                        and _sobel_mean(retry_aligned) < peel_sobel
+                    ):
+                        aligned, call_meta, align_meta = retry_aligned, retry_meta, retry_align
+                    timings["gemini"] += int(retry_meta.get("elapsed_ms", 0))
+                except LayerSimError as exc:
+                    if exc.code in ("cancelled", "gemini_credits_depleted", "gemini_auth_error", "gemini_not_configured"):
+                        raise
+                    _log.warning("stage2_undersimplified_retry_failed", extra={"err": str(exc), "code": exc.code})
+                if _sobel_mean(aligned) > 0.68 * max(1.0, src_sobel):
+                    wash_blend = _deterministic_stage2_oil_wash_oklab(aligned)
+                    aligned = oklab_to_srgb(0.25 * srgb_to_oklab(aligned) + 0.75 * srgb_to_oklab(wash_blend))
+
+    if target_stage_index == 2:
+        with timed_step("chroma_lock", cv_metric=True, server_timing_key="cv", timings_out=timings):
+            aligned = preserve_coherent_chromatic_masses_oklab(aligned, source_stage_rgb)
 
     timings["total"] = int(round((time.perf_counter() - t0) * 1000))
     _log.info(
