@@ -1066,3 +1066,187 @@ def test_phase0_strategy_brief_flows_through_planner_peel_and_api(test_env, monk
     assert "Keep glasses untouched" in received_briefs[0]["peel_do_not_invent"]
 
 
+def test_strict_subtractive_no_invented_structure_rules_across_all_phases():
+    from backend.layer_simulator_engine import (
+        _make_bridge_stage,
+        _stage_blueprint_lines,
+        analyze_painting_brief_vlm,
+    )
+
+    painting = _make_synthetic_painting(240, 180)
+
+    # 1. Phase 0 brief prompt enforces subtractive-only + vacated-space rule & landscape examples
+    phase0_prompts: list[str] = []
+
+    def brief_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        phase0_prompts.append(body["contents"][0]["parts"][0]["text"])
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": json.dumps(
+                                        {
+                                            "genre": "landscape",
+                                            "subject_summary": "River landscape with cows, a boat, and distant trees.",
+                                            "painting_style": "Loose oil on canvas photographed on an easel.",
+                                            "integral_elements_keep_intact": ["Horizon line and riverbanks"],
+                                            "true_thin_overlays": [],
+                                            "bare_ground_strategy": "Keep ground along edges.",
+                                            "stage_strategy_rules": {
+                                                "stage_2_blockin": "Subtract trees/boat/cows and simplify vacated grass/water.",
+                                                "stage_3_planes": "Subtract secondary foliage subdivisions in place.",
+                                                "stage_4_modeling": "Subtract midrange boat and soft shadow transitions.",
+                                                "stage_5_details": "Subtract small cows/figures on banks and water.",
+                                                "stage_6_accents": "Subtract final specular water highlights.",
+                                            },
+                                            "peel_do_not_invent": ["Do NOT invent tree trunks or cows."],
+                                        }
+                                    )
+                                }
+                            ]
+                        }
+                    }
+                ]
+            },
+        )
+
+    brief = analyze_painting_brief_vlm(
+        painting,
+        api_key="test-key",
+        transport=httpx.MockTransport(brief_handler),
+    )
+    assert len(phase0_prompts) == 1
+    assert "ONLY subtract" in phase0_prompts[0]
+    assert "simplify the space left behind by the removed object" in phase0_prompts[0]
+    assert "NEVER make up stuff" in phase0_prompts[0]
+    assert "require fixing in later layers" in phase0_prompts[0]
+    for obj in ("tree trunk", "animal", "boat", "figure"):
+        assert obj in phase0_prompts[0]
+
+    # 2. Phase 1 blueprints, bridge stages, fallback peel prompts & planner prompt
+    bp7 = _stage_blueprint_lines(7)
+    assert "ONLY subtract" in bp7
+    assert "space left behind" in bp7
+    assert "wrong lines that require fixing in later layers" in bp7
+    assert "requiring fixing in later layers" in bp7
+    assert "NEVER make up, add, move, resize, or re-compose any structure" in bp7
+
+    bp5 = _stage_blueprint_lines(5)
+    assert "ONLY subtract" in bp5
+    assert "space left behind" in bp5
+    assert "NEVER make up, add, or change structure" in bp5
+
+    for missing_idx in (0, 1):
+        bridge = _make_bridge_stage(3 + missing_idx, missing_idx)
+        rp = bridge["reverse_peel_prompt"]
+        assert "Subtract ONLY" in rp
+        assert "NEVER make up stuff" in rp
+        assert "big-brush oil base-colour block-in shapes" not in rp
+
+    norm = normalize_plan_payload(
+        {
+            "artist_summary": "River study",
+            "ground": {"name": "Raw Sienna", "hex": "#C99A6E"},
+            "stages": [{"stage_index": i, "title": f"Stage {i}"} for i in range(7)],
+        },
+        target_stages=7,
+    )
+    for idx in range(3, 7):
+        rp = norm["stages"][idx]["reverse_peel_prompt"]
+        assert "Subtract ONLY" in rp
+        assert "space left behind" in rp
+        assert "NEVER make up stuff" in rp
+
+    planner_prompts: list[str] = []
+
+    def planner_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        planner_prompts.append(body["contents"][0]["parts"][0]["text"])
+        return httpx.Response(
+            200,
+            json={
+                "candidates": [
+                    {
+                        "content": {
+                            "parts": [
+                                {
+                                    "text": json.dumps(
+                                        {
+                                            "artist_summary": "River study",
+                                            "ground": {"name": "Raw Sienna", "hex": "#C99A6E"},
+                                            "stages": [{"stage_index": i, "title": f"Stage {i}"} for i in range(7)],
+                                        }
+                                    )
+                                }
+                            ]
+                        }
+                    }
+                ]
+            },
+        )
+
+    analyze_painting_layers_vlm(
+        painting,
+        api_key="test-key",
+        target_stages=7,
+        strategy_brief=brief,
+        transport=httpx.MockTransport(planner_handler),
+    )
+    assert len(planner_prompts) == 1
+    assert "NON-NEGOTIABLE SUBTRACTIVE LAW" in planner_prompts[0]
+    assert "ONLY SUBTRACT & SIMPLIFY VACATED SPACE" in planner_prompts[0]
+    assert "require fixing in later layers" in planner_prompts[0]
+    assert "NEVER replace removed elements with invented or relocated shapes" in planner_prompts[0]
+
+    # 3. Phase 2 peel prompts across Stages 2, 3, 4, 5 with a landscape brief
+    peel_prompts: dict[int, str] = {}
+
+    def make_peel_handler(stage_idx: int):
+        def _handler(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content.decode("utf-8"))
+            peel_prompts[stage_idx] = body["contents"][0]["parts"][0]["text"]
+            padded, _ = pad_to_native_aspect(painting)
+            b64 = base64.b64encode(_rgb_to_jpeg_bytes(padded)).decode("ascii")
+            return httpx.Response(
+                200,
+                json={"candidates": [{"content": {"parts": [{"inlineData": {"mimeType": "image/jpeg", "data": b64}}]}}]},
+            )
+
+        return _handler
+
+    for idx in (2, 3, 4, 5):
+        peel_painting_stage_vlm(
+            painting,
+            f"Subtract only Stage {idx + 1} additions and simplify vacated spaces.",
+            ground_hex="#C99A6E",
+            api_key="test-key",
+            target_stage_index=idx,
+            total_stages=7,
+            strategy_brief=brief,
+            transport=httpx.MockTransport(make_peel_handler(idx)),
+        )
+        p = peel_prompts[idx]
+        assert "STRICTLY LOCALIZED, IN-PLACE SUBTRACTIVE edit" in p
+        assert "ONLY subtract" in p
+        assert "simplify ONLY the space left behind" in p
+        assert "NEVER make up" in p
+        assert "NEVER CHANGE THE STRUCTURE" in p
+        assert "requires fixing" in p
+        assert "Finished Reference Context (landscape" in p
+        assert "NEVER re-add, relocate, or invent objects mentioned here" in p
+        assert "#10–#12 flat hog bristle" not in p
+        assert "squinting local-colour" not in p
+        assert f"TARGET STAGE {idx} VISUAL GOAL" not in p
+
+    assert "CRITICAL STAGE 2 STRUCTURAL LOCK" in peel_prompts[2]
+    assert "STAGE 2 IN-PLACE SUBTRACTIVE BOUNDARY" in peel_prompts[2]
+    assert "SURGICAL LAYER REMOVAL INSTRUCTION" in peel_prompts[2]
+    assert "Stage 1's line drawing is traced directly from Stage 2" in peel_prompts[2]
+
+
+

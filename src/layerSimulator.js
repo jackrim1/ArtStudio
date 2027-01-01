@@ -714,7 +714,7 @@ export function createLayerSimulatorController({
         }
         ${
           idx >= peelMinIdx
-            ? `<textarea class="ls-textarea ls-edit-peel" rows="2" placeholder="Reverse-peel instruction (what to remove from S${idx} to reveal S${idx - 1})…">${esc(st.reverse_peel_prompt || '')}</textarea>`
+            ? `<textarea class="ls-textarea ls-edit-peel" rows="2" placeholder="Reverse-peel instruction (what to subtract from S${idx} and simplify in its vacated space — never invent or alter structure)…">${esc(st.reverse_peel_prompt || '')}</textarea>`
             : ''
         }
       `;
@@ -1549,7 +1549,7 @@ export function createLayerSimulatorController({
       line_drawing_aid: { recommended: false, opacity_pct: 35, note: '' },
       palette_mixes: [],
       artist_notes: '',
-      reverse_peel_prompt: 'Remove only the brushstrokes painted in this intermediate pass.',
+      reverse_peel_prompt: 'Subtract ONLY the brushstrokes added in this intermediate pass and simplify the vacated space into the underlying paint—never invent, add, or change structure.',
       image_path: null,
     });
     arr.forEach((s, i) => (s.stage_index = i));

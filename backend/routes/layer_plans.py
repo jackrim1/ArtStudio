@@ -777,8 +777,9 @@ def _start_reverse_peel_job(
                 peel_prompt = (stages[k].get("reverse_peel_prompt") or "").strip()
                 if not peel_prompt:
                     peel_prompt = (
-                        f"Remove only the paint strokes added in stage '{stages[k].get('title', k)}', "
-                        "preserving continuous background brushwork underneath."
+                        f"Subtract ONLY the paint strokes and elements added in stage '{stages[k].get('title', k)}', "
+                        "and simplify ONLY the space left behind by any removed object into the continuous underlying "
+                        "background wash—NEVER make up, add, or change any remaining structure."
                     )
                 job.publish(
                     {
@@ -1029,7 +1030,11 @@ def repeel_layer_stage(
             upper_idx = target_idx + 1
             prompt = (stages[upper_idx].get("reverse_peel_prompt") or "").strip()
             if not prompt:
-                prompt = f"Remove only the paint added in '{stages[upper_idx].get('title', upper_idx)}'."
+                prompt = (
+                    f"Subtract ONLY the paint strokes and elements added in stage '{stages[upper_idx].get('title', upper_idx)}', "
+                    "and simplify ONLY the space left behind by any removed object into the continuous underlying "
+                    "background wash—NEVER make up, add, or change any remaining structure."
+                )
             peeled_rgb, _ = peel_painting_stage_vlm(
                 current_rgb,
                 prompt,
