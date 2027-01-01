@@ -5167,6 +5167,7 @@ kbd {
   position: relative;
   min-height: 300px;
   overflow: hidden;
+  touch-action: pan-y pinch-zoom;
 }
 
 .ls-canvas-frame {
@@ -5176,6 +5177,10 @@ kbd {
   overflow: hidden;
   border: 1px solid var(--border);
   background: #141518;
+  touch-action: pan-y pinch-zoom;
+}
+
+.ls-canvas-frame.is-wipe {
   touch-action: none;
 }
 
@@ -5184,6 +5189,10 @@ kbd {
   width: 100%;
   height: auto;
   max-height: 58vh;
+  cursor: default;
+}
+
+.ls-canvas-frame.is-wipe canvas {
   cursor: ew-resize;
 }
 
@@ -5482,6 +5491,11 @@ kbd {
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
+}
+
+.ls-swipe-hint {
+  white-space: nowrap;
+  font-size: 11px;
 }
 
 .ls-nav-btns {

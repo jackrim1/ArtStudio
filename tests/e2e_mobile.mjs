@@ -279,10 +279,40 @@ async function run() {
       { timeout: 15000 }
     );
     await assertNoOverflow(page, 'Mobile Layer Simulator demo 390');
+    assert.equal((await page.textContent('#ls-stage-indicator')).trim(), 'Stage 1 / 4');
+    assert.ok(await page.locator('#ls-swipe-hint').isVisible(), 'Mobile swipe hint should be visible');
+    assert.equal((await page.textContent('#ls-swipe-hint')).trim(), 'Swipe painting to step');
+
+    // Swipe left advances stage & syncs active filmstrip thumbnail
+    await dispatchHorizontalSwipe(page, '#ls-stage-well', -120);
+    assert.equal((await page.textContent('#ls-stage-indicator')).trim(), 'Stage 2 / 4');
+    assert.equal(
+      await page.locator('#ls-filmstrip .ls-thumb-card.active').getAttribute('data-idx'),
+      '2'
+    );
+
+    // Clamps cleanly at the final stage (no wraparound to Stage 0)
+    await dispatchHorizontalSwipe(page, '#ls-stage-well', -120);
+    await dispatchHorizontalSwipe(page, '#ls-stage-well', -120);
+    await dispatchHorizontalSwipe(page, '#ls-stage-well', -120);
+    assert.equal((await page.textContent('#ls-stage-indicator')).trim(), 'Stage 4 / 4');
+
+    // Swipe right steps back
+    await dispatchHorizontalSwipe(page, '#ls-stage-well', 120);
+    assert.equal((await page.textContent('#ls-stage-indicator')).trim(), 'Stage 3 / 4');
+
+    // Split Wipe mode keeps curtain drag isolated from stage swipe
     await page.locator('#ls-view-modes .seg[data-mode="wipe"]').tap();
     assert.ok(await page.locator('#ls-wipe-handle:not(.hidden)').isVisible());
+    assert.equal((await page.textContent('#ls-swipe-hint')).trim(), 'Drag painting to wipe');
+    await dispatchHorizontalSwipe(page, '#ls-stage-well', -120);
+    assert.equal((await page.textContent('#ls-stage-indicator')).trim(), 'Stage 3 / 4');
+
+    // New Paint mode allows horizontal stage swiping again
     await page.locator('#ls-view-modes .seg[data-mode="diff"]').tap();
     assert.ok(await page.locator('#ls-diff-thresh-wrap:not(.hidden)').isVisible());
+    await dispatchHorizontalSwipe(page, '#ls-stage-well', 120);
+    assert.equal((await page.textContent('#ls-stage-indicator')).trim(), 'Stage 2 / 4');
     await maybeShot(page, 'mobile_ls_demo.png');
 
     assert.deepEqual(consoleErrors, [], `Console errors: ${consoleErrors.join('; ')}`);

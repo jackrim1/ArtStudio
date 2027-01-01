@@ -156,6 +156,7 @@ export function createLayerSimulatorController({
     btnPrev: document.getElementById('ls-prev-stage'),
     btnNext: document.getElementById('ls-next-stage'),
     stageIndicator: document.getElementById('ls-stage-indicator'),
+    swipeHint: document.getElementById('ls-swipe-hint'),
     filmstrip: document.getElementById('ls-filmstrip'),
 
     btnBackLines: document.getElementById('ls-btn-back-lines'),
@@ -397,6 +398,10 @@ export function createLayerSimulatorController({
     dom.diffThreshWrap?.classList.toggle('hidden', viewMode !== 'diff');
     dom.wipeHandle?.classList.toggle('hidden', viewMode !== 'wipe' || peekingFinal);
     dom.wipeLabels?.classList.toggle('hidden', viewMode !== 'wipe' || peekingFinal);
+    dom.canvasFrame?.classList.toggle('is-wipe', viewMode === 'wipe' && !peekingFinal);
+    if (dom.swipeHint) {
+      dom.swipeHint.textContent = viewMode === 'wipe' ? 'Drag painting to wipe' : 'Swipe painting to step';
+    }
     dom.btnPeekFinal?.classList.toggle('active', peekingFinal);
   }
 
@@ -1033,6 +1038,9 @@ export function createLayerSimulatorController({
     if (!stages.length) return;
     activeStageIdx = Math.max(0, Math.min(stages.length - 1, idx));
     peekingFinal = false;
+    dom.planStagesList?.querySelectorAll('.ls-plan-stage-card').forEach((card, i) => {
+      card.classList.toggle('active', i === activeStageIdx);
+    });
     renderFilmstrip();
     renderStudioCard();
     renderCanvas();
@@ -1925,6 +1933,115 @@ export function createLayerSimulatorController({
   window.addEventListener('pointerup', () => {
     draggingWipe = false;
   });
+
+  // Mobile/touch horizontal swipe on the painting stage steps between stages (clamped, no wraparound)
+  let lsSwipeStart = null;
+  let lsSwipeMultiTouch = false;
+  let lsSwipeAxis = null; // 'x' | 'y' | null
+
+  dom.stageWell?.addEventListener(
+    'touchstart',
+    (e) => {
+      if (e.touches.length > 1) {
+        lsSwipeMultiTouch = true;
+        lsSwipeStart = null;
+        return;
+      }
+      lsSwipeMultiTouch = false;
+      lsSwipeAxis = null;
+      if (
+        e.touches.length !== 1 ||
+        !plan ||
+        isBusy ||
+        peekingFinal ||
+        draggingWipe ||
+        viewMode === 'wipe' ||
+        e.target?.closest?.('button, input, a, select, textarea, .ls-wipe-handle')
+      ) {
+        lsSwipeStart = null;
+        return;
+      }
+      const t = e.touches[0];
+      lsSwipeStart = { x: t.clientX, y: t.clientY, lastX: t.clientX, lastY: t.clientY, t: performance.now() };
+    },
+    { passive: true }
+  );
+
+  dom.stageWell?.addEventListener(
+    'touchmove',
+    (e) => {
+      if (e.touches.length > 1) {
+        lsSwipeMultiTouch = true;
+        lsSwipeStart = null;
+        return;
+      }
+      if (!lsSwipeStart || lsSwipeMultiTouch || viewMode === 'wipe' || draggingWipe || peekingFinal) {
+        return;
+      }
+      const t = e.touches[0];
+      lsSwipeStart.lastX = t.clientX;
+      lsSwipeStart.lastY = t.clientY;
+      const dx = lsSwipeStart.lastX - lsSwipeStart.x;
+      const dy = lsSwipeStart.lastY - lsSwipeStart.y;
+      if (!lsSwipeAxis && Math.hypot(dx, dy) > 12) {
+        lsSwipeAxis = Math.abs(dx) > Math.abs(dy) * 1.3 ? 'x' : 'y';
+      }
+      if (lsSwipeAxis === 'x' && e.cancelable) {
+        e.preventDefault();
+      }
+    },
+    { passive: false }
+  );
+
+  dom.stageWell?.addEventListener(
+    'touchcancel',
+    () => {
+      lsSwipeStart = null;
+      lsSwipeMultiTouch = false;
+      lsSwipeAxis = null;
+    },
+    { passive: true }
+  );
+
+  dom.stageWell?.addEventListener(
+    'touchend',
+    (e) => {
+      if (
+        !lsSwipeStart ||
+        lsSwipeMultiTouch ||
+        lsSwipeAxis === 'y' ||
+        !plan ||
+        isBusy ||
+        peekingFinal ||
+        draggingWipe ||
+        viewMode === 'wipe'
+      ) {
+        lsSwipeStart = null;
+        lsSwipeAxis = null;
+        if (!e.touches?.length) lsSwipeMultiTouch = false;
+        return;
+      }
+      const start = lsSwipeStart;
+      lsSwipeStart = null;
+      lsSwipeAxis = null;
+      if (!e.touches?.length) lsSwipeMultiTouch = false;
+
+      const stages = getDisplayStages();
+      if (stages.length < 2) return;
+
+      const t = e.changedTouches?.[0];
+      const dx = (t ? t.clientX : start.lastX) - start.x;
+      const dy = (t ? t.clientY : start.lastY) - start.y;
+      const dt = performance.now() - start.t;
+      if (dt < 900 && Math.abs(dx) >= 42 && Math.abs(dx) > Math.abs(dy) * 1.35) {
+        const nextIdx = Math.max(0, Math.min(stages.length - 1, activeStageIdx + (dx < 0 ? 1 : -1)));
+        if (nextIdx !== activeStageIdx) {
+          selectStage(nextIdx);
+        }
+      }
+    },
+    { passive: true }
+  );
 
   // Keyboard navigation while Layer Simulator is active
   window.addEventListener('keydown', (e) => {
