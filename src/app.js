@@ -204,6 +204,7 @@ const el = {
   indexUserName: document.getElementById('index-user-name'),
   indexBtnLogout: document.getElementById('index-btn-logout'),
   indexAuthNotice: document.getElementById('index-auth-notice'),
+  bgJobsPill: document.getElementById('bg-jobs-pill'),
   appToast: document.getElementById('app-toast'),
   indexPhotosPane: document.getElementById('index-photos-pane'),
   indexArtworksPane: document.getElementById('index-artworks-pane'),
@@ -2187,7 +2188,7 @@ function scheduleAutosave() {
   }, 1100);
 }
 
-async function flushAutosave() {
+async function flushAutosave({ keepalive = false } = {}) {
   clearTimeout(state.autosaveTimer);
   state.autosaveTimer = null;
   if (!state.authUser || state.isHydrating || !state.formsData || !state.photoSrc) return;
@@ -2204,9 +2205,9 @@ async function flushAutosave() {
     const payload = buildStudyPayload();
     let saved;
     if (state.currentStudyId) {
-      saved = await api.updateStudy(state.currentStudyId, payload);
+      saved = await api.updateStudy(state.currentStudyId, payload, { keepalive });
     } else {
-      saved = await api.createStudy(payload);
+      saved = await api.createStudy(payload, { keepalive });
       state.currentStudyId = saved.id;
     }
 
@@ -2587,6 +2588,126 @@ function showAppToast(msg, kind = 'info', durationMs = 3600) {
   appToastTimer = setTimeout(() => {
     el.appToast?.classList.add('hidden');
   }, durationMs);
+}
+
+let bgJobsPollTimer = null;
+let bgJobsInFlight = false;
+let bgLastActiveJobs = new Map();
+let bgPrimaryJob = null;
+
+function _isJobVisibleOnCurrentScreen(job) {
+  if (!job) return false;
+  const kind = String(job.kind || '');
+  if (kind === 'mixer_dispense') {
+    return state.activeView === 'index' && state.indexTab === 'mixer';
+  }
+  if (state.activeView !== 'line-drawing') return false;
+  const curRef = lineDrawingCtrl?.getCurrentRef?.();
+  if (kind.startsWith('layer_')) {
+    return Boolean(
+      job.artwork_id &&
+        curRef?.artworkId === job.artwork_id &&
+        !document.getElementById('layer-sim-workspace')?.classList.contains('hidden')
+    );
+  }
+  if (kind === 'line_drawing') {
+    return !document.getElementById('ld-workspace')?.classList.contains('hidden');
+  }
+  if (kind === 'paint_by_numbers') {
+    return !document.getElementById('pbn-workspace')?.classList.contains('hidden');
+  }
+  return false;
+}
+
+function _formatBgJobPill(activeJobs) {
+  const lead = activeJobs[0];
+  const pct = lead.progress_pct != null ? ` ${Math.round(lead.progress_pct)}%` : '';
+  const extra = activeJobs.length > 1 ? ` +${activeJobs.length - 1}` : '';
+  const rawTitle = lead.title || 'Job';
+  const shortTitle = rawTitle.length > 22 ? `${rawTitle.slice(0, 21)}…` : rawTitle;
+  const kindLabel = String(lead.kind || '').startsWith('layer_')
+    ? 'Layers'
+    : lead.kind === 'line_drawing'
+      ? 'Lines'
+      : lead.kind === 'paint_by_numbers'
+        ? 'PBN'
+        : lead.kind === 'mixer_dispense'
+          ? 'Mixer'
+          : 'Task';
+  return `${kindLabel} · ${shortTitle}${pct}${extra}`;
+}
+
+function _scheduleBgJobsPoll(delayMs = 2500) {
+  if (bgJobsPollTimer) clearTimeout(bgJobsPollTimer);
+  bgJobsPollTimer = setTimeout(() => {
+    bgJobsPollTimer = null;
+    syncGlobalBackgroundJobs();
+  }, delayMs);
+}
+
+async function syncGlobalBackgroundJobs() {
+  if (!state.backendAvailable || bgJobsInFlight) return;
+  bgJobsInFlight = true;
+  try {
+    const res = await api.fetchActiveJobs();
+    const jobs = Array.isArray(res?.jobs) ? res.jobs : [];
+    const activeJobs = jobs.filter((j) => j.active);
+    const activeIds = new Set(activeJobs.map((j) => j.job_id));
+
+    // Notify on jobs that finished while user was elsewhere
+    let shouldRefreshArtworks = false;
+    for (const [id, prev] of bgLastActiveJobs) {
+      if (activeIds.has(id)) continue;
+      const doneJob = jobs.find((j) => j.job_id === id);
+      const title = prev.title || 'Job';
+      if (doneJob?.status === 'failed' || doneJob?.status === 'analysis_failed') {
+        if (!_isJobVisibleOnCurrentScreen(prev)) {
+          showAppToast(`${title} failed — tap to inspect.`, 'error', 5000);
+        }
+      } else if (doneJob?.status === 'cancelled') {
+        // silent unless needed
+      } else {
+        if (!_isJobVisibleOnCurrentScreen(prev)) {
+          showAppToast(`${title} finished!`, 'ok', 4200);
+        }
+        if (String(prev.kind || '').startsWith('layer_')) {
+          shouldRefreshArtworks = true;
+        }
+      }
+    }
+
+    bgLastActiveJobs = new Map(activeJobs.map((j) => [j.job_id, j]));
+    if (shouldRefreshArtworks && state.authUser) {
+      api.listArtworks().then((arts) => {
+        state.artworks = arts;
+        if (state.activeView === 'index') renderIndexView();
+      }).catch(() => {});
+    }
+
+    const hiddenActive = activeJobs.filter((j) => !_isJobVisibleOnCurrentScreen(j));
+    bgPrimaryJob = hiddenActive[0] || null;
+    if (el.bgJobsPill) {
+      if (hiddenActive.length > 0) {
+        el.bgJobsPill.innerHTML = `<span class="bg-jobs-dot"></span><span>${escapeHtml(_formatBgJobPill(hiddenActive))}</span>`;
+        el.bgJobsPill.classList.remove('hidden');
+      } else {
+        el.bgJobsPill.classList.add('hidden');
+      }
+    }
+
+    if (activeJobs.length > 0) {
+      _scheduleBgJobsPoll(document.visibilityState === 'hidden' ? 4500 : 2500);
+    } else if (bgJobsPollTimer) {
+      clearTimeout(bgJobsPollTimer);
+      bgJobsPollTimer = null;
+    }
+  } catch {
+    if (bgLastActiveJobs.size > 0) {
+      _scheduleBgJobsPoll(4000);
+    }
+  } finally {
+    bgJobsInFlight = false;
+  }
 }
 
 function thumbUrl(src, width = 420) {
@@ -3681,16 +3802,29 @@ function bindEvents() {
   el.btnLogout.addEventListener('click', doLogout);
   el.indexBtnLogout.addEventListener('click', doLogout);
 
-  // Wake Fly.io VM & refresh stale HTTP/2 sockets proactively when returning to an idle tab
+  // Wake Fly.io VM, flush pending study autosave, and check background jobs on visibility/focus transitions
   let lastHiddenAt = 0;
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
       lastHiddenAt = Date.now();
-    } else if (document.visibilityState === 'visible' && lastHiddenAt > 0 && Date.now() - lastHiddenAt >= 90000) {
+      if (state.autosaveTimer) {
+        flushAutosave({ keepalive: true }).catch(() => {});
+      }
+    } else if (document.visibilityState === 'visible') {
+      if (lastHiddenAt > 0 && Date.now() - lastHiddenAt >= 90000) {
+        api.pingHealth();
+      }
       lastHiddenAt = 0;
-      api.pingHealth();
+      syncGlobalBackgroundJobs();
     }
   });
+  window.addEventListener('pagehide', () => {
+    if (state.autosaveTimer) {
+      flushAutosave({ keepalive: true }).catch(() => {});
+    }
+  });
+  window.addEventListener('pageshow', () => syncGlobalBackgroundJobs());
+  window.addEventListener('online', () => syncGlobalBackgroundJobs());
 
   window.addEventListener('artstudio:auth-expired', () => {
     if (!state.authUser) return;
@@ -4172,6 +4306,10 @@ async function init() {
       if (state.activeView !== 'line-drawing' || !ref) return;
       if (ref.artworkId) setHashSilently(`#/artwork/${ref.artworkId}/${step}`);
       else if (ref.sampleKey) setHashSilently(`#/sample-artwork/${ref.sampleKey}/${step}`);
+      syncGlobalBackgroundJobs();
+    },
+    onJobStateChange: () => {
+      syncGlobalBackgroundJobs();
     },
     onSaveDrawing: handleSaveLineDrawing,
     onDeleteDrawing: handleDeleteLineDrawing,
@@ -4200,8 +4338,26 @@ async function init() {
   });
 
   if (el.indexMixerPane) {
-    paintMixerCtrl = createPaintMixerController({ mountEl: el.indexMixerPane });
+    paintMixerCtrl = createPaintMixerController({
+      mountEl: el.indexMixerPane,
+      onJobStateChange: () => syncGlobalBackgroundJobs(),
+    });
   }
+
+  el.bgJobsPill?.addEventListener('click', () => {
+    if (!bgPrimaryJob) return;
+    const job = bgPrimaryJob;
+    if (job.kind === 'mixer_dispense') {
+      showIndexView({ tab: 'mixer' });
+    } else if (job.artwork_id) {
+      const step = String(job.kind || '').startsWith('layer_')
+        ? 'layers'
+        : job.kind === 'paint_by_numbers'
+          ? 'pbn'
+          : 'lines';
+      openLineDrawingForArtwork(job.artwork_id, { initialStep: step });
+    }
+  });
 
   bindEvents();
 
@@ -4228,6 +4384,11 @@ async function init() {
 
   // Render Index Page or deep-linked route immediately (style refs load lazily when opening Art Tutor)
   await handleRouteFromHash();
+
+  // Check once for any background jobs already running on the server (zero idle polling when none)
+  if (state.authUser) {
+    syncGlobalBackgroundJobs();
+  }
 
   // Warm Art Tutor style profiles quietly during browser idle time so opening a photo is also instant
   const warmStyles = () => {

@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, selectinload
 from backend.auth import get_current_user
 from backend.config import Settings, get_settings
 from backend.db import get_db
+from backend.layer_jobs import job_manager
 from backend.models import Artwork, LineDrawing, Study, StyleReference, User, utcnow
 from backend.routes.uploads import ALLOWED_MIME_TO_EXT, MAX_IMAGE_BYTES, _detect_image_ext
 from backend.schemas import (
@@ -146,6 +147,7 @@ def delete_artwork(
     old_drawings = [d.image_path for d in artwork.line_drawings]
     old_layer_files: list[str] = []
     for lp in artwork.layer_plans:
+        job_manager.cancel(lp.id, user.id)
         for stage in lp.stages_json or []:
             if isinstance(stage, dict):
                 if isinstance(stage.get("image_path"), str):

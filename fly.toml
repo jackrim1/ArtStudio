@@ -1,5 +1,6 @@
 app = "artstudio-cloud"
 primary_region = "lhr"
+kill_timeout = "300s"
 
 [build]
 

@@ -252,6 +252,7 @@ export function createLineDrawingController({
   onInspectImage,
   onOpenInMixer,
   onPromoteArtwork,
+  onJobStateChange,
 }) {
   const dom = {
     refTitle: document.getElementById('ld-ref-title'),
@@ -306,6 +307,9 @@ export function createLineDrawingController({
 
     btnGenerate: document.getElementById('ld-btn-generate'),
     status: document.getElementById('ld-status'),
+    progressWrap: document.getElementById('ld-progress-wrap'),
+    progressLabel: document.getElementById('ld-progress-label'),
+    progressBar: document.getElementById('ld-progress-bar'),
     localPreviewRow: document.getElementById('ld-local-preview-row'),
     btnLocalPreview: document.getElementById('ld-btn-local-preview'),
 
@@ -328,6 +332,7 @@ export function createLineDrawingController({
   let viewMode = 'side-by-side'; // 'side-by-side' | 'lines' | 'overlay' | 'original'
   let overlayOpacity = 75;
   let isGenerating = false;
+  let activeLdRunSeq = 0;
   let activeStep = 'lines'; // 'lines' | 'pbn' | 'layers'
   let currentSignedIn = false;
   let peekingOriginal = false;
@@ -387,10 +392,12 @@ export function createLineDrawingController({
     },
     onOpenInMixer,
     onPromoteArtwork,
+    onJobStateChange,
   });
 
   const pbnCtrl = createPaintByNumbersController({
     onBackToLines: () => setStep('lines'),
+    onJobStateChange,
     onSaveSheet: async (blob, pbnSettings) => {
       if (!currentRef || !onSaveDrawing) return;
       const saved = await onSaveDrawing(currentRef, blob, pbnSettings);
@@ -430,6 +437,7 @@ export function createLineDrawingController({
     setStep('layers');
     const key = getRefKey(currentRef);
     if (layerSimLoadedKey === key) {
+      layerSimCtrl.resumeIfActive?.();
       return;
     }
     layerSimLoadedKey = key;
@@ -627,35 +635,84 @@ export function createLineDrawingController({
     }
   }
 
+  function setProgress(active, pct = 0, label = '') {
+    if (!dom.progressWrap) return;
+    dom.progressWrap.classList.toggle('hidden', !active);
+    if (active) {
+      if (dom.progressLabel && label) dom.progressLabel.textContent = label;
+      if (dom.progressBar) dom.progressBar.style.width = `${Math.max(4, Math.min(100, pct))}%`;
+    }
+  }
+
+  function toServerSourcePath(url) {
+    const clean = String(url || '').trim();
+    if (clean.startsWith('/api/media/') || clean.startsWith('./assets/') || clean.startsWith('/assets/')) {
+      return clean;
+    }
+    if (clean.startsWith('assets/')) return `/${clean}`;
+    return null;
+  }
+
   async function runGenerate() {
     if (!currentRef || isGenerating) return;
+    const mySeq = ++activeLdRunSeq;
+    const targetRefKey = getRefKey(currentRef);
     isGenerating = true;
     dom.btnGenerate.disabled = true;
     dom.localPreviewRow.classList.add('hidden');
-    setStatus('Fetching artwork…', 'busy');
+    setProgress(true, 6, 'Starting line extractor…');
+    setStatus('Starting background line extractor…', 'busy');
 
     try {
       const sourceUrl = getActiveSourceImageSrc();
-      const imgRes = await fetch(sourceUrl, { credentials: 'same-origin' });
-      if (!imgRes.ok) throw new Error(`Could not fetch artwork image (${imgRes.status}).`);
-      const blob = await imgRes.blob();
+      const serverPath = toServerSourcePath(sourceUrl);
+      let blob = null;
+      if (!serverPath) {
+        setStatus('Uploading artwork…', 'busy');
+        const imgRes = await fetch(sourceUrl, { credentials: 'same-origin' });
+        if (!imgRes.ok) throw new Error(`Could not fetch artwork image (${imgRes.status}).`);
+        blob = await imgRes.blob();
+      }
 
-      setStatus(
-        stageSource
-          ? `Extracting lines from ${stageSource.stageTitle}…`
-          : settings.subjectPrompt.trim()
-            ? 'Detecting subject & extracting lines…'
-            : 'Extracting full-image lines…',
-        'busy'
-      );
+      const initialLabel = stageSource
+        ? `Extracting lines from ${stageSource.stageTitle}…`
+        : settings.subjectPrompt.trim()
+          ? 'Detecting subject & extracting lines…'
+          : 'Extracting full-image lines…';
+      setStatus(initialLabel, 'busy');
+      setProgress(true, 10, initialLabel);
 
       const t0 = performance.now();
-      const { blob: resultBlob, meta } = await api.generateLineDrawing(blob, {
+      const started = await api.startLineDrawingJob({
+        blob,
+        sourcePath: serverPath,
+        artworkId: currentRef.artworkId ?? null,
+        title: currentRef.title || 'Line Drawing',
         edgeThreshold: settings.edgeThreshold,
         featureFocus: settings.featureFocus,
         subjectPrompt: settings.subjectPrompt,
         thinLines: settings.thinLines,
       });
+      onJobStateChange?.({ active: true, job: started });
+
+      const watched = await api.watchBackgroundJob(started.job_id, {
+        resultType: 'blob',
+        onProgress: (snap) => {
+          if (mySeq !== activeLdRunSeq) return;
+          const pct = snap?.progress_pct ?? 15;
+          const lbl = snap?.label || initialLabel;
+          setProgress(true, pct, lbl);
+          setStatus(lbl, 'busy');
+        },
+      });
+      onJobStateChange?.({ active: false, job: watched.job, event: 'complete' });
+
+      if (mySeq !== activeLdRunSeq || getRefKey(currentRef) !== targetRefKey) {
+        return;
+      }
+
+      const resultBlob = watched.blob;
+      const meta = watched.meta || {};
       const elapsedSec = ((meta.elapsedMs ?? (performance.now() - t0)) / 1000).toFixed(2);
 
       revokePendingUrl();
@@ -696,11 +753,18 @@ export function createLineDrawingController({
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
     } catch (err) {
-      setStatus(err.message || 'Line drawing generation failed.', 'error');
-      dom.localPreviewRow.classList.remove('hidden');
+      if (err?.code === 'detached') return;
+      onJobStateChange?.({ active: false, event: 'error' });
+      if (mySeq === activeLdRunSeq) {
+        setStatus(err.message || 'Line drawing generation failed.', 'error');
+        dom.localPreviewRow.classList.remove('hidden');
+      }
     } finally {
-      isGenerating = false;
-      dom.btnGenerate.disabled = false;
+      if (mySeq === activeLdRunSeq) {
+        isGenerating = false;
+        dom.btnGenerate.disabled = false;
+        setProgress(false);
+      }
     }
   }
 
@@ -945,6 +1009,10 @@ export function createLineDrawingController({
   return {
     async open(ref, drawings = [], { isSignedIn = false, initialStep = 'lines' } = {}) {
       revokePendingUrl();
+      activeLdRunSeq += 1;
+      isGenerating = false;
+      dom.btnGenerate.disabled = false;
+      setProgress(false);
       currentRef = { ...ref };
       stageSource = null;
       layerSimLoadedKey = null;

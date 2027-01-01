@@ -33,7 +33,7 @@ function safeFileSlug(title) {
   );
 }
 
-export function createPaintByNumbersController({ onBackToLines, onSaveSheet } = {}) {
+export function createPaintByNumbersController({ onBackToLines, onSaveSheet, onJobStateChange } = {}) {
   const dom = {
     workspace: document.getElementById('pbn-workspace'),
     modeGroup: document.getElementById('pbn-view-modes'),
@@ -60,6 +60,9 @@ export function createPaintByNumbersController({ onBackToLines, onSaveSheet } = 
     canvasCaption: document.getElementById('pbn-canvas-caption'),
     canvas: document.getElementById('pbn-canvas'),
     loadingScrim: document.getElementById('pbn-loading-scrim'),
+    progressText: document.getElementById('pbn-progress-text'),
+    progressSub: document.getElementById('pbn-progress-sub'),
+    progressBar: document.getElementById('pbn-progress-bar'),
     swipeDots: document.getElementById('pbn-swipe-dots'),
 
     inspectorIdle: document.getElementById('pbn-inspector-idle'),
@@ -144,6 +147,23 @@ export function createPaintByNumbersController({ onBackToLines, onSaveSheet } = 
   let lockedColorIdx = 0; // display index 1..M when isolated
   let isGenerating = false;
   let pendingRegen = false;
+  let activeJobId = null;
+  let activeRunSeq = 0;
+
+  function toServerSourcePath(url) {
+    const clean = String(url || '').trim();
+    if (clean.startsWith('/api/media/') || clean.startsWith('./assets/') || clean.startsWith('/assets/')) {
+      return clean;
+    }
+    if (clean.startsWith('assets/')) return `/${clean}`;
+    return null;
+  }
+
+  function setProgress(pct = 8, label = 'Extracting main colour masses…', sub = 'Runs in the background — safe to switch tabs') {
+    if (dom.progressText && label) dom.progressText.textContent = label;
+    if (dom.progressSub && sub) dom.progressSub.textContent = sub;
+    if (dom.progressBar) dom.progressBar.style.width = `${Math.max(4, Math.min(100, pct))}%`;
+  }
 
   function setStatus(text, kind = '') {
     dom.status.textContent = text;
@@ -802,30 +822,61 @@ export function createPaintByNumbersController({ onBackToLines, onSaveSheet } = 
     if (!context) return;
     if (isGenerating) {
       pendingRegen = true;
+      if (activeJobId) {
+        api.cancelBackgroundJob(activeJobId).catch(() => {});
+      }
       return;
     }
+    const mySeq = ++activeRunSeq;
+    const targetContext = { ...context };
     isGenerating = true;
     pendingRegen = false;
+    activeJobId = null;
     dom.loadingScrim.classList.remove('hidden');
+    setProgress(8, 'Starting colour mass extraction…', 'Runs in the background — safe to switch tabs');
     setStatus('');
 
     try {
-      const artRes = await fetch(context.imageSrc, { credentials: 'same-origin' });
-      if (!artRes.ok) throw new Error(`Could not fetch artwork (${artRes.status})`);
-      const artBlob = await artRes.blob();
+      const sourcePath = toServerSourcePath(targetContext.imageSrc);
+      let artBlob = null;
+      if (!sourcePath) {
+        const artRes = await fetch(targetContext.imageSrc, { credentials: 'same-origin' });
+        if (!artRes.ok) throw new Error(`Could not fetch artwork (${artRes.status})`);
+        artBlob = await artRes.blob();
+      }
 
+      const lineDrawingPath = targetContext.lineDrawingUrl ? toServerSourcePath(targetContext.lineDrawingUrl) : null;
       let ldBlob = null;
-      if (context.lineDrawingUrl) {
-        const ldRes = await fetch(context.lineDrawingUrl, { credentials: 'same-origin' });
+      if (targetContext.lineDrawingUrl && !lineDrawingPath) {
+        const ldRes = await fetch(targetContext.lineDrawingUrl, { credentials: 'same-origin' });
         if (ldRes.ok) ldBlob = await ldRes.blob();
       }
 
-      const data = await api.generatePaintByNumbers(artBlob, {
+      const started = await api.startPaintByNumbersJob({
+        artworkBlob: artBlob,
+        sourcePath,
         lineDrawingBlob: ldBlob,
+        lineDrawingPath,
+        artworkId: targetContext.artworkId ?? null,
+        title: targetContext.title || 'Paint-by-Numbers',
         numColors,
         simplicity,
-        subjectPrompt: context.subjectPrompt || '',
+        subjectPrompt: targetContext.subjectPrompt || '',
       });
+      activeJobId = started.job_id;
+      onJobStateChange?.({ active: true, job: started });
+
+      const watched = await api.watchBackgroundJob(started.job_id, {
+        resultType: 'json',
+        onProgress: (snap) => {
+          if (mySeq !== activeRunSeq) return;
+          setProgress(snap?.progress_pct ?? 20, snap?.label || 'Extracting main colour masses…');
+        },
+      });
+      onJobStateChange?.({ active: false, job: watched.job, event: 'complete' });
+
+      if (mySeq !== activeRunSeq || !context) return;
+      const data = watched.data;
 
       pbnData = data;
       regionById = new Map(data.regions.map((r) => [r.id, r]));
@@ -838,16 +889,17 @@ export function createPaintByNumbersController({ onBackToLines, onSaveSheet } = 
 
       const [{ rids, cids }, artImg] = await Promise.all([
         decodeLabelMap(data.label_map_png_b64, data.width, data.height),
-        loadImageFromSrc(context.imageSrc),
+        loadImageFromSrc(targetContext.imageSrc),
       ]);
+      if (mySeq !== activeRunSeq) return;
       regionIds = rids;
       rawColorIds = cids;
       origArtImg = artImg;
       dom.stageWell.style.setProperty('--pbn-ar', String(data.width / data.height));
 
-      if (context.lineDrawingUrl) {
+      if (targetContext.lineDrawingUrl) {
         try {
-          lineDrawingImg = await loadImageFromSrc(context.lineDrawingUrl);
+          lineDrawingImg = await loadImageFromSrc(targetContext.lineDrawingUrl);
         } catch {
           lineDrawingImg = null;
         }
@@ -861,13 +913,23 @@ export function createPaintByNumbersController({ onBackToLines, onSaveSheet } = 
       dom.btnSave.disabled = false;
       dom.btnSave.textContent = 'Save to artwork';
     } catch (err) {
-      setStatus(err.message || 'Paint-by-numbers generation failed.', 'error');
+      if (err?.code === 'cancelled' && pendingRegen) {
+        // Superseded by newer slider change
+      } else if (err?.code !== 'detached') {
+        onJobStateChange?.({ active: false, event: 'error' });
+        if (mySeq === activeRunSeq) {
+          setStatus(err.message || 'Paint-by-numbers generation failed.', 'error');
+        }
+      }
     } finally {
-      isGenerating = false;
-      dom.loadingScrim.classList.add('hidden');
-      if (pendingRegen) {
-        pendingRegen = false;
-        runGenerate();
+      if (mySeq === activeRunSeq) {
+        isGenerating = false;
+        activeJobId = null;
+        dom.loadingScrim.classList.add('hidden');
+        if (pendingRegen) {
+          pendingRegen = false;
+          runGenerate();
+        }
       }
     }
   }
@@ -1426,6 +1488,11 @@ export function createPaintByNumbersController({ onBackToLines, onSaveSheet } = 
 
     reset() {
       isActiveView = false;
+      activeRunSeq += 1;
+      isGenerating = false;
+      pendingRegen = false;
+      activeJobId = null;
+      dom.loadingScrim.classList.add('hidden');
       pbnData = null;
       regionIds = null;
       rawColorIds = null;

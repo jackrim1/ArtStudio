@@ -13,9 +13,10 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from backend.auth import configure_oauth, router as auth_router
+from backend.background_jobs import compute_job_manager
 from backend.config import ROOT_DIR, get_settings
 from backend.db import engine as default_db_engine
-from backend.layer_jobs import reap_stale_rendering_plans
+from backend.layer_jobs import job_manager as layer_job_manager, reap_stale_rendering_plans
 from backend.observability import (
     EVENTLOOP_LAG_SECONDS,
     HTTP_REQUEST_DURATION,
@@ -32,6 +33,7 @@ from backend.observability import (
     update_rss_metric,
 )
 from backend.routes.artworks import router as artworks_router
+from backend.routes.jobs import router as jobs_router
 from backend.routes.layer_plans import router as layer_plans_router
 from backend.routes.line_drawings import router as line_drawings_router
 from backend.routes.mixer import router as mixer_router
@@ -146,6 +148,19 @@ def create_app() -> FastAPI:
         try:
             yield
         finally:
+            active_layer = layer_job_manager.active_count()
+            active_compute = compute_job_manager.active_count()
+            if active_layer > 0 or active_compute > 0:
+                _boot_log.warning(
+                    "draining_active_background_jobs",
+                    extra={"active_layer": active_layer, "active_compute": active_compute},
+                )
+                await asyncio.to_thread(
+                    lambda: (
+                        layer_job_manager.wait_for_idle(270.0),
+                        compute_job_manager.wait_for_idle(270.0),
+                    )
+                )
             monitor_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await monitor_task
@@ -252,6 +267,7 @@ def create_app() -> FastAPI:
 
     # API & OAuth routes
     app.include_router(auth_router)
+    app.include_router(jobs_router)
     app.include_router(studies_router)
     app.include_router(artworks_router)
     app.include_router(uploads_router)

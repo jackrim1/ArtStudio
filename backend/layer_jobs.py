@@ -46,10 +46,13 @@ class LayerRenderJob:
     plan_id: int
     user_id: int
     request_id: str
+    op_kind: str = "render"  # analyze | analyze_and_render | render | repeel
+    artwork_id: int | None = None
+    title: str = ""
     resume: bool = False
     started_at: float = field(default_factory=time.monotonic)
     last_event_at: float = field(default_factory=time.monotonic)
-    status: str = "rendering"  # rendering | ready | failed | cancelled
+    status: str = "rendering"  # analyzing | rendering | repeeling | planned | ready | failed | analysis_failed | cancelled
     current_stage: int | None = None
     label: str = "Starting reverse-peel chain…"
     progress_pct: int = 0
@@ -82,15 +85,27 @@ class LayerRenderJob:
                 self.progress_pct = int(ev["progress_pct"])
             if name == "stage_ready" and isinstance(ev.get("meta"), dict):
                 self.stage_timings[str(ev.get("stage_index"))] = ev["meta"]
+            elif name == "analyzing":
+                if self.status not in ("rendering", "repeeling"):
+                    self.status = "analyzing"
+            elif name == "plan_ready":
+                self.status = "rendering"
+                if ev.get("label"):
+                    self.label = str(ev["label"])
+                if "progress_pct" in ev and ev["progress_pct"] is not None:
+                    self.progress_pct = int(ev["progress_pct"])
             elif name == "complete":
-                self.status = "ready"
+                if isinstance(ev.get("plan"), dict) and ev["plan"].get("status"):
+                    self.status = str(ev["plan"]["status"])
+                else:
+                    self.status = "planned" if self.op_kind == "analyze" else "ready"
                 self.progress_pct = 100
             elif name == "cancelled":
                 self.status = "cancelled"
                 self.error_detail = str(ev.get("detail") or "Cancelled by user.")
                 self.error_code = "cancelled"
             elif name == "error":
-                self.status = "failed"
+                self.status = "analysis_failed" if self.op_kind == "analyze" else "failed"
                 self.error_detail = str(ev.get("detail") or "Rendering failed.")
                 self.error_code = str(ev.get("code") or "layer_sim_error")
 
@@ -128,7 +143,12 @@ class LayerRenderJob:
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
             return {
+                "job_id": f"layer-{self.plan_id}",
+                "kind": f"layer_{self.op_kind}",
+                "op_kind": self.op_kind,
                 "plan_id": self.plan_id,
+                "artwork_id": self.artwork_id,
+                "title": self.title,
                 "request_id": self.request_id,
                 "active": not self.done_event.is_set(),
                 "status": self.status,
@@ -143,7 +163,7 @@ class LayerRenderJob:
 
 
 class LayerJobManager:
-    """Thread-safe registry of active and recently finished Layer Simulator render jobs."""
+    """Thread-safe registry of active and recently finished Layer Simulator jobs."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -156,6 +176,41 @@ class LayerJobManager:
                 return job
             return None
 
+    def get_active_for_artwork(self, artwork_id: int, user_id: int) -> LayerRenderJob | None:
+        with self._lock:
+            for job in self._jobs.values():
+                if (
+                    job.user_id == user_id
+                    and job.artwork_id == artwork_id
+                    and not job.done_event.is_set()
+                ):
+                    return job
+            return None
+
+    def list_recent_for_user(self, user_id: int, *, recent_done_s: float = 90.0) -> list[dict[str, Any]]:
+        cutoff = time.monotonic() - recent_done_s
+        with self._lock:
+            jobs = [
+                job
+                for job in self._jobs.values()
+                if job.user_id == user_id
+                and (not job.done_event.is_set() or job.last_event_at >= cutoff)
+            ]
+        jobs.sort(key=lambda j: j.started_at, reverse=True)
+        return [j.snapshot() for j in jobs]
+
+    def wait_for_idle(self, timeout_s: float = 270.0) -> bool:
+        deadline = time.monotonic() + max(0.0, timeout_s)
+        while True:
+            with self._lock:
+                pending = [j for j in self._jobs.values() if not j.done_event.is_set()]
+            if not pending:
+                return True
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            pending[0].done_event.wait(timeout=min(1.0, remaining))
+
     def start_or_attach(
         self,
         *,
@@ -164,8 +219,13 @@ class LayerJobManager:
         request_id: str,
         resume: bool,
         worker_fn: Callable[[LayerRenderJob], None],
+        op_kind: str = "render",
+        artwork_id: int | None = None,
+        title: str = "",
+        initial_status: str | None = None,
+        initial_label: str | None = None,
     ) -> tuple[LayerRenderJob, bool]:
-        """Start a new background render job or attach to an already-running one."""
+        """Start a new background job or attach to an already-running one on this plan."""
         with self._lock:
             existing = self._jobs.get(plan_id)
             if existing is not None and existing.user_id == user_id and not existing.done_event.is_set():
@@ -175,11 +235,22 @@ class LayerJobManager:
                 )
                 return existing, False
 
+            default_status = "analyzing" if op_kind in ("analyze", "analyze_and_render") else ("repeeling" if op_kind == "repeel" else "rendering")
+            default_label = (
+                "Starting visual painting inspection…"
+                if op_kind in ("analyze", "analyze_and_render")
+                else ("Re-peeling stage…" if op_kind == "repeel" else "Starting reverse-peel chain…")
+            )
             job = LayerRenderJob(
                 plan_id=plan_id,
                 user_id=user_id,
                 request_id=request_id,
+                op_kind=op_kind,
+                artwork_id=artwork_id,
+                title=title,
                 resume=resume,
+                status=initial_status or default_status,
+                label=initial_label or default_label,
             )
             self._jobs[plan_id] = job
             self._update_active_gauge_locked()
@@ -295,33 +366,74 @@ async def stream_job_sse(
 
 
 def reap_stale_rendering_plans(bind_engine) -> int:
-    """On server boot, mark orphaned `status='rendering'` plans from crashed/stopped VMs as failed."""
+    """On server boot, mark orphaned active layer plans and mixer dispenses from crashed/stopped VMs."""
     try:
-        if not inspect(bind_engine).has_table("painting_layer_plans"):
-            return 0
+        insp = inspect(bind_engine)
+        has_plans = insp.has_table("painting_layer_plans")
+        has_mixer = insp.has_table("mixer_sessions") and insp.has_table("mixer_configs")
     except Exception:
         return 0
 
     SessionCls = sessionmaker(bind=bind_engine, autoflush=False, autocommit=False, expire_on_commit=False)
     db = SessionCls()
+    reaped_count = 0
     try:
-        stale = list(
-            db.scalars(select(PaintingLayerPlan).where(PaintingLayerPlan.status == "rendering")).all()
-        )
-        if not stale:
-            return 0
-        for plan in stale:
-            plan.status = "failed"
-            plan.error_message = (
-                "Render was interrupted by a server restart or machine stop. "
-                "Already-rendered stages were saved — click Resume to finish remaining stages."
+        if has_plans:
+            stale = list(
+                db.scalars(
+                    select(PaintingLayerPlan).where(
+                        PaintingLayerPlan.status.in_(["rendering", "analyzing", "repeeling"])
+                    )
+                ).all()
             )
-            plan.updated_at = utcnow()
-        db.commit()
-        _log.warning(
-            "reaped_stale_rendering_plans",
-            extra={"count": len(stale), "plan_ids": [p.id for p in stale], "rss_mb": get_rss_mb()},
-        )
-        return len(stale)
+            for plan in stale:
+                if plan.status == "analyzing" or not plan.stages_json:
+                    plan.status = "analysis_failed"
+                    plan.error_message = (
+                        "Analysis was interrupted by a server restart. Click Retry to generate your stage plan."
+                    )
+                else:
+                    plan.status = "failed"
+                    plan.error_message = (
+                        "Render was interrupted by a server restart or machine stop. "
+                        "Already-rendered stages were saved — click Resume to finish remaining stages."
+                    )
+                plan.updated_at = utcnow()
+            if stale:
+                reaped_count += len(stale)
+                _log.warning(
+                    "reaped_stale_rendering_plans",
+                    extra={"count": len(stale), "plan_ids": [p.id for p in stale], "rss_mb": get_rss_mb()},
+                )
+
+        if has_mixer:
+            from backend.models import MixerConfig, MixerSession
+
+            stuck_sessions = list(
+                db.scalars(
+                    select(MixerSession)
+                    .join(MixerConfig, MixerConfig.user_id == MixerSession.user_id)
+                    .where(
+                        MixerSession.status == "dispensing",
+                        MixerConfig.adapter_type != "shed_agent",
+                    )
+                ).all()
+            )
+            for ms in stuck_sessions:
+                ms.status = "faulted"
+                ms.fault_message = "Dispense was interrupted by a server restart or machine stop."
+                cfg = db.scalar(select(MixerConfig).where(MixerConfig.user_id == ms.user_id))
+                if cfg is not None and cfg.shed_armed_state == "dispensing":
+                    cfg.shed_armed_state = "fault"
+            if stuck_sessions:
+                reaped_count += len(stuck_sessions)
+                _log.warning(
+                    "reaped_stale_mixer_dispenses",
+                    extra={"count": len(stuck_sessions), "session_ids": [s.id for s in stuck_sessions]},
+                )
+
+        if reaped_count:
+            db.commit()
+        return reaped_count
     finally:
         db.close()

@@ -500,6 +500,7 @@ class LineDrawingEngine:
         feature_focus: int = 40,
         subject_prompt: str = DEFAULT_SUBJECT_PROMPT,
         thin_lines: bool = False,
+        on_progress: Any = None,
     ) -> tuple[bytes, dict[str, Any]]:
         """Run pipeline (with two-level caching) and return (png_bytes, meta)."""
         norm_prompt = self._normalize_prompt(subject_prompt)
@@ -513,7 +514,11 @@ class LineDrawingEngine:
             image_cached = img_entry is not None
             if img_entry is not None:
                 self._image_cache.move_to_end(img_hash)
+                if on_progress:
+                    on_progress(35, "Reusing cached edge map…")
             else:
+                if on_progress:
+                    on_progress(15, "Decoding & preparing artwork…")
                 pil_img = ImageOps.exif_transpose(Image.open(io.BytesIO(image_bytes))).convert("RGB")
                 w, h = pil_img.size
                 longest = max(w, h)
@@ -531,6 +536,8 @@ class LineDrawingEngine:
                         Image.Resampling.LANCZOS,
                     )
                 rgb = np.array(pil_img, dtype=np.uint8)
+                if on_progress:
+                    on_progress(38, "Extracting painterly edge map (TEED)…")
                 closed = self._compute_closed_edges(rgb)
                 img_entry = _CachedImageEdges(rgb=rgb, closed=closed)
                 self._image_cache[img_hash] = img_entry
@@ -546,7 +553,11 @@ class LineDrawingEngine:
                 if mask_entry is not None:
                     self._mask_cache.move_to_end(mask_key)
                     cache_hit = True
+                    if on_progress:
+                        on_progress(68, "Reusing cached subject mask…")
                 else:
+                    if on_progress:
+                        on_progress(62, "Detecting requested subjects…")
                     boxes = self.detect_subject(img_entry.rgb, norm_prompt)
                     mask = self.segment_boxes_grabcut(img_entry.rgb, boxes)
                     mask_entry = _CachedMask(mask=mask, box_count=len(boxes))
@@ -554,6 +565,8 @@ class LineDrawingEngine:
                     while len(self._mask_cache) > self._cache_size * 2:
                         self._mask_cache.popitem(last=False)
 
+        if on_progress:
+            on_progress(86, "Refining & thinning construction lines…" if thin_lines else "Cleaning construction lines…")
         filtered = self.cleanup_edges(
             img_entry.closed,
             mask_entry.mask,
@@ -561,6 +574,8 @@ class LineDrawingEngine:
             feature_focus=feature_focus,
             thin_lines=thin_lines,
         )
+        if on_progress:
+            on_progress(96, "Encoding line drawing PNG…")
         png_bytes = self._encode_black_on_white_png(filtered)
         return png_bytes, {
             "cache_hit": cache_hit,
@@ -573,6 +588,7 @@ class LineDrawingEngine:
         image_bytes: bytes,
         *,
         subject_prompt: str = "",
+        on_progress: Any = None,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
         """Return (working_rgb, teed_edges_u8, soft_subject_mask_or_None), reusing LRU caches."""
         norm_prompt = self._normalize_prompt(subject_prompt)
@@ -584,6 +600,8 @@ class LineDrawingEngine:
             if img_entry is not None:
                 self._image_cache.move_to_end(img_hash)
             else:
+                if on_progress:
+                    on_progress(14, "Decoding artwork & extracting edges…")
                 pil_img = ImageOps.exif_transpose(Image.open(io.BytesIO(image_bytes))).convert("RGB")
                 w, h = pil_img.size
                 longest = max(w, h)
@@ -614,6 +632,8 @@ class LineDrawingEngine:
                     self._mask_cache.move_to_end(mask_key)
                     soft_mask = mask_entry.mask
                 else:
+                    if on_progress:
+                        on_progress(22, "Detecting subject boundaries…")
                     boxes = self.detect_subject(img_entry.rgb, norm_prompt)
                     soft_mask = self.segment_boxes_grabcut(img_entry.rgb, boxes)
                     self._mask_cache[mask_key] = _CachedMask(mask=soft_mask, box_count=len(boxes))

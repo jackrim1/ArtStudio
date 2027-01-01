@@ -158,6 +158,7 @@ class PaintingStageSchema(BaseModel):
 class LayerPlanAnalyzeRequest(BaseModel):
     quality_tier: str = Field(default="standard", pattern=r"^(standard|pro)$")
     target_stages: int = Field(default=7, ge=4, le=9)
+    auto_render: bool = False
 
 
 class LayerPlanUpdateRequest(BaseModel):

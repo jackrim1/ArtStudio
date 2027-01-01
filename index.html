@@ -825,6 +825,12 @@
           </button>
 
           <p class="ld-status hidden" id="ld-status" role="status"></p>
+          <div class="ld-progress-wrap hidden" id="ld-progress-wrap" aria-live="polite">
+            <span class="tiny muted" id="ld-progress-label">Extracting lines…</span>
+            <div class="ls-progress-track">
+              <div class="ls-progress-fill" id="ld-progress-bar"></div>
+            </div>
+          </div>
 
           <div class="ld-local-preview-row hidden" id="ld-local-preview-row">
             <button type="button" class="btn btn-subtle ld-local-preview-btn" id="ld-btn-local-preview">
@@ -903,8 +909,14 @@
               <span class="canvas-tag" id="pbn-canvas-caption">Colour Masses</span>
               <div class="ld-img-frame pbn-canvas-frame" id="pbn-canvas-frame">
                 <canvas id="pbn-canvas"></canvas>
-                <div class="pbn-loading-scrim hidden" id="pbn-loading-scrim">
-                  <span>Extracting main colour masses…</span>
+                <div class="pbn-loading-scrim hidden" id="pbn-loading-scrim" role="status" aria-live="polite">
+                  <div class="ls-progress-box">
+                    <strong id="pbn-progress-text">Extracting main colour masses…</strong>
+                    <span class="tiny muted ls-progress-sub" id="pbn-progress-sub">Runs in the background — safe to switch tabs</span>
+                    <div class="ls-progress-track">
+                      <div class="ls-progress-fill" id="pbn-progress-bar"></div>
+                    </div>
+                  </div>
                 </div>
               </div>
             </figure>
@@ -1102,7 +1114,8 @@
                 </div>
               </div>
               <div class="ls-empty-actions">
-                <button type="button" class="btn btn-accent" id="ls-btn-analyze">Analyse Painting Layers (AI)</button>
+                <button type="button" class="btn btn-accent" id="ls-btn-analyze-render">Plan &amp; Render All Stages (AI)</button>
+                <button type="button" class="btn btn-subtle" id="ls-btn-analyze">Plan Stages Only</button>
                 <button type="button" class="btn btn-subtle" id="ls-btn-load-demo">Try Pre-Rendered London Demo ($0)</button>
               </div>
               <p class="tiny muted" id="ls-empty-note"></p>
@@ -1304,6 +1317,9 @@
 
     <!-- Floating micro-tooltip for contextual 'i' info buttons -->
     <div class="info-popover hidden" id="info-popover" role="tooltip"></div>
+
+    <!-- Floating background jobs pill (shown when navigating away from active server jobs) -->
+    <button type="button" class="bg-jobs-pill hidden" id="bg-jobs-pill" aria-live="polite"></button>
 
     <!-- Non-blocking app status toast (idle wake-up, network errors, session notices) -->
     <div class="app-toast hidden" id="app-toast" role="status" aria-live="polite"></div>

@@ -35,7 +35,7 @@ function nowHms() {
   return new Date().toTimeString().slice(0, 8);
 }
 
-export function createPaintMixerController({ mountEl }) {
+export function createPaintMixerController({ mountEl, onJobStateChange } = {}) {
   const mState = {
     initialized: false,
     authenticated: false,
@@ -114,6 +114,8 @@ export function createPaintMixerController({ mountEl }) {
   let isoHostEl = null;
   let opt3Renderer = null;
   let opt3HostEl = null;
+  let agentPollInFlight = false;
+  let wasServerDispensing = false;
 
   function setBanner(kind, text) {
     mState.banner = text ? { kind, text } : null;
@@ -149,22 +151,42 @@ export function createPaintMixerController({ mountEl }) {
       clearInterval(mState.agentPollTimer);
       mState.agentPollTimer = null;
     }
-    if (
-      mState.authenticated &&
+    const isDispensing = Boolean(
+      mState.config?.shed_armed_state === 'dispensing' ||
+        mState.activeSession?.status === 'dispensing'
+    );
+    const isQueuedAgent = Boolean(
       mState.config?.adapter_type === 'shed_agent' &&
-      (mState.config?.shed_armed_state === 'dispensing' ||
-        mState.activeSession?.status === 'queued_for_agent' ||
-        mState.activeSession?.status === 'dispensing')
-    ) {
+        mState.activeSession?.status === 'queued_for_agent'
+    );
+    if (wasServerDispensing && !isDispensing && mState.authenticated) {
+      const ses = mState.activeSession;
+      if (ses?.status === 'faulted') {
+        setBanner('err', ses.fault_message || 'Dispense faulted.');
+      } else if (ses?.status === 'aborted') {
+        setBanner('err', ses.fault_message || 'Dispense aborted via Emergency Stop.');
+      } else if (ses?.status === 'waiting_on_palette') {
+        setBanner('ok', 'Dispense complete — measured oil paint is waiting on the 4–6 mm palette tray.');
+      }
+      onJobStateChange?.({ active: false });
+    }
+    wasServerDispensing = isDispensing;
+
+    if (mState.authenticated && (isDispensing || isQueuedAgent)) {
+      const intervalMs = isDispensing ? 450 : 2000;
       mState.agentPollTimer = setInterval(async () => {
+        if (agentPollInFlight) return;
+        agentPollInFlight = true;
         try {
           const data = await api.fetchMixerBootstrap();
           applyStatePayload(data);
           refreshUI();
         } catch {
           // ignore transient poll hiccup
+        } finally {
+          agentPollInFlight = false;
         }
-      }, 2000);
+      }, intervalMs);
     }
   }
 
@@ -563,20 +585,14 @@ export function createPaintMixerController({ mountEl }) {
       return;
     }
 
-    if (mState.config?.adapter_type === 'simulator') {
+    if (mState.config?.adapter_type === 'simulator' || mState.config?.adapter_type === 'direct_moonraker') {
       const prevCapState = mState.channels.some((c) => c.cap_installed);
-      const prevWifi = mState.config.wifi_online;
-      if (prevWifi && mState.config.shed_armed_state === 'armed') {
-        await animateLocalSimDispense(mode, mode === 'stepped');
-        if (mState.abortLocal) {
-          applyStatePayload(await api.abortMixerHardware());
-          refreshUI();
-          return;
-        }
-        if (!mState.config.wifi_online) return;
-      }
       try {
-        if (mState.config.shed_armed_state === 'waiting_on_palette' && !prevCapState) {
+        if (
+          mState.config?.adapter_type === 'simulator' &&
+          mState.config.shed_armed_state === 'waiting_on_palette' &&
+          !prevCapState
+        ) {
           await api.armMixerShed();
         }
         const res = await api.createMixerSession({
@@ -585,13 +601,22 @@ export function createPaintMixerController({ mountEl }) {
           illuminant: mState.illuminant,
           dispense_mode: mode,
           auto_dispense: true,
+          background: true,
         });
         mState.activeSession = res.session;
         applyStatePayload(res.state);
-        setBanner(
-          res.session.status === 'faulted' ? 'err' : 'ok',
-          res.session.status === 'faulted' ? res.session.fault_message : 'Dispense recorded — waiting on shed palette tray.'
-        );
+        if (res.session.status === 'dispensing') {
+          setBanner('ok', 'Dispense running in background — live progress updates automatically.');
+          onJobStateChange?.({ active: true, job: res.job || null });
+        } else {
+          setBanner(
+            res.session.status === 'faulted' ? 'err' : 'ok',
+            res.session.status === 'faulted'
+              ? res.session.fault_message
+              : 'Dispense recorded — waiting on shed palette tray.'
+          );
+          onJobStateChange?.({ active: false });
+        }
       } catch (err) {
         setBanner('err', err.message || 'Dispense failed.');
       }
@@ -2755,11 +2780,15 @@ export function createPaintMixerController({ mountEl }) {
           return;
         }
         try {
-          const res = await api.dispenseMixerSession(Number(btn.dataset.sesId), { dispenseMode: 'remote_tray' });
+          const res = await api.dispenseMixerSession(Number(btn.dataset.sesId), {
+            dispenseMode: 'remote_tray',
+            background: true,
+          });
           mState.activeSession = res.session;
           applyStatePayload(res.state);
           mState.subTab = 'simulator';
-          setBanner('ok', 'Re-dispense started.');
+          setBanner('ok', 'Re-dispense running in background.');
+          onJobStateChange?.({ active: true, job: res.job || null });
         } catch (err) {
           setBanner('err', err.message);
         }
@@ -2771,6 +2800,28 @@ export function createPaintMixerController({ mountEl }) {
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && (mState.dispensingLocal || mState.config?.shed_armed_state === 'dispensing')) {
       handleEmergencyStop();
+    }
+  });
+
+  document.addEventListener('visibilitychange', async () => {
+    if (document.visibilityState !== 'visible') return;
+    if (
+      mState.authenticated &&
+      (mState.config?.shed_armed_state === 'dispensing' ||
+        mState.activeSession?.status === 'dispensing' ||
+        mState.activeSession?.status === 'queued_for_agent')
+    ) {
+      if (agentPollInFlight) return;
+      agentPollInFlight = true;
+      try {
+        const data = await api.fetchMixerBootstrap();
+        applyStatePayload(data);
+        refreshUI();
+      } catch {
+        // ignore transient wake error
+      } finally {
+        agentPollInFlight = false;
+      }
     }
   });
 

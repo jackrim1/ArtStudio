@@ -137,44 +137,50 @@ function mapLabelToSem(label) {
 }
 
 let segmenterPromise = null;
+let semWorker = null;
+let semWorkerFailed = false;
+let semReqSeq = 0;
+const semPending = new Map();
 
-async function getSegmenter(onProgress) {
-  if (!segmenterPromise) {
-    segmenterPromise = (async () => {
-      onProgress?.('Loading scene model (cached after first run)…');
-      const { pipeline, env } = await import(
-        'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.5.1'
-      );
-      env.allowLocalModels = false;
-      env.useBrowserCache = true;
-
-      const pipe = await pipeline(
-        'image-segmentation',
-        'Xenova/segformer-b0-finetuned-ade-512-512',
-        {
-          progress_callback: (info) => {
-            if (info?.status === 'progress' && typeof info.progress === 'number') {
-              onProgress?.(`Loading scene model… ${Math.round(info.progress)}%`);
-            }
-          },
-        }
-      );
-      return pipe;
-    })().catch((err) => {
-      segmenterPromise = null;
-      throw err;
-    });
+function ensureWorker() {
+  if (semWorkerFailed || typeof Worker === 'undefined') return null;
+  if (semWorker) return semWorker;
+  try {
+    semWorker = new Worker(new URL('./semanticsWorker.js', import.meta.url), { type: 'module' });
+    semWorker.onmessage = (evt) => {
+      const msg = evt.data || {};
+      const entry = semPending.get(msg.reqId);
+      if (!entry) return;
+      if (msg.type === 'progress') {
+        entry.onProgress?.(msg.message);
+      } else if (msg.type === 'done') {
+        semPending.delete(msg.reqId);
+        entry.resolve({
+          map: new Uint8Array(msg.buffer),
+          detectedClasses: msg.detectedClasses || [],
+        });
+      } else if (msg.type === 'error') {
+        semPending.delete(msg.reqId);
+        entry.reject(new Error(msg.error || 'Semantic worker failed.'));
+      }
+    };
+    semWorker.onerror = (err) => {
+      semWorkerFailed = true;
+      for (const [, entry] of semPending) {
+        entry.reject(new Error(err?.message || 'Semantic worker error.'));
+      }
+      semPending.clear();
+      semWorker?.terminate();
+      semWorker = null;
+    };
+    return semWorker;
+  } catch {
+    semWorkerFailed = true;
+    return null;
   }
-  return segmenterPromise;
 }
 
-/**
- * Runs ADE20K semantic segmentation on a photo data URL and resamples the result
- * cleanly onto the working grid (targetW x targetH).
- *
- * Returns { map: Uint8Array, detectedClasses: string[] }
- */
-export async function computeSemanticMap(photoDataUrl, targetW, targetH, onProgress) {
+async function computeSemanticMapMainThread(photoDataUrl, targetW, targetH, onProgress) {
   const segmenter = await getSegmenter(onProgress);
   onProgress?.('Detecting sky, walls, grass & trees…');
   const results = await segmenter(photoDataUrl);
@@ -182,7 +188,6 @@ export async function computeSemanticMap(photoDataUrl, targetW, targetH, onProgr
   const map = new Uint8Array(targetW * targetH);
   const detected = new Set();
 
-  // Priority order so foreground/distinct structures win over generic 'other'
   const priority = {
     [SEM.OTHER]: 0,
     [SEM.GROUND]: 1,
@@ -226,4 +231,56 @@ export async function computeSemanticMap(photoDataUrl, targetW, targetH, onProgr
     map,
     detectedClasses: [...detected],
   };
+}
+
+async function getSegmenter(onProgress) {
+  if (!segmenterPromise) {
+    segmenterPromise = (async () => {
+      onProgress?.('Loading scene model (cached after first run)…');
+      const { pipeline, env } = await import(
+        'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.5.1'
+      );
+      env.allowLocalModels = false;
+      env.useBrowserCache = true;
+
+      const pipe = await pipeline(
+        'image-segmentation',
+        'Xenova/segformer-b0-finetuned-ade-512-512',
+        {
+          progress_callback: (info) => {
+            if (info?.status === 'progress' && typeof info.progress === 'number') {
+              onProgress?.(`Loading scene model… ${Math.round(info.progress)}%`);
+            }
+          },
+        }
+      );
+      return pipe;
+    })().catch((err) => {
+      segmenterPromise = null;
+      throw err;
+    });
+  }
+  return segmenterPromise;
+}
+
+/**
+ * Runs ADE20K semantic segmentation on a photo data URL and resamples the result
+ * cleanly onto the working grid (targetW x targetH).
+ *
+ * Returns { map: Uint8Array, detectedClasses: string[] }
+ */
+export async function computeSemanticMap(photoDataUrl, targetW, targetH, onProgress) {
+  const worker = ensureWorker();
+  if (worker) {
+    try {
+      return await new Promise((resolve, reject) => {
+        const reqId = ++semReqSeq;
+        semPending.set(reqId, { resolve, reject, onProgress });
+        worker.postMessage({ reqId, photoDataUrl, targetW, targetH });
+      });
+    } catch {
+      // Fall back cleanly to main-thread execution if Web Worker module import fails
+    }
+  }
+  return computeSemanticMapMainThread(photoDataUrl, targetW, targetH, onProgress);
 }

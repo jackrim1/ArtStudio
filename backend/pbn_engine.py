@@ -559,11 +559,15 @@ def generate_paint_by_numbers(
     num_colors: int = 10,
     simplicity: int = 55,
     subject_prompt: str = "",
+    on_progress: Any = None,
 ) -> PbnResult:
     """Run Painter's Gamut-Extrema Hue Wheel + OKLab RAG + Vibrant Rescue PBN extraction."""
     t0 = time.perf_counter()
     num_colors = max(4, min(30, int(num_colors)))
     simplicity = max(0, min(100, int(simplicity)))
+
+    if on_progress:
+        on_progress(12, "Extracting edge & subject barriers…")
 
     ld_engine = get_line_drawing_engine(models_dir)
     rgb, teed_edges_u8, soft_mask = ld_engine.get_cached_context(
@@ -578,6 +582,9 @@ def generate_paint_by_numbers(
         line_guide = np.clip(0.80 * user_line + 0.25 * teed_norm, 0.0, 1.0)
     else:
         line_guide = teed_norm
+
+    if on_progress:
+        on_progress(32, "Smoothing brushwork & building OKLab superpixels…")
 
     # Smooth detail boost for simplicity < 45 (0 at Studio Study 55 / Big Block-In 75)
     detail = max(0.0, (45.0 - simplicity) / 45.0)
@@ -621,6 +628,8 @@ def generate_paint_by_numbers(
     )
 
     # 3. Edge + Chroma-Barrier Ward RAG -> coherent painterly forms
+    if on_progress:
+        on_progress(54, "Grouping painterly main forms…")
     target_forms = max(
         num_colors + 6,
         int(round(155 - (simplicity / 100.0) * 124 + (detail ** 1.3) * 320)),
@@ -641,6 +650,8 @@ def generate_paint_by_numbers(
         )
 
     # 4. Painter's Hue-Value Wheel Gamut-Extrema Palette Selection (directly from clean pixels!)
+    if on_progress:
+        on_progress(72, f"Selecting {num_colors} distinct colour mixes…")
     centers_lab = _select_gamut_wheel_palette(orig_lab, valid_mask, num_colors)
 
     # Assign each RAG form to its closest palette swatch using strong chromaticity/temperature fidelity
@@ -657,6 +668,8 @@ def generate_paint_by_numbers(
     color_map[~valid_mask] = 0
 
     # 5. Coherent Vibrant Accent Rescue + High-Contrast Detail Rescue (windows/openings at low simplicity!)
+    if on_progress:
+        on_progress(86, "Rescuing vibrant accents & refining edges…")
     total_valid = max(1, int(valid_mask.sum()))
     rescue_min_px = max(28, int(round(total_valid * (0.00018 + 0.0017 * (simplicity / 100.0)))))
     color_map = _rescue_vibrant_patches(
@@ -695,6 +708,8 @@ def generate_paint_by_numbers(
         contrast_min_area_px=max(16, int(round(total_valid * (0.000045 + 0.00025 * (simplicity / 100.0))))),
     )
 
+    if on_progress:
+        on_progress(95, "Numbering regions & encoding map…")
     elapsed_ms = int(round((time.perf_counter() - t0) * 1000))
     return finalize_pbn_result(
         engine_name=ENGINE_NAME,

@@ -350,6 +350,7 @@ def run_simulator_dispense(
     channels_by_id: dict[int, MixerChannel],
     item_indices: list[int] | None = None,
     simulate_delay: bool = False,
+    on_progress: Any = None,
 ) -> MixerSession:
     """Execute bounded 4-phase dispense in Simulator mode (with cap StallGuard & Wi-Fi drop safety)."""
     sim = {**DEFAULT_SIM_STATE, **(cfg.simulator_json or {})}
@@ -366,6 +367,15 @@ def run_simulator_dispense(
     indices = item_indices if item_indices is not None else [i for i, it in enumerate(items) if float(it.get("volume_ml", 0)) > 0]
     if not indices:
         raise MixerHardwareError("No active channels to dispense.")
+
+    total_phases = max(1, len(indices) * 4)
+    done_phases = 0
+
+    def _emit_phase(ch_label: str, phase: str, msg: str) -> None:
+        if not on_progress:
+            return
+        pct = max(2, min(99, int(round((done_phases / total_phases) * 100))))
+        on_progress(pct, msg, {"channel_label": ch_label, "phase": phase})
 
     cfg.shed_armed_state = "dispensing"
     session.status = "dispensing"
@@ -392,10 +402,12 @@ def run_simulator_dispense(
             item["dispense_status"] = "priming"
             session.items_json = items
             db.commit()
+            _emit_phase(ch.label, "priming", f"{ch.label} priming (+{ch.prime_mm:.2f} mm)…")
             if simulate_delay:
-                time.sleep(0.2 / speed_mult)
+                abort_ev.wait(timeout=0.32 / speed_mult)
             if abort_ev.is_set():
                 raise AbortedError("Stopped via Emergency Stop.")
+            done_phases += 1
 
             # Forgotten-cap StallGuard detection
             if (ch.simulator_json or {}).get("cap_installed"):
@@ -414,10 +426,12 @@ def run_simulator_dispense(
             item["dispense_status"] = "extruding"
             session.items_json = items
             db.commit()
+            _emit_phase(ch.label, "extruding", f"{ch.label} extruding {float(item['volume_ml']):.2f} mL…")
             if simulate_delay:
-                time.sleep(0.35 / speed_mult)
+                abort_ev.wait(timeout=0.45 / speed_mult)
             if abort_ev.is_set():
                 raise AbortedError("Stopped via Emergency Stop.")
+            done_phases += 1
 
             ch.current_position_mm = round(min(ch.max_stroke_mm, ch.current_position_mm + stroke_mm), 3)
 
@@ -440,8 +454,10 @@ def run_simulator_dispense(
             item["dispense_status"] = "dwelling"
             session.items_json = items
             db.commit()
+            _emit_phase(ch.label, "dwelling", f"{ch.label} dwelling ({ch.dwell_ms} ms)…")
             if simulate_delay:
-                time.sleep(0.2 / speed_mult)
+                abort_ev.wait(timeout=0.28 / speed_mult)
+            done_phases += 1
 
             # Phase 4: Atomic Anti-Ooze Retract (runs even if Wi-Fi dropped!)
             db.refresh(cfg)
@@ -450,8 +466,10 @@ def run_simulator_dispense(
             item["dispense_status"] = "retracting"
             session.items_json = items
             db.commit()
+            _emit_phase(ch.label, "retracting", f"{ch.label} retracting (−{ch.retract_mm:.2f} mm)…")
             if simulate_delay:
-                time.sleep(0.15 / speed_mult)
+                abort_ev.wait(timeout=0.22 / speed_mult)
+            done_phases += 1
 
             update_channel_sim(ch, {"phase": "idle", "homed": False})
             item["dispense_status"] = "completed"

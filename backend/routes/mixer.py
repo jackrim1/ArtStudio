@@ -7,10 +7,12 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy import desc, select
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, sessionmaker
 
 from backend.auth import get_current_user, get_optional_user
+from backend.background_jobs import ComputeJob, compute_job_manager
 from backend.db import get_db
+from backend.observability import ctx_request_id
 from backend.mixer_engine import (
     default_guest_channels,
     default_pigment_definitions,
@@ -74,6 +76,7 @@ class MixSessionCreateIn(RecipePreviewIn):
     starred: bool = False
     dispense_mode: str = Field(default="remote_tray")
     auto_dispense: bool = False
+    background: bool = False
 
 
 class ChannelUpdateIn(BaseModel):
@@ -404,6 +407,169 @@ def preview_recipe(
 # --- Authenticated User Mixer Routes (Strict user.id ownership) ---
 
 
+def _start_background_dispense(
+    db: Session,
+    user: User,
+    cfg: MixerConfig,
+    ms: MixerSession,
+    mode: str,
+    step_only: bool = False,
+) -> ComputeJob:
+    if mode == "remote_tray" and cfg.shed_armed_state != "armed":
+        raise HTTPException(
+            status_code=409,
+            detail=f"Shed is not armed for remote dispensing (currently: {cfg.shed_armed_state}). "
+            "Uncap active syringes, seat the 4–6 mm waiting palette tray, and click Arm Shed first.",
+        )
+
+    items = [dict(it) for it in (ms.items_json or [])]
+    if step_only:
+        pending_indices = [i for i, it in enumerate(items) if it.get("dispense_status") == "pending"]
+        target_indices: list[int] | None = [pending_indices[0]] if pending_indices else []
+    else:
+        for it in items:
+            it["dispense_status"] = "pending"
+        ms.items_json = items
+        target_indices = None
+
+    if cfg.adapter_type == "simulator":
+        sim = {**DEFAULT_SIM_STATE, **(cfg.simulator_json or {})}
+        if not sim.get("wifi_online", True):
+            append_wire_log(cfg, "ERR", "Shed Wi-Fi unreachable (offline)")
+            db.commit()
+            raise HTTPException(
+                status_code=503,
+                detail="Simulated shed Wi-Fi is offline. Restore Wi-Fi in Virtual Shed Bench.",
+            )
+
+    ms.dispense_mode = mode
+    ms.status = "dispensing"
+    ms.fault_message = None
+    cfg.shed_armed_state = "dispensing"
+    db.commit()
+
+    session_factory = sessionmaker(bind=db.get_bind(), autoflush=False, autocommit=False, expire_on_commit=False)
+    user_id = user.id
+    session_id = ms.id
+    adapter_type = cfg.adapter_type
+    mix_name = ms.name or f"Mix {ms.target_hex}"
+    req_id = ctx_request_id.get()
+
+    def _worker(job: ComputeJob) -> None:
+        wdb = session_factory()
+        try:
+            w_user = wdb.get(User, user_id)
+            if w_user is None:
+                job.publish({"event": "error", "code": "user_missing", "http_status": 404, "detail": "User not found."})
+                return
+            w_cfg, _, w_channels = ensure_user_mixer_setup(wdb, w_user)
+            w_ms = _get_user_session(wdb, w_user, session_id)
+            by_id = {ch.id: ch for ch in w_channels}
+
+            if adapter_type == "simulator":
+                def _prog(pct: int, msg: str, meta: dict[str, Any]) -> None:
+                    if job.cancel_event.is_set():
+                        get_abort_event(user_id).set()
+                    job.publish({"event": "progress", "progress_pct": pct, "label": msg, "meta": meta})
+
+                run_simulator_dispense(
+                    wdb,
+                    w_cfg,
+                    w_ms,
+                    by_id,
+                    item_indices=target_indices,
+                    simulate_delay=True,
+                    on_progress=_prog,
+                )
+            else:
+                # direct_moonraker background execution
+                abort_ev = get_abort_event(user_id)
+                abort_ev.clear()
+                w_items = [dict(it) for it in (w_ms.items_json or [])]
+                idxs = target_indices if target_indices is not None else list(range(len(w_items)))
+                total = max(1, len(idxs))
+                try:
+                    for step_i, idx in enumerate(idxs):
+                        if job.cancel_event.is_set() or abort_ev.is_set():
+                            w_ms.status = "aborted"
+                            w_ms.fault_message = "Stopped via Emergency Stop."
+                            w_cfg.shed_armed_state = "disarmed"
+                            wdb.commit()
+                            break
+                        it = w_items[idx]
+                        ch = by_id[int(it["channel_id"])]
+                        job.publish(
+                            {
+                                "event": "progress",
+                                "progress_pct": max(5, int(round((step_i / total) * 100))),
+                                "label": f"Sending {ch.label} command to Moonraker…",
+                            }
+                        )
+                        stroke_mm = round(float(it["volume_ml"]) / max(ch.ml_per_mm, 0.001), 3)
+                        script = (
+                            f"DISPENSE_CHANNEL CHANNEL={ch.driver_axis_key} START_MM={ch.current_position_mm:.3f} "
+                            f"PRIME_MM={ch.prime_mm:.3f} EXTRUDE_MM={stroke_mm:.3f} EXTRUDE_SPEED={ch.extrude_mm_s:.2f} "
+                            f"DWELL_MS={ch.dwell_ms} RETRACT_MM={ch.retract_mm:.3f} RETRACT_SPEED={ch.retract_mm_s:.2f}"
+                        )
+                        send_direct_moonraker_gcode(w_cfg.shed_endpoint_url, script)
+                        ch.current_position_mm = round(min(ch.max_stroke_mm, ch.current_position_mm + stroke_mm), 3)
+                        it["dispense_status"] = "completed"
+                        w_ms.items_json = w_items
+                        wdb.commit()
+                    else:
+                        w_ms.status = "waiting_on_palette"
+                        w_ms.dispensed_at = utcnow()
+                        w_cfg.shed_armed_state = "waiting_on_palette"
+                        wdb.commit()
+                except ShedOfflineError as exc:
+                    w_ms.status = "faulted"
+                    w_ms.fault_message = str(exc)
+                    w_cfg.shed_armed_state = "fault"
+                    wdb.commit()
+
+            wdb.refresh(w_ms)
+            payload_out = {"session": serialize_session(w_ms), "state": _build_state_payload(wdb, w_user)}
+            job.result_json = payload_out
+            if w_ms.status == "aborted":
+                job.publish(
+                    {
+                        "event": "cancelled",
+                        "code": "cancelled",
+                        "detail": w_ms.fault_message or "Dispense aborted.",
+                    }
+                )
+            elif w_ms.status == "faulted":
+                job.publish(
+                    {
+                        "event": "error",
+                        "code": "mixer_fault",
+                        "http_status": 503 if "Wi-Fi" in (w_ms.fault_message or "") or "Moonraker" in (w_ms.fault_message or "") else 409,
+                        "detail": w_ms.fault_message or "Dispense faulted.",
+                    }
+                )
+            else:
+                job.publish(
+                    {
+                        "event": "complete",
+                        "progress_pct": 100,
+                        "label": "Dispense complete — waiting on palette tray",
+                    }
+                )
+        finally:
+            wdb.close()
+
+    job, _created = compute_job_manager.start_or_attach(
+        kind="mixer_dispense",
+        owner_key=f"user:{user_id}",
+        title=mix_name,
+        dedupe_key=f"mixer:{session_id}",
+        request_id=req_id,
+        initial_label="Starting shed dispense…",
+        worker_fn=_worker,
+    )
+    return job
+
+
 @router.post("/api/mixer/sessions", status_code=201)
 def create_mix_session(
     payload: MixSessionCreateIn,
@@ -450,10 +616,21 @@ def create_mix_session(
     db.commit()
     db.refresh(ms)
 
+    job_snap = None
     if payload.auto_dispense:
-        _execute_dispense(db, cfg, ms, ch_models, mode=mode, step_only=(mode == "stepped"))
+        if payload.background and cfg.adapter_type in ("simulator", "direct_moonraker"):
+            job = _start_background_dispense(db, user, cfg, ms, mode=mode, step_only=(mode == "stepped"))
+            job_snap = job.snapshot()
+        else:
+            _execute_dispense(db, cfg, ms, ch_models, mode=mode, step_only=(mode == "stepped"))
 
-    return {"session": serialize_session(ms), "state": _build_state_payload(db, user)}
+    if job_snap is not None:
+        db.expire_all()
+        ms = _get_user_session(db, user, ms.id)
+    out = {"session": serialize_session(ms), "state": _build_state_payload(db, user)}
+    if job_snap is not None:
+        out["job"] = job_snap
+    return out
 
 
 @router.post("/api/mixer/sessions/{session_id}/dispense")
@@ -463,12 +640,24 @@ def dispense_mix_session(
     db: Annotated[Session, Depends(get_db)],
     dispense_mode: str = "remote_tray",
     step_only: bool = False,
+    background: bool = False,
 ) -> dict[str, Any]:
     cfg, _, ch_models = ensure_user_mixer_setup(db, user)
     ms = _get_user_session(db, user, session_id)
     mode = dispense_mode if dispense_mode in ("remote_tray", "batch", "stepped") else ms.dispense_mode
-    _execute_dispense(db, cfg, ms, ch_models, mode=mode, step_only=step_only)
-    return {"session": serialize_session(ms), "state": _build_state_payload(db, user)}
+    job_snap = None
+    if background and cfg.adapter_type in ("simulator", "direct_moonraker"):
+        job = _start_background_dispense(db, user, cfg, ms, mode=mode, step_only=step_only)
+        job_snap = job.snapshot()
+    else:
+        _execute_dispense(db, cfg, ms, ch_models, mode=mode, step_only=step_only)
+    if job_snap is not None:
+        db.expire_all()
+        ms = _get_user_session(db, user, ms.id)
+    out = {"session": serialize_session(ms), "state": _build_state_payload(db, user)}
+    if job_snap is not None:
+        out["job"] = job_snap
+    return out
 
 
 @router.post("/api/mixer/sessions/{session_id}/star")
