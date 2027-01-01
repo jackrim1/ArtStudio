@@ -1535,6 +1535,49 @@ def test_no_unnecessary_colour_changes_across_all_phases():
     assert "so the entire canvas is now a unified" not in peel_map[2]
 
 
+def test_mobile_hold_to_peek_buttons_prevent_text_selection_across_pages():
+    import re
+
+    css = (REPO_ROOT / "styles.css").read_text(encoding="utf-8")
+
+    # Shared .btn and .ld-stage-bar rules block mobile selection/callouts
+    for selector in (r"\.btn\s*\{[^}]+\}", r"\.ld-stage-bar\s*\{[^}]+\}"):
+        m = re.search(selector, css)
+        assert m, f"Missing CSS rule for {selector}"
+        block = m.group(0)
+        assert "user-select: none" in block
+        assert "-webkit-user-select: none" in block
+        assert "-webkit-touch-callout: none" in block
+
+    # Explicit hold-to-peek rule covers all 3 pages' peek buttons
+    peek_rule_m = re.search(r"#ld-btn-peek-orig[\s\S]*?\}", css)
+    assert peek_rule_m, "Missing explicit hold-to-peek CSS rule"
+    peek_block = peek_rule_m.group(0)
+    for token in (
+        "#ld-btn-peek-orig",
+        "#pbn-btn-peek-orig",
+        "#ls-btn-peek-final",
+        "touch-action: none",
+        "-webkit-user-select: none",
+        "user-select: none",
+        "-webkit-touch-callout: none",
+    ):
+        assert token in peek_block, f"Missing {token!r} in peek CSS rule"
+
+    # Each controller wires non-passive touchstart, contextmenu, selectstart, and setPointerCapture
+    for rel_path, btn_ref in (
+        ("src/lineDrawing.js", "dom.btnPeekOrig"),
+        ("src/paintByNumbers.js", "dom.btnPeekOrig"),
+        ("src/layerSimulator.js", "dom.btnPeekFinal"),
+    ):
+        src = (REPO_ROOT / rel_path).read_text(encoding="utf-8")
+        assert f"{btn_ref}.setPointerCapture" in src, f"Missing setPointerCapture in {rel_path}"
+        assert "passive: false" in src and "'touchstart'" in src, f"Missing non-passive touchstart in {rel_path}"
+        assert f"{btn_ref}.addEventListener('contextmenu'" in src, f"Missing contextmenu guard in {rel_path}"
+        assert f"{btn_ref}.addEventListener('selectstart'" in src, f"Missing selectstart guard in {rel_path}"
+
+
+
 
 
 

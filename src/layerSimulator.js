@@ -1636,10 +1636,18 @@ export function createLayerSimulatorController({
   dom.btnPrev?.addEventListener('click', () => selectStage(activeStageIdx - 1));
   dom.btnNext?.addEventListener('click', () => selectStage(activeStageIdx + 1));
 
-  // Hold-to-peek finished painting (pointer + mobile)
+  // Hold-to-peek finished painting (pointer + mobile, prevents iOS text selection & callout)
   if (dom.btnPeekFinal) {
     const startPeek = (e) => {
+      if (e.button && e.button !== 0) return;
       e.preventDefault();
+      window.getSelection?.()?.removeAllRanges?.();
+      try {
+        dom.btnPeekFinal.setPointerCapture?.(e.pointerId);
+      } catch {
+        // Ignore if pointer capture is unsupported for this event type
+      }
+      if (peekingFinal) return;
       peekingFinal = true;
       renderCanvas();
     };
@@ -1651,7 +1659,34 @@ export function createLayerSimulatorController({
     dom.btnPeekFinal.addEventListener('pointerdown', startPeek);
     dom.btnPeekFinal.addEventListener('pointerup', endPeek);
     dom.btnPeekFinal.addEventListener('pointercancel', endPeek);
-    dom.btnPeekFinal.addEventListener('pointerleave', endPeek);
+    dom.btnPeekFinal.addEventListener('lostpointercapture', endPeek);
+    dom.btnPeekFinal.addEventListener('pointerleave', (e) => {
+      if (dom.btnPeekFinal.hasPointerCapture?.(e.pointerId)) return;
+      endPeek();
+    });
+    dom.btnPeekFinal.addEventListener(
+      'touchstart',
+      (e) => {
+        e.preventDefault();
+        window.getSelection?.()?.removeAllRanges?.();
+        if (!peekingFinal) {
+          peekingFinal = true;
+          renderCanvas();
+        }
+      },
+      { passive: false }
+    );
+    dom.btnPeekFinal.addEventListener('touchend', (e) => {
+      e.preventDefault();
+      endPeek();
+    });
+    dom.btnPeekFinal.addEventListener('touchcancel', (e) => {
+      e.preventDefault();
+      endPeek();
+    });
+    dom.btnPeekFinal.addEventListener('contextmenu', (e) => e.preventDefault());
+    dom.btnPeekFinal.addEventListener('selectstart', (e) => e.preventDefault());
+    window.addEventListener('blur', endPeek);
   }
 
   // Split Wipe dragging (mouse + touch)

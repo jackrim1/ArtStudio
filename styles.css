@@ -347,6 +347,10 @@ html, body {
   cursor: pointer;
   transition: background 0.12s, border-color 0.12s, color 0.12s;
   white-space: nowrap;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .btn:hover {
@@ -659,6 +663,10 @@ html, body {
   border-radius: 4px;
   cursor: pointer;
   transition: all 0.12s;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .seg:hover {
@@ -2947,6 +2955,9 @@ kbd {
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .ld-view-modes {
@@ -3802,6 +3813,18 @@ kbd {
 .swipe-dot.active {
   width: 16px;
   background: var(--accent);
+}
+
+#ld-btn-peek-orig,
+#pbn-btn-peek-orig,
+#ls-btn-peek-final,
+.pbn-peek-btn,
+.ls-peek-btn {
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .pbn-peek-btn.active,

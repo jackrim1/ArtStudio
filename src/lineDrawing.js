@@ -850,10 +850,18 @@ export function createLineDrawingController({
     }
   });
 
-  // Mobile press-and-hold peek at original artwork
+  // Mobile press-and-hold peek at original artwork (prevents iOS text selection & callout)
   if (dom.btnPeekOrig) {
     const startPeek = (e) => {
+      if (e.button && e.button !== 0) return;
       e.preventDefault();
+      window.getSelection?.()?.removeAllRanges?.();
+      try {
+        dom.btnPeekOrig.setPointerCapture?.(e.pointerId);
+      } catch {
+        // Ignore if pointer capture is unsupported for this event type
+      }
+      if (peekingOriginal) return;
       peekingOriginal = true;
       renderStage();
     };
@@ -865,7 +873,34 @@ export function createLineDrawingController({
     dom.btnPeekOrig.addEventListener('pointerdown', startPeek);
     dom.btnPeekOrig.addEventListener('pointerup', endPeek);
     dom.btnPeekOrig.addEventListener('pointercancel', endPeek);
-    dom.btnPeekOrig.addEventListener('pointerleave', endPeek);
+    dom.btnPeekOrig.addEventListener('lostpointercapture', endPeek);
+    dom.btnPeekOrig.addEventListener('pointerleave', (e) => {
+      if (dom.btnPeekOrig.hasPointerCapture?.(e.pointerId)) return;
+      endPeek();
+    });
+    dom.btnPeekOrig.addEventListener(
+      'touchstart',
+      (e) => {
+        e.preventDefault();
+        window.getSelection?.()?.removeAllRanges?.();
+        if (!peekingOriginal) {
+          peekingOriginal = true;
+          renderStage();
+        }
+      },
+      { passive: false }
+    );
+    dom.btnPeekOrig.addEventListener('touchend', (e) => {
+      e.preventDefault();
+      endPeek();
+    });
+    dom.btnPeekOrig.addEventListener('touchcancel', (e) => {
+      e.preventDefault();
+      endPeek();
+    });
+    dom.btnPeekOrig.addEventListener('contextmenu', (e) => e.preventDefault());
+    dom.btnPeekOrig.addEventListener('selectstart', (e) => e.preventDefault());
+    window.addEventListener('blur', endPeek);
   }
 
   // Mobile horizontal swipe on stage cycles Lines <-> Overlay <-> Original cleanly

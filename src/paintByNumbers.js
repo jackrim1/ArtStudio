@@ -1185,14 +1185,25 @@ export function createPaintByNumbersController({ onBackToLines, onSaveSheet } = 
   if (dom.btnPeekOrig) {
     let peekDownAt = 0;
     let wasOrigBefore = false;
-    dom.btnPeekOrig.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
+    const armPeek = () => {
+      if (peekDownAt) return;
       peekDownAt = performance.now();
       wasOrigBefore = getEffectiveViewMode() === 'original';
       if (!wasOrigBefore) {
         peekingOriginal = true;
         syncModeUI();
       }
+    };
+    dom.btnPeekOrig.addEventListener('pointerdown', (e) => {
+      if (e.button && e.button !== 0) return;
+      e.preventDefault();
+      window.getSelection?.()?.removeAllRanges?.();
+      try {
+        dom.btnPeekOrig.setPointerCapture?.(e.pointerId);
+      } catch {
+        // Ignore if pointer capture is unsupported for this event type
+      }
+      armPeek();
     });
     const finishPeek = (cancelled = false) => {
       if (!peekDownAt) return;
@@ -1214,6 +1225,27 @@ export function createPaintByNumbersController({ onBackToLines, onSaveSheet } = 
     };
     dom.btnPeekOrig.addEventListener('pointerup', () => finishPeek(false));
     dom.btnPeekOrig.addEventListener('pointercancel', () => finishPeek(true));
+    dom.btnPeekOrig.addEventListener('lostpointercapture', () => finishPeek(true));
+    dom.btnPeekOrig.addEventListener(
+      'touchstart',
+      (e) => {
+        e.preventDefault();
+        window.getSelection?.()?.removeAllRanges?.();
+        armPeek();
+      },
+      { passive: false }
+    );
+    dom.btnPeekOrig.addEventListener('touchend', (e) => {
+      e.preventDefault();
+      finishPeek(false);
+    });
+    dom.btnPeekOrig.addEventListener('touchcancel', (e) => {
+      e.preventDefault();
+      finishPeek(true);
+    });
+    dom.btnPeekOrig.addEventListener('contextmenu', (e) => e.preventDefault());
+    dom.btnPeekOrig.addEventListener('selectstart', (e) => e.preventDefault());
+    window.addEventListener('blur', () => finishPeek(true));
   }
 
   dom.inspIsolate?.addEventListener('click', () => {
