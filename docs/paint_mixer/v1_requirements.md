@@ -39,8 +39,8 @@ flowchart LR
 > [!IMPORTANT]
 > **Oil paint rheology dictates the hardware design.** Artist oil paints are high-yield-stress, thixotropic pastes (typically `20,000–200,000+ cP`), not pourable liquids. Elastic syringe barrel expansion and trapped micro-bubbles store energy during extrusion and cause post-stop oozing unless relieved by active plunger retraction. Linseed and walnut oil binders also oxidize and skin over in air, requiring sealed idle tips.
 
-- **`HW-RES-01` — Syringe Barrel Specification:**
-  Use standard industrial/medical polypropylene Luer-Lock syringes in `10 mL` (`~14.5 mm` ID, `~0.165 mL/mm`) or `20 mL` (`~19.1 mm` ID, `~0.287 mL/mm`) sizes. Firmware and software must support per-channel inner diameter (`mm`) and stroke length (`mm`) configuration so an optional `20–30 mL` barrel can serve the high-consumption Titanium White channel while `10–20 mL` barrels serve high-tinting-strength colours.
+- **`HW-RES-01` — Industrial Paste-Dispensing Barrel Specification:**
+  Use zero-draft thick-wall industrial polypropylene Luer-Lock dispensing barrels (`0.69 MPa / 100 psi` rating, EFD/Optimum standard) with **double-lip HDPE `SmoothFlow`-style wiper pistons** and snap-in molded cruciform plunger rods: **`30 cc` (`22.48 mm` ID, `0.3969 mL/mm`, `75.6 mm` stroke)** on `CH1` Titanium White and **`10 cc` (`15.75 mm` ID, `0.1948 mL/mm`, `51.5 mm` stroke)** on `CH2–CH6` colours. Thick walls and rigid wiper pistons cut hoop expansion and rubber-dome squish dramatically while avoiding the seizure and shatter hazards of ground-glass syringes. Firmware and software support per-channel ID and stroke configuration.
 - **`HW-RES-02` — Low-Shear Conical Dispensing Nozzles:**
   Equip syringes with tapered smooth-flow polypropylene/polyethylene Luer-Lock dispensing tips (`14G / 1.6 mm` to `12G / 2.1 mm` ID) rather than cylindrical blunt stainless needles. Conical geometry reduces paste extrusion pressure by `5–10×` and minimizes pigment clogging.
 - **`HW-RES-03` — Bi-Directional Captive Retention (Push & Pull):**
@@ -55,7 +55,7 @@ flowchart LR
 ## 4. Mechanical Actuation & Frame Requirements (`HW-ACT-*`)
 
 > [!TIP]
-> **Thrust & resolution sizing.** Extruding stiff Titanium White at `0.6 MPa` through a `20 mL` syringe (`287 mm²` piston area) requires `~172 N` of axial thrust. A NEMA 17 stepper (`0.45 N·m`) driving a single-start **`TR8x2` (`2 mm` lead)** screw delivers `~275 N` dynamic thrust (compared to only `~68 N` on a standard 3D-printer `TR8x8`), is mechanically self-locking when unpowered, and yields `0.010 mm` (`~1.6–2.9 µL`) per full step.
+> **Thrust & resolution sizing.** Extruding stiff Titanium White at `0.43 MPa` (or `~0.30 MPa` with `~5–12%` thixotropic gel medium) through a **`30 cc` barrel (`397 mm²` piston area)** requires `~172 N` peak (`~120 N` conditioned). A NEMA 17 stepper (`0.45 N·m`) driving a single-start **`TR8x2` (`2 mm` lead)** screw delivers `~275 N` dynamic thrust (compared to `~68 N` on `TR8x8`), is self-locking when unpowered, and yields `0.010 mm` (`1.95 µL` on `10 cc`, `3.97 µL` on `30 cc`) per full step.
 
 - **`HW-ACT-01` — Dedicated Linear Actuator per Channel (×6):**
   Each channel uses an independent NEMA 17 stepper (`>= 0.40 N·m`), single-start `TR8x2` leadscrew with an anti-backlash POM/brass nut, and a dedicated linear guide (`MGN9`/`MGN12` rail or dual `8 mm` smooth rods) to isolate side loads and prevent plunger binding at `>= 200 N` continuous axial force.
@@ -77,7 +77,7 @@ flowchart LR
   1. **Pre-load / Prime (`prime_mm`):** Recover prior retraction distance and re-pressurize the paste column above its yield stress.
   2. **Metered Extrude (`dispense_mm` at `extrude_mm_s`):** Trapezoidal acceleration/velocity move delivering the target volume.
   3. **Pressure-Equalization Dwell (`dwell_ms`, `100–1500 ms`):** Hold position while viscous flow through the tapered tip settles.
-  4. **Anti-Ooze Retract (`retract_mm` at `retract_mm_s`, typically `0.3–1.5 mm`):** Rapid reverse pull dropping barrel pressure below yield stress for zero post-dispense drool.
+  4. **Anti-Ooze Retract (`retract_mm` at `retract_mm_s`, default `0.45 mm`, typical `0.30–0.80 mm` for industrial barrels):** Rapid reverse pull dropping barrel pressure below yield stress for zero post-dispense drool.
 - **`FW-03` — Plunger State & Remaining Volume Persistence:**
   Track absolute plunger position (`mm` from home) per channel, persisted in MCU NVS/Flash and mirrored to the host app. Enforce hard software end-of-syringe limits and report remaining `mL`.
 - **`FW-04` — Jam / Clog, Forgotten-Cap & E-Stop Safety:**

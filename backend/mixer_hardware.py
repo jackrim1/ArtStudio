@@ -156,6 +156,8 @@ def ensure_user_mixer_setup(db: Session, user: User) -> tuple[MixerConfig, list[
                 tip_gauge=spec["tip_gauge"],
                 max_stroke_mm=spec["max_stroke_mm"],
                 ml_per_mm=ml_per_mm,
+                prime_mm=0.45,
+                retract_mm=0.45,
                 simulator_json=dict(DEFAULT_CHANNEL_SIM),
             )
             db.add(ch)
@@ -507,7 +509,7 @@ def simulate_scale_shot(db: Session, cfg: MixerConfig, ch: MixerChannel, volume_
     density = ch.pigment.density_g_per_ml if ch.pigment else 1.45
     stroke_mm = round(volume_ml / max(ch.ml_per_mm, 0.001), 3)
     jitter = 1.0 + ((random.random() - 0.5) * 0.03)
-    ooze_g = 0.025 if ch.retract_mm < 0.4 else 0.0
+    ooze_g = 0.025 if ch.retract_mm < 0.25 else 0.0
     measured_g = round((volume_ml * density * jitter) + ooze_g, 2)
     ch.current_position_mm = round(min(ch.max_stroke_mm, ch.current_position_mm + stroke_mm), 3)
     update_sim_settings(cfg, {"last_scale_reading_g": measured_g, "last_scale_channel_label": ch.label})

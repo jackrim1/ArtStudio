@@ -60,7 +60,7 @@ def execute_step(
         return post_json(f"{server}/api/mixer/agent/jobs/{job_id}/progress", body, token=token)
 
     if simulate:
-        print(f"[shed-agent] {ch_label}: priming ({step.get('prime_mm', 0.8)} mm)...")
+        print(f"[shed-agent] {ch_label}: priming ({step.get('prime_mm', 0.45)} mm)...")
         res = report("priming", wire_message=f"AGENT SIM: {ch_label} priming")
         if res.get("abort"):
             return False, "Stopped via Emergency Stop"
@@ -82,7 +82,7 @@ def execute_step(
         report("dwelling")
         time.sleep(0.3)
 
-        print(f"[shed-agent] {ch_label}: anti-ooze retract ({step.get('retract_mm', 0.8)} mm)...")
+        print(f"[shed-agent] {ch_label}: anti-ooze retract ({step.get('retract_mm', 0.45)} mm)...")
         report("retracting")
         time.sleep(0.25)
 
@@ -101,9 +101,9 @@ def execute_step(
     assert moonraker_url
     script = (
         f"DISPENSE_CHANNEL CHANNEL={axis} START_MM={start_mm:.3f} "
-        f"PRIME_MM={float(step.get('prime_mm', 0.8)):.3f} EXTRUDE_MM={stroke_mm:.3f} "
+        f"PRIME_MM={float(step.get('prime_mm', 0.45)):.3f} EXTRUDE_MM={stroke_mm:.3f} "
         f"EXTRUDE_SPEED={float(step.get('extrude_mm_s', 1.2)):.2f} DWELL_MS={int(step.get('dwell_ms', 450))} "
-        f"RETRACT_MM={float(step.get('retract_mm', 0.8)):.3f} RETRACT_SPEED={float(step.get('retract_mm_s', 4.0)):.2f}"
+        f"RETRACT_MM={float(step.get('retract_mm', 0.45)):.3f} RETRACT_SPEED={float(step.get('retract_mm_s', 4.0)):.2f}"
     )
     print(f"[shed-agent] Moonraker GCODE >> {script}")
     report("extruding", wire_message=script)

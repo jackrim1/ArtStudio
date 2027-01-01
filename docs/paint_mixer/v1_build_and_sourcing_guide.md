@@ -59,10 +59,11 @@ Buying in **two phases** keeps risk low:
 - **Basket 2 (`~£110–£140`):** Replicates the proven mechanical hardware ×5 and adds the bolt-together `2020` extrusion frame.
 
 > [!WARNING]
-> **Three Classic Amazon UK Ordering Traps — Check Before Clicking Buy**
+> **Four Classic Amazon UK Ordering Traps — Check Before Clicking Buy**
 > 1. **`TR8x2` vs. `TR8x8` Leadscrew Trap:** Most Amazon "T8 lead screw" listings are **`Pitch 2mm, Lead 8mm`** (4-start). Do **not** buy `Lead 8mm`—it delivers `4×` less thrust and back-drives when unpowered. The listing **must** explicitly say **`Pitch 2mm, Lead 2mm` (1-start / single-start)**.
 > 2. **Springy Slit Coupler Trap:** Avoid cheap 1-piece silver spiral-cut aluminum couplers—they compress like a spring under `150 N` of oil paint load. Buy **`5mm to 8mm` Plum / Spider Jaw Couplers** (3-piece aluminum with red polyurethane spider).
-> 3. **Blunt Metal Needle Trap:** Avoid cylindrical stainless-steel blunt needles. Buy **tapered / conical all-plastic smooth-flow Luer-Lock tips** (`14G` green `1.6 mm` / `16G` grey `1.2 mm`).
+> 3. **Blunt Metal Needle Trap:** Avoid cylindrical stainless-steel blunt needles. Buy **tapered / conical all-plastic smooth-flow Luer-Lock tips** (`12G` ivory `2.1 mm` for `CH1` White / `14G` green `1.6 mm` for `CH2–CH6`).
+> 4. **Pneumatic Barrel-Only vs. Manual Plunger Kit Trap:** Industrial `10cc` / `30cc` EFD-style barrels are often sold *without* plunger rods (for compressed-air dispensers). Make sure your listing includes **snap-in manual plunger rods + double-lip wiper pistons** (not bare barrels only!).
 
 ### Basket 1 — Controller, Tools & Channel 1 Proof Kit (Amazon UK)
 
@@ -81,11 +82,12 @@ Buying in **two phases** keeps risk low:
 | Linear steel rods (Ch 1) | `8mm x 250mm linear motion rod chrome steel shaft` | Hardened chrome-plated `8 mm` OD × `250 mm` long | 2 pcs |
 | Linear ball bearings | `LM8UU 8mm linear ball bearings` | `8 mm` ID × `15 mm` OD × `24 mm` long (12-pack covers all 6 channels) | 1 pack |
 | Homing endstops | `3D printer mechanical endstop limit switch 3-pin cable` | Red PCB module with onboard indicator LED + `1 m` cable | 6-pack *(covers all 6)* |
-| Syringes | `10ml Luer lock syringes without needle` | Polypropylene barrel, rubber/silicone plunger, Luer-Lock *(optional `20ml` pack for White)* | 20–50 pack |
-| Conical dispensing tips | `tapered plastic dispensing tips Luer lock assorted 14G 16G 18G` | Smooth-flow conical polyethylene/polypropylene, NOT metal blunt | 1 pack |
+| Industrial paste barrels (Ch 1 White `30cc`) | `30cc industrial dispensing syringe barrel wiper piston plunger manual Luer lock` | EFD/Optimum-compatible zero-draft thick-wall PP (`ID 22.48 mm`, `OD 26.0 mm`, double-lip wiper piston + **snap-in plunger rod** included) | 10-pack |
+| Industrial paste barrels (Ch 2–6 `10cc`) | `10cc industrial dispensing syringe barrel wiper piston plunger manual Luer lock` | EFD/Optimum-compatible zero-draft thick-wall PP (`ID 15.75 mm`, `OD 19.05 mm`, double-lip wiper piston + **snap-in plunger rod** included) | 20–50 pack |
+| Conical dispensing tips | `tapered plastic dispensing tips Luer lock assorted 12G 14G 16G` | Smooth-flow conical polyethylene/polypropylene (`12G` ivory for `CH1`, `14G` green for `CH2–CH6`), NOT metal blunt | 1 pack |
 | Idle caps & refill coupler | `Luer lock syringe tip caps` and `female to female Luer lock coupler` | Airtight twist-on caps + coupler for tube-to-syringe refilling | 1 pack each |
 | Filament | `PETG filament 1.75mm 1kg` (eSUN / SUNLU / Overture) | `1 kg` spool prints all 6 channels comfortably | 1 spool |
-| Fastener assortment | `M3 M4 stainless socket head cap screw hex nut assortment kit` | Socket cap bolts + standard hex nuts (`8–35 mm` lengths) | 1 box |
+| Fastener assortment | `M3 M4 stainless socket head cap screw hex nut assortment kit` + `M3 Nyloc` | Include **`M3 × 25 mm`** bolts (brass nut through `Block 2`) + **`M3` Nyloc locknuts** for the `95°` quick-release latch hinges | 1 box + pack |
 | Measurement & hand tools | `0.01g digital pocket scale 200g`, `150mm digital vernier caliper`, `metric Allen key set 1.5-5mm` | Skip any you already own | 1 each |
 
 ### Basket 2 — Channels 2–6 Expansion & Bolt-Together Frame (Amazon UK)
@@ -99,7 +101,7 @@ Order Basket 2 only **after** Channel 1 passes the wet Titanium White test.
 | Jaw couplers (Ch 2–6) | `5mm to 8mm plum flexible jaw shaft coupler D20L25` | Matches Basket 1 | 5 pcs |
 | Linear steel rods (Ch 2–6) | `8mm x 250mm linear motion rod chrome steel shaft` | Matches Basket 1 (`2` rods per channel) | 10 pcs |
 | Horizontal frame rails | `2020 aluminum extrusion profile 500mm` | V-slot or T-slot `20 × 20 mm` (crossbars holding 6 cassettes at `~65–70 mm` pitch) | 4-pack |
-| Pillars & stabilizer feet | `2020 aluminum extrusion profile 300mm` | `2` vertical uprights + `2` base stabilizer feet | 4-pack |
+| Pillars & stabilizer feet | `2020 aluminum extrusion profile 400mm` | `2` vertical uprights + `2` deep base stabilizer feet (clears `CH1` `30 cc` barrel + `250 mm` rods with `56 mm` under tips) | 4-pack |
 | Frame brackets & T-nuts | `2020 corner bracket set M5 T-nuts bolts` | Cast L-brackets + drop-in/hammer-head M5 T-nuts + `M5 × 8–10 mm` bolts | 20-pack kit |
 
 ---
@@ -155,12 +157,13 @@ Use **PETG** on the A1 mini Textured PEI plate (`~240 °C` nozzle / `70 °C` bed
 ### Step 4 — Dry Motion & Homing Test
 - Park the carriage mid-screw and mount the red PCB endstop at the top travel limit.
 - Jog `10 mm` **up** and confirm motion moves *toward* the endstop (if inverted, flip the motor `dir_pin` in firmware config—no rewiring needed).
-- Run `HOME` and confirm clean stop/re-touch, then jog across the full empty stroke (`0` to `65 mm` for a `10 mL` syringe) checking for smooth, binding-free travel.
+- Run `HOME` and confirm clean stop/re-touch (`y = 323 mm` on `CH1` `30 cc`, **`y = 272 mm` on `CH2–CH6` `10 cc`**!), then jog across the empty stroke (`0` to `75.6 mm` for `30 cc` / `0` to `51.5 mm` for `10 cc`) checking for smooth, binding-free travel.
 
 ### Step 5 — Wet Titanium White & `0.01 g` Scale Calibration
-- Front-load a `10 mL` syringe with artist Titanium White (`PW6`) using the female-to-female Luer coupler (or vertical back-fill + air purge) so zero air pockets remain.
-- Twist on a **`14G (1.6 mm)` green tapered plastic tip**, latch **both** barrel flange and plunger thumb flange into the printed cradle, and place a tared cup on the `0.01 g` pocket scale beneath the tip.
-- Run stepped dispense tests (`0.05 mL`, `0.20 mL`, `0.50 mL`) while tuning **`prime_mm`**, **`extrude_mm_s`**, **`dwell_ms`**, and **`retract_mm`** until:
+- Optionally condition stiff tube paints down to your softest tube's viscosity using a **weighed ratio (`~5–12%`) of non-alkyd thixotropic gel medium** (e.g., Rublev Oleogel — *avoid* runny liquid oil/solvent to prevent gravity weeping) and record that ratio per channel.
+- Front-load a `30 cc` industrial barrel with Titanium White (`PW6`) + double-lip wiper piston so zero air pockets remain; snap in the molded cruciform plunger rod.
+- Twist on a **`12G (2.1 mm)` ivory tapered tip** (`14G` green on `10 cc` `CH2–CH6`), latch bayonet ear-flange and thumb disc into the printed `95°` amber gates, and place a tared cup on the `0.01 g` pocket scale beneath the tip.
+- Run stepped dispense tests (`0.05 mL`, `0.20 mL`, `0.50 mL`) starting from **`prime_mm = 0.45`**, **`retract_mm = 0.45`** until:
   - Extrusion finishes smoothly with zero motor stall
   - Post-retraction nozzle ooze stays `< 2 mg` over `5 minutes`
   - Repeated doses hit `±3%` / `±0.01 g`

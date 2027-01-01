@@ -23,7 +23,7 @@ accel: 25
 endstop_pin: ^PF4
 position_endstop: 0
 position_min: 0
-position_max: 75
+position_max: 79
 
 [tmc2209 manual_stepper ch1]
 uart_pin: PC13
@@ -43,7 +43,7 @@ accel: 25
 endstop_pin: ^PF3
 position_endstop: 0
 position_min: 0
-position_max: 65
+position_max: 55
 
 [tmc2209 manual_stepper ch2]
 uart_pin: PE3
@@ -63,7 +63,7 @@ accel: 25
 endstop_pin: ^PF2
 position_endstop: 0
 position_min: 0
-position_max: 65
+position_max: 55
 
 [tmc2209 manual_stepper ch3]
 uart_pin: PB9
@@ -83,7 +83,7 @@ accel: 25
 endstop_pin: ^PF1
 position_endstop: 0
 position_min: 0
-position_max: 65
+position_max: 55
 
 [tmc2209 manual_stepper ch4]
 uart_pin: PB5
@@ -103,7 +103,7 @@ accel: 25
 endstop_pin: ^PF0
 position_endstop: 0
 position_min: 0
-position_max: 65
+position_max: 55
 
 [tmc2209 manual_stepper ch5]
 uart_pin: PG14
@@ -123,7 +123,7 @@ accel: 25
 endstop_pin: ^PC15
 position_endstop: 0
 position_min: 0
-position_max: 65
+position_max: 55
 
 [tmc2209 manual_stepper ch6]
 uart_pin: PG10
@@ -137,11 +137,11 @@ description: Atomic 4-phase paste dispense (prime -> extrude -> dwell -> retract
 gcode:
   {% set ch = params.CHANNEL|default("ch1")|string %}
   {% set start_mm = params.START_MM|default(0.0)|float %}
-  {% set prime_mm = params.PRIME_MM|default(0.8)|float %}
+  {% set prime_mm = params.PRIME_MM|default(0.45)|float %}
   {% set extrude_mm = params.EXTRUDE_MM|default(0.0)|float %}
   {% set extrude_speed = params.EXTRUDE_SPEED|default(1.2)|float %}
   {% set dwell_ms = params.DWELL_MS|default(450)|int %}
-  {% set retract_mm = params.RETRACT_MM|default(0.8)|float %}
+  {% set retract_mm = params.RETRACT_MM|default(0.45)|float %}
   {% set retract_speed = params.RETRACT_SPEED|default(4.0)|float %}
   {% set target_prime = start_mm + prime_mm %}
   {% set target_extrude = target_prime + extrude_mm %}

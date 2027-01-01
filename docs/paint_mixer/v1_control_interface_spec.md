@@ -87,7 +87,7 @@ Dispensing stiff oil paint untended introduces two realities that v1 handles exp
 ### View 2: Syringe Rack & Shed Controls (`/channels`)
 
 - **Arm / Disarm Shed card** at top showing readiness state, uncapped elapsed timer, *"Mark Palette Collected"* button, and optional shed camera preview.
-- **Six side-by-side channel cards (`CH1`–`CH6`)** matching physical left-to-right order: pigment assignment, barrel size (`10 mL` / `20 mL`, inner diameter `mm`), tip gauge, **`Enabled` toggle** (solver skips disabled/empty slots), vertical remaining-paint gauge, and remote `Home`, `Jog`, and `Prime / Retract Test` controls.
+- **Six side-by-side channel cards (`CH1`–`CH6`)** matching physical left-to-right order: pigment assignment, **barrel preset** (`Industrial 30 cc` / `Industrial 10 cc` EFD-compatible paste barrels + legacy `Medical 20 mL` / `10 mL`), inner diameter (`mm`), tip gauge, **`Enabled` toggle** (solver skips disabled/empty slots), vertical remaining-paint gauge, and remote `Home`, `Jog`, and `Prime / Retract Test` controls (`0.45 mm` nominal industrial prime/retract).
 - **3-Step "Swap / Refill Syringe" Wizard:** (1) Retract carriage to top home → (2) Confirm new syringe barrel & plunger latched → (3) Jog down until paint crowns cleanly at tip + auto-retract, recording `primed_origin_mm` and resetting remaining `mL`.
 
 ### View 3: Calibration Workshop (`/calibrations`)

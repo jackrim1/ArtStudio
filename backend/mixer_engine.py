@@ -492,7 +492,7 @@ def solve_recipe(
         if vol <= 0.0:
             continue
         pig = ch["pigment"]
-        ml_per_mm = max(float(ch.get("ml_per_mm", 0.1651)), 0.001)
+        ml_per_mm = max(float(ch.get("ml_per_mm", 0.1948)), 0.001)
         items.append({
             "channel_id": ch["id"],
             "channel_position": ch["position"],
@@ -665,12 +665,12 @@ def default_pigment_definitions() -> list[dict[str, Any]]:
 
 
 DEFAULT_CHANNEL_LAYOUT: list[dict[str, Any]] = [
-    {"position": 1, "colour_index": "PW6", "capacity_ml": 20.0, "id_mm": 19.1, "max_stroke_mm": 70.0, "tip_gauge": "12G (2.1 mm)"},
-    {"position": 2, "colour_index": "PY35", "capacity_ml": 10.0, "id_mm": 14.5, "max_stroke_mm": 60.5, "tip_gauge": "14G (1.6 mm)"},
-    {"position": 3, "colour_index": "PY42", "capacity_ml": 10.0, "id_mm": 14.5, "max_stroke_mm": 60.5, "tip_gauge": "14G (1.6 mm)"},
-    {"position": 4, "colour_index": "PR108", "capacity_ml": 10.0, "id_mm": 14.5, "max_stroke_mm": 60.5, "tip_gauge": "14G (1.6 mm)"},
-    {"position": 5, "colour_index": "PB29", "capacity_ml": 10.0, "id_mm": 14.5, "max_stroke_mm": 60.5, "tip_gauge": "14G (1.6 mm)"},
-    {"position": 6, "colour_index": "PBk9", "capacity_ml": 10.0, "id_mm": 14.5, "max_stroke_mm": 60.5, "tip_gauge": "14G (1.6 mm)"},
+    {"position": 1, "colour_index": "PW6", "capacity_ml": 30.0, "id_mm": 22.48, "max_stroke_mm": 75.6, "tip_gauge": "12G (2.1 mm)"},
+    {"position": 2, "colour_index": "PY35", "capacity_ml": 10.0, "id_mm": 15.75, "max_stroke_mm": 51.5, "tip_gauge": "14G (1.6 mm)"},
+    {"position": 3, "colour_index": "PY42", "capacity_ml": 10.0, "id_mm": 15.75, "max_stroke_mm": 51.5, "tip_gauge": "14G (1.6 mm)"},
+    {"position": 4, "colour_index": "PR108", "capacity_ml": 10.0, "id_mm": 15.75, "max_stroke_mm": 51.5, "tip_gauge": "14G (1.6 mm)"},
+    {"position": 5, "colour_index": "PB29", "capacity_ml": 10.0, "id_mm": 15.75, "max_stroke_mm": 51.5, "tip_gauge": "14G (1.6 mm)"},
+    {"position": 6, "colour_index": "PBk9", "capacity_ml": 10.0, "id_mm": 15.75, "max_stroke_mm": 51.5, "tip_gauge": "14G (1.6 mm)"},
 ]
 
 
@@ -694,10 +694,10 @@ def default_guest_channels() -> list[dict[str, Any]]:
             "ml_per_mm": ml_per_mm,
             "current_position_mm": 2.0,
             "primed_origin_mm": 2.0,
-            "prime_mm": 0.8,
+            "prime_mm": 0.45,
             "extrude_mm_s": 1.2,
             "dwell_ms": 450,
-            "retract_mm": 0.8,
+            "retract_mm": 0.45,
             "retract_mm_s": 4.0,
             "pigment": by_ci[spec["colour_index"]],
         })

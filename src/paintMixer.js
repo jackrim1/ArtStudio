@@ -77,10 +77,10 @@ export function createPaintMixerController({ mountEl }) {
     isoCyclePlaying: false,
     isoCycleStageIdx: 0,
     isoManualStrokeMm: null,
-    isoLiveStrokeMm: 22.0,
-    isoLiveMaxStrokeMm: 68.0,
-    isoLiveRemainingMl: 13.0,
-    isoLiveScrewTurns: 11.0,
+    isoLiveStrokeMm: 26.0,
+    isoLiveMaxStrokeMm: 75.6,
+    isoLiveRemainingMl: 19.5,
+    isoLiveScrewTurns: 13.0,
     isoLivePlayMm: 0.08,
 
     // Interactive Step-Through Runner on Virtual Shed Bench
@@ -203,9 +203,10 @@ export function createPaintMixerController({ mountEl }) {
     let n = 3;
     items.forEach((it) => {
       const chIdx = Math.max(0, mState.channels.findIndex((c) => c.id === it.channel_id));
+      const chObj = mState.channels[chIdx];
       steps.push({
         stageId: 'priming',
-        label: `${n++}. ${it.channel_label} Prime (+0.8 mm)`,
+        label: `${n++}. ${it.channel_label} Prime (+${Number(chObj?.prime_mm ?? 0.45).toFixed(2)} mm)`,
         camera: 'cassette',
         channelId: it.channel_id,
         channelIdx: chIdx,
@@ -1059,10 +1060,10 @@ export function createPaintMixerController({ mountEl }) {
           </div>
         </div>
         <div class="mx-opt3-compare-strip tiny">
-          <span><strong>26 mm offset</strong> (0 screw-syringe collision)</span>
-          <span><strong>0.08 mm</strong> nominal latch play</span>
+          <span><strong>28 mm offset</strong> (0 screw-barrel collision)</span>
+          <span><strong>30cc + 5×10cc</strong> EFD paste barrels</span>
+          <span><strong>0.45 mm</strong> wiper retract (0.08 mm play)</span>
           <span><strong>0 N</strong> thrust on NEMA 17 shaft</span>
-          <span><strong>180×180 mm</strong> A1 mini single-plate print</span>
         </div>
       </div>
 
@@ -1304,10 +1305,30 @@ export function createPaintMixerController({ mountEl }) {
 
   function renderRackTab() {
     const cfg = mState.config;
+    const barrelPresets = [
+      { key: 'custom', label: 'Barrel Preset…' },
+      { key: 'ind30', label: 'Industrial 30 cc (22.48 mm ID)' },
+      { key: 'ind10', label: 'Industrial 10 cc (15.75 mm ID)' },
+      { key: 'med20', label: 'Medical 20 mL (19.1 mm ID)' },
+      { key: 'med10', label: 'Medical 10 mL (14.5 mm ID)' },
+    ];
     const cards = mState.channels
       .map((ch) => {
         const pigOpts = mState.pigments
           .map((p) => `<option value="${p.id}" ${p.id === ch.pigment_id ? 'selected' : ''}>${esc(p.name)} (${esc(p.colour_index || '')})</option>`)
+          .join('');
+        const matchKey =
+          Math.abs(ch.barrel_inner_diameter_mm - 22.48) < 0.1
+            ? 'ind30'
+            : Math.abs(ch.barrel_inner_diameter_mm - 15.75) < 0.1
+              ? 'ind10'
+              : Math.abs(ch.barrel_inner_diameter_mm - 19.1) < 0.1
+                ? 'med20'
+                : Math.abs(ch.barrel_inner_diameter_mm - 14.5) < 0.1
+                  ? 'med10'
+                  : 'custom';
+        const presetOpts = barrelPresets
+          .map((bp) => `<option value="${bp.key}" ${bp.key === matchKey ? 'selected' : ''}>${esc(bp.label)}</option>`)
           .join('');
         return `
           <div class="mx-card" data-mx-ch-card="${ch.id}">
@@ -1316,7 +1337,7 @@ export function createPaintMixerController({ mountEl }) {
                 <span class="mx-ch-swatch" style="background:${esc(ch.pigment?.display_hex || '#444')}"></span>
                 <div>
                   <h4>${esc(ch.label)} · ${esc(ch.pigment?.name || 'Empty')}</h4>
-                  <p class="tiny muted">${Number(ch.remaining_ml).toFixed(2)} / ${Number(ch.syringe_capacity_ml).toFixed(0)} mL · pos ${Number(ch.current_position_mm).toFixed(1)} mm</p>
+                  <p class="tiny muted">${Number(ch.remaining_ml).toFixed(2)} / ${Number(ch.syringe_capacity_ml).toFixed(0)} cc · ID ${Number(ch.barrel_inner_diameter_mm).toFixed(2)} mm · pos ${Number(ch.current_position_mm).toFixed(1)} mm</p>
                 </div>
               </div>
               <label class="tiny"><input type="checkbox" class="mx-ch-enabled" ${ch.enabled ? 'checked' : ''} /> On</label>
@@ -1324,8 +1345,9 @@ export function createPaintMixerController({ mountEl }) {
             <div class="mx-level-track"><div class="mx-level-fill" style="width:${ch.remaining_pct}%;background:${esc(ch.pigment?.display_hex || '#555')}"></div></div>
             <div class="mx-ch-fields">
               <select class="mx-input mx-ch-pigment">${pigOpts}</select>
+              <select class="mx-input mx-ch-preset">${presetOpts}</select>
               <div class="mx-ch-nums">
-                <label class="tiny muted">Cap mL<input type="number" step="0.5" value="${ch.syringe_capacity_ml}" class="mx-input mx-ch-cap" /></label>
+                <label class="tiny muted">Cap cc<input type="number" step="0.5" value="${ch.syringe_capacity_ml}" class="mx-input mx-ch-cap" /></label>
                 <label class="tiny muted">Prime mm<input type="number" step="0.05" value="${ch.prime_mm}" class="mx-input mx-ch-prime" /></label>
                 <label class="tiny muted">Retract mm<input type="number" step="0.05" value="${ch.retract_mm}" class="mx-input mx-ch-retract" /></label>
               </div>
@@ -1495,7 +1517,7 @@ export function createPaintMixerController({ mountEl }) {
 
   function renderBenchToolbarHtml() {
     const chOpts = mState.channels
-      .map((c, idx) => `<option value="${idx}" ${idx === mState.isoChannelIdx ? 'selected' : ''}>${esc(c.label)} (${idx === 0 ? '20mL' : '10mL'} · ${esc(c.pigment?.colour_index || '—')})</option>`)
+      .map((c, idx) => `<option value="${idx}" ${idx === mState.isoChannelIdx ? 'selected' : ''}>${esc(c.label)} (${Math.round(c.syringe_capacity_ml)}cc · ${esc(c.pigment?.colour_index || '—')})</option>`)
       .join('');
     const showChPicker = mState.isoCamera !== 'whole' && mState.isoCamera !== 'electronics';
 
@@ -2065,8 +2087,8 @@ export function createPaintMixerController({ mountEl }) {
       const val = parseFloat(e.target.value);
       mState.isoManualStrokeMm = val;
       const lbl = mountEl.querySelector('#mx-iso-stroke-val');
-      const maxS = mState.isoLiveMaxStrokeMm || 68.0;
-      const capMl = mState.isoChannelIdx === 0 ? 20.0 : 10.0;
+      const maxS = mState.isoLiveMaxStrokeMm || (mState.isoChannelIdx === 0 ? 75.6 : 51.5);
+      const capMl = Number(mState.channels[mState.isoChannelIdx]?.syringe_capacity_ml) || (mState.isoChannelIdx === 0 ? 30.0 : 10.0);
       const remMl = Math.max(0, ((maxS - val) / maxS) * capMl);
       if (lbl) lbl.textContent = `${val.toFixed(1)} / ${maxS.toFixed(1)} mm (${remMl.toFixed(1)} mL)`;
       if (isoRenderer) {
@@ -2542,15 +2564,37 @@ export function createPaintMixerController({ mountEl }) {
       refreshUI();
     });
 
+    const BARREL_PRESETS = {
+      ind30: { syringe_capacity_ml: 30.0, barrel_inner_diameter_mm: 22.48, max_stroke_mm: 75.6, ml_per_mm: 0.3969, prime_mm: 0.45, retract_mm: 0.45 },
+      ind10: { syringe_capacity_ml: 10.0, barrel_inner_diameter_mm: 15.75, max_stroke_mm: 51.5, ml_per_mm: 0.1948, prime_mm: 0.45, retract_mm: 0.45 },
+      med20: { syringe_capacity_ml: 20.0, barrel_inner_diameter_mm: 19.1, max_stroke_mm: 70.0, ml_per_mm: 0.2865, prime_mm: 0.8, retract_mm: 0.8 },
+      med10: { syringe_capacity_ml: 10.0, barrel_inner_diameter_mm: 14.5, max_stroke_mm: 60.5, ml_per_mm: 0.1651, prime_mm: 0.8, retract_mm: 0.8 },
+    };
     mountEl.querySelectorAll('[data-mx-ch-card]').forEach((card) => {
       const id = Number(card.dataset.mxChCard);
+      card.querySelector('.mx-ch-preset')?.addEventListener('change', (e) => {
+        const p = BARREL_PRESETS[e.target.value];
+        if (!p) return;
+        card.querySelector('.mx-ch-cap').value = String(p.syringe_capacity_ml);
+        card.querySelector('.mx-ch-prime').value = String(p.prime_mm);
+        card.querySelector('.mx-ch-retract').value = String(p.retract_mm);
+      });
       card.querySelector('.mx-ch-save')?.addEventListener('click', async () => {
+        const presetKey = card.querySelector('.mx-ch-preset')?.value;
+        const presetObj = BARREL_PRESETS[presetKey];
         const payload = {
           enabled: card.querySelector('.mx-ch-enabled').checked,
           pigment_id: Number(card.querySelector('.mx-ch-pigment').value),
           syringe_capacity_ml: parseFloat(card.querySelector('.mx-ch-cap').value),
           prime_mm: parseFloat(card.querySelector('.mx-ch-prime').value),
           retract_mm: parseFloat(card.querySelector('.mx-ch-retract').value),
+          ...(presetObj
+            ? {
+                barrel_inner_diameter_mm: presetObj.barrel_inner_diameter_mm,
+                max_stroke_mm: presetObj.max_stroke_mm,
+                ml_per_mm: presetObj.ml_per_mm,
+              }
+            : {}),
         };
         if (mState.authenticated) applyStatePayload(await api.updateMixerChannel(id, payload));
         else {

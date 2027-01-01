@@ -75,7 +75,20 @@ def test_guest_preview_and_strict_per_user_auth(test_env):
     boot = client.get("/api/mixer/bootstrap")
     assert boot.status_code == 200
     assert boot.json()["authenticated"] is False
-    assert len(boot.json()["channels"]) == 6
+    chs = boot.json()["channels"]
+    assert len(chs) == 6
+    # Verify industrial paste-barrel defaults (30 cc CH1 + 5x 10 cc CH2-CH6)
+    assert chs[0]["syringe_capacity_ml"] == 30.0
+    assert chs[0]["barrel_inner_diameter_mm"] == 22.48
+    assert abs(chs[0]["ml_per_mm"] - 0.3969) < 1e-4
+    assert chs[0]["prime_mm"] == 0.45
+    assert chs[0]["retract_mm"] == 0.45
+    for ch in chs[1:]:
+        assert ch["syringe_capacity_ml"] == 10.0
+        assert ch["barrel_inner_diameter_mm"] == 15.75
+        assert abs(ch["ml_per_mm"] - 0.1948) < 1e-4
+        assert ch["prime_mm"] == 0.45
+        assert ch["retract_mm"] == 0.45
 
     prev = client.post("/api/mixer/preview", json={"target_hex": "#C89275", "volume_ml": 1.5})
     assert prev.status_code == 200

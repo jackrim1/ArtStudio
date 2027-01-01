@@ -496,9 +496,9 @@ async function run() {
     await page.click('#mx-iso-toggle-cutaway');
     await page.click('#mx-iso-toggle-latches');
     await page.click('#mx-iso-toggle-slop');
-    await page.locator('#mx-iso-stroke-slider').fill('42');
+    await page.locator('#mx-iso-stroke-slider').fill('38');
     await page.locator('#mx-iso-stroke-slider').dispatchEvent('input');
-    assert.ok((await page.textContent('#mx-iso-stroke-val')).includes('42.0'));
+    assert.ok((await page.textContent('#mx-iso-stroke-val')).includes('38.0'));
 
     assert.deepEqual(consoleErrors, [], `Console errors: ${consoleErrors.join('; ')}`);
     assert.deepEqual(pageErrors, [], `Page errors: ${pageErrors.join('; ')}`);

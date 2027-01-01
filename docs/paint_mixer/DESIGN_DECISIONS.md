@@ -7,7 +7,7 @@ This document records the decisions, trade-offs, hardware architecture, colour s
 ## 1. Origin & Evolution
 
 The mixer began as a separate hardware + software project with four core requirements:
-1. **Refillable oil-paint reservoirs** using standard Luer-Lock polypropylene syringes (`CH1` 20 mL Titanium White + `CH2–CH6` 10 mL artist primaries and earths).
+1. **Refillable oil-paint reservoirs** using thick-wall zero-draft industrial paste-dispensing Luer-Lock barrels (`CH1` `30 cc` Titanium White + `CH2–CH6` `10 cc` artist primaries and earths) with double-lip `SmoothFlow` wiper pistons and snap-in molded plunger rods.
 2. **Accurate high-force dispensing** of thick, shear-thinning artist oil paint via stepper-driven linear actuators.
 3. **Single-blob convergence deferred to v2** — v1 focuses on rock-solid, zero-ooze volumetric metering onto a clip-in **waiting palette tray** (6 spaced mounds blended by hand with a palette knife).
 4. **Closed-loop colour-mixing algorithm** refinable manually (gravimetric scale + visual feedback) and via 31-band spectrographic measurement.
@@ -77,16 +77,19 @@ Because the machine lives in a garden shed over Wi-Fi while the web app runs on 
 
 ---
 
-## 6. High-Def 1:1 mm v1 Linear CAD & Plunger-Drive Lab (`src/mixerIsometric.js`)
+## 6. High-Def 1:1 mm v1 Linear CAD, Industrial Paste Barrels & Plunger-Drive Lab (`src/mixerIsometric.js`)
 
-After comparing both architectures side-by-side, we committed to the **6-channel linear arrangement for v1** (deferring the rotating drum carousel to **v2**) to keep the initial physical build simple, modular, and easy to troubleshoot. Upgrading `src/mixerIsometric.js` to true 1:1 mm geometry uncovered and fixed six real mechanical interference and slop bugs:
+After comparing both architectures side-by-side, we committed to the **6-channel linear arrangement for v1** (deferring the rotating drum carousel to **v2**) to keep the initial physical build simple, modular, and easy to troubleshoot. We also upgraded from disposable medical syringes to **industrial zero-draft paste-dispensing polypropylene barrels** (`0.69 MPa` rating, Nordson EFD `Optimum`-compatible) with **double-lip HDPE `SmoothFlow` wiper pistons** and **snap-in molded cruciform rods** — rejecting ground-glass syringes due to pigment lapping/seizure, oil blow-by, linseed-varnish gluing, shatter hazard under rigid stepper clamping, and minimal hoop-strain savings.
 
-1. **Offset dual-plane screw (`26 mm` forward syringe plane):** Putting the `TR8×2` screw coaxially above the syringe collided straight through the plunger thumb-pad and barrel. Separating the rear drive plane (`z = 0 mm`: twin `8×250 mm` chrome rods at `x = ±21 mm`, `TR8×2 × 250 mm` screw at `x = 0, y = 95..345 mm`) from the front syringe plane (`z = +26 mm`) leaves a `4.0 mm` solid PETG web between the `D22 mm` brass flange nut and `20 mL` plunger thumb disc (`< 10 s` front-out swaps).
-2. **Stepped-down Block 2 carriage & `4.47 N·m` moment resistance:** Rear drive bridge sits `+12 mm` higher than the thumb-pad pocket so twin `24 mm` `LM8UU` bearings stay `4.0 mm` clear above Block 3 at `0%` empty while the brass nut flange stays `4.0 mm` clear below Block 1's lower lock collar at `100%` full (`CH1` `20 mL` `68 mm` stroke; `CH2–CH6` `10 mL` `60.6 mm` stroke) and absorb the `172 N × 26 mm = 4.47 N·m` cantilever pitching moment.
-3. **Top-compression brass `TR8×2` T-flange nut:** Mounted flush on top of Block 2's rear deck so `172 N` downward extrusion loads PETG strictly in face compression; `4× M3` bolts pass down into captive underside hex nuts to carry upward retraction.
-4. **Bi-directional captive thumb-flange pocket & `110°` quick-release latch:** Nominal `0.08 mm` axial play between a solid upper thrust ceiling and lower U-fork retraction shelf (with interactive **Test 1.2 mm Latch Slop** toggle demonstrating why slop swallows `-0.8 mm` anti-ooze retraction and causes residual tip ooze), transverse `+`-cruciform rib keyways, amber-accented `110°` pivoting front keeper gates, and teal snap-in `10 mL` step-reducer collars on `CH2–CH6`.
-5. **True top barrel finger-flange cradle + lower nose/screw anti-whip guide:** Block 3 (`y = 168..188 mm`) captures the syringe's top oval finger-flanges (`y = 181.0..183.8 mm`) in a `3.0 mm` horizontal slot while the Lower Nose Guide (`y = 108..120 mm`) clamps rod ends, supports the lower barrel, and houses a POM radial tail-bushing for the `250 mm` `TR8×2` screw — maintaining `56 mm` clear under the tips.
-6. **Single-plate Bambu A1 mini (`180×180 mm`) layout & exact lockstep kinematics:** All 4 printed PETG blocks for one channel nest flat inside `~156 × 148 mm` (`> 12 mm` margin), and `1.00` turn (`360°`) of the NEMA 17 shaft, 3-jaw `5×8 mm` plum coupler, lock-collar grub screws, and `TR8×2` screw equals exactly `2.00 mm` travel (`F8-16M` bearing balls orbit at `0.5×`).
+Because industrial paste barrels jump from **`10 cc` (`ID 15.75 mm`, `OD 19.05 mm`, `87 mm` tall, `51.5 mm` stroke)** straight to **`30 cc` (`ID 22.48 mm`, `OD 26.0 mm`, `114 mm` tall, `75.6 mm` stroke)**, the final 1:1 mm design resolves seven real mechanical checks:
+
+1. **Offset dual-plane screw (`28 mm` forward syringe plane):** Rear drive plane (`z = 0 mm`: twin `8×250 mm` chrome rods `y = 142..392 mm`, `TR8×2 × 250 mm` screw `y = 132..382 mm`) sits `28 mm` behind the front barrel plane (`z = +28 mm`), maintaining a `4.0 mm` solid PETG web between the `D22 mm` brass flange nut and `CH1`'s `30 cc` barrel/disc.
+2. **Stepped-down universal Block 2 carriage & moment resistance:** Rear drive bridge sits `+12 mm` higher than the universal `38 mm` thumb-pad pocket (`D25.0 mm` for `30 cc`, teal snap-in `10 cc` step-reducer shim for `D18.4 mm` on `CH2–CH6`), reacting up to `4.82 N·m` peak moment (`~3.4 N·m` with conditioned gel medium).
+3. **Top-compression brass `TR8×2` T-flange nut:** Mounted flush on top of Block 2's rear deck with `4× M3×25` bolts into captive underside hex nuts so extrusion pushes strictly into PETG face compression.
+4. **Bi-directional captive pocket & crisp `0.45 mm` anti-ooze retract:** Thick `1.65–1.76 mm` barrel walls + rigid double-lip wipers cut nominal `prime_mm`/`retract_mm` from `0.80 mm` → **`0.45 mm` (`±81°`)** — making `< 0.10 mm` axial pocket lock even more critical (demonstrated live by **Test 1.2 mm Latch Slop**).
+5. **Lane-safe `95°` quick-release gates:** Amber keeper gates pivot forward `95°` (`-1.66 rad`) on `M3` Nyloc bolts inside each channel's own `65 mm` lane, eliminating side-sweep interference with adjacent plungers.
+6. **Stepped bayonet ear-flange cradles + lower nose/screw guide + `400 mm` frame:** `CH1`'s `Block 3` steps up `+27 mm` (`slot y = 210.9..213.9`) relative to `CH2–CH6` (`y = 183.9..186.5`) so all 6 tips sit co-planar at `y = 56.0 mm` (`5.0 mm` above the tray). Uprights/feet use pre-cut **`400 mm` `2020`** extrusions (`y = 20..420 mm`).
+7. **Per-channel safe top homing endstops & single-plate A1 mini fit:** `CH1` (`30 cc`) homes at **`y = 323 mm`** while `CH2–CH6` (`10 cc`) sit on rod-clamp brackets at **`y = 272 mm`** so no `10 cc` wiper piston can ever be pulled out of its barrel; all 4 PETG blocks still nest flat on one `180×180 mm` A1 mini plate.
 
 ---
 
