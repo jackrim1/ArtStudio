@@ -88,7 +88,7 @@ def _plan_and_audit_case(case: CorpusCase) -> tuple[str, dict[str, Any], dict[st
 def planned_corpus_results() -> dict[str, tuple[dict[str, Any], dict[str, Any]]]:
     """Run Phase 0 + Phase 1 + plan audit once per eval session across all 4 corpus paintings."""
     results: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=2) as pool:
         futures = [pool.submit(_plan_and_audit_case, case) for case in CORPUS_CASES]
         for fut in futures:
             slug, plan, audit = fut.result()
@@ -232,17 +232,23 @@ def test_live_full_render_progression_across_corpus_archetypes(
             f"  sheet={item['sheet_path']}\n"
             f"  sky_occ={cv['sky_occlusion_expansion_pct']}% by_stage={cv['sky_occlusion_by_stage']}\n"
             f"  step_dE={cv['step_mean_oklab_de']} max_share={cv['max_step_share']}\n"
+            f"  blur_clone_dE={cv['s2_blur_clone_de']} coarse_p95_dE={cv['s2_vs_s5_coarse_p95_de']} is_mere_blur={cv['is_mere_blur_of_s5']}\n"
             f"  detail_energy={cv['detail_energy_by_stage']}\n"
             f"  critic_pass={crit['overall_pass']} pacing={crit['pacing_score']}\n"
             f"  invented={crit['invented_or_added_objects']}\n"
             f"  solid_blobs={crit['solid_blob_over_airy_background_errors']}\n"
             f"  wrong_struct_or_colour={crit['wrong_structure_or_colour_requiring_repaint']}\n"
             f"  flat_vector={crit['flat_cartoon_vector_stages']}\n"
+            f"  blurred_stages={crit['blurred_or_unsimplified_stages']}\n"
             f"  summary={crit['summary']}"
         )
         case_errs: list[str] = []
         if cv["sky_occlusion_expansion_pct"] >= 12.0:
             case_errs.append(f"sky_occlusion_expansion_pct={cv['sky_occlusion_expansion_pct']}% >= 12.0%")
+        if cv["is_mere_blur_of_s5"]:
+            case_errs.append(
+                f"is_mere_blur_of_s5=True (blur_clone_dE={cv['s2_blur_clone_de']}, coarse_p95_dE={cv['s2_vs_s5_coarse_p95_de']})"
+            )
         if cv["detail_energy_by_stage"][2] >= cv["detail_energy_by_stage"][6]:
             case_errs.append(
                 f"detail_energy S2 ({cv['detail_energy_by_stage'][2]}) >= S6 ({cv['detail_energy_by_stage'][6]})"
@@ -257,6 +263,8 @@ def test_live_full_render_progression_across_corpus_archetypes(
             case_errs.append(f"wrong_structure_or_colour_requiring_repaint={crit['wrong_structure_or_colour_requiring_repaint']}")
         if crit["flat_cartoon_vector_stages"]:
             case_errs.append(f"flat_cartoon_vector_stages={crit['flat_cartoon_vector_stages']}")
+        if crit["blurred_or_unsimplified_stages"]:
+            case_errs.append(f"blurred_or_unsimplified_stages={crit['blurred_or_unsimplified_stages']}")
         if not crit["overall_pass"]:
             case_errs.append(f"critic overall_pass=False (pacing={crit['pacing_score']})")
         if case_errs:

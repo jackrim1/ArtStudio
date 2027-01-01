@@ -443,6 +443,53 @@ def test_vlm_404_retired_model_auto_fallback():
     assert any("gemini-3.1-pro-preview" in u for u in seen_urls)
 
 
+def test_vlm_429_daily_quota_immediate_failover():
+    painting = _make_synthetic_painting(200, 150)
+    seen_urls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        seen_urls.append(url)
+        if "gemini-3.1-pro-preview" in url:
+            return httpx.Response(
+                429,
+                json={
+                    "error": {
+                        "code": 429,
+                        "status": "RESOURCE_EXHAUSTED",
+                        "message": (
+                            "Quota exceeded for metric: "
+                            "generativelanguage.googleapis.com/generate_requests_per_model_per_day, "
+                            "limit: 250, model: gemini-3.1-pro"
+                        ),
+                    }
+                },
+            )
+        plan = {
+            "artist_summary": "Flash failover succeeded.",
+            "ground": {"name": "Raw Sienna", "hex": "#C99A6E", "visible_evidence": "Corners"},
+            "stages": [
+                {"stage_index": 0, "title": "Stage 0 · Ground", "technique": "toned_ground", "drying_before": "let_dry"},
+                {"stage_index": 1, "title": "Stage 1 · Wash", "technique": "thin_wash", "drying_before": "wet_on_wet"},
+                {"stage_index": 2, "title": "Stage 2 · Details", "technique": "linear_overstroke", "drying_before": "let_dry", "reverse_peel_prompt": "Remove lines."},
+            ],
+        }
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": json.dumps(plan)}]}}]})
+
+    res = analyze_painting_layers_vlm(
+        painting,
+        api_key="test-key",
+        planner_model="gemini-3.1-pro-preview",
+        target_stages=3,
+        transport=httpx.MockTransport(handler),
+    )
+    assert len(res["stages"]) == 3
+    assert res["meta"]["model"] == "gemini-3-flash-preview"
+    # Immediate failover on attempt 1: zero retries on exhausted gemini-3.1-pro-preview
+    assert sum("gemini-3.1-pro-preview" in u for u in seen_urls) == 1
+    assert sum("gemini-3-flash-preview" in u for u in seen_urls) == 1
+
+
 def test_layer_plans_full_api_lifecycle_isolation_quota_and_cleanup(test_env, monkeypatch):
     app = test_env["app"]
     client = test_env["client"]
@@ -949,7 +996,7 @@ def test_phase0_strategy_brief_flows_through_planner_peel_and_api(test_env, monk
     assert "Detected Genre: portrait" in seen_prompts[1]
     assert "Right hand resting against his cheek" in seen_prompts[1]
     assert "Do NOT invent grey stubble or facial hair" in seen_prompts[1]
-    assert "NONE (this painting has NO separate thin linear overlays" in seen_prompts[1]
+    assert "NONE (this painting has NO separate thin-brush over-strokes" in seen_prompts[1]
     assert any(ev.get("event") == "brief_ready" for ev in progress_events)
     assert plan_res["strategy_brief"]["genre"] == "portrait"
 
@@ -992,7 +1039,7 @@ def test_phase0_strategy_brief_flows_through_planner_peel_and_api(test_env, monk
     assert "PAINTING-SPECIFIC RULES" in peel_prompts[0]
     assert "Right hand resting against his cheek" in peel_prompts[0]
     assert "Do NOT invent grey stubble or facial hair" in peel_prompts[0]
-    assert "NO SEPARATE OVERLAPPING OBJECTS TO DELETE" in peel_prompts[0]
+    assert "NO SEPARATE THIN-BRUSH OVER-STROKES TO DELETE" in peel_prompts[0]
 
     streetscape_brief = {
         **portrait_brief_payload,
@@ -1008,7 +1055,7 @@ def test_phase0_strategy_brief_flows_through_planner_peel_and_api(test_env, monk
         strategy_brief=streetscape_brief,
         transport=httpx.MockTransport(peel_handler),
     )
-    assert "TRUE THIN OVERLAYS TO REMOVE ON THIS STEP" in peel_prompts[1]
+    assert "THIN-BRUSH OVER-STROKES TO REMOVE ON THIS STEP" in peel_prompts[1]
     assert "Bare winter twigs across the sky" in peel_prompts[1]
 
     # Regional peel on Stage 4 isolates Area 3 and freezes Areas 1 & 2
@@ -1362,7 +1409,7 @@ def test_vision_spatial_schemes_and_regional_stage_progression():
     assert "Stage 3 (`opaque_block_in`, Background Form Modeling & Brushwork)" in bp
     assert "Stage 4 (`opaque_block_in`, Middle Ground Form Modeling & Brushwork)" in bp
     assert "Stage 5 (`opaque_block_in`, Foreground Form Modeling & Brushwork)" in bp
-    assert "Crisp Details, Thin Overlays & Final Accents" in bp
+    assert "Crisp Details, Thin-Brush Over-Strokes & Final Accents" in bp
 
     # 4. Phase 2 peel prompts enforce exact regional isolation across S6->S5->S4->S3->S2
     peel_map: dict[int, str] = {}
@@ -1393,7 +1440,7 @@ def test_vision_spatial_schemes_and_regional_stage_progression():
         )
 
     assert "Peel Final Crisp Details, Thin Overlays & Topmost Dark/Light Accents" in peel_map[5]
-    assert "NO SEPARATE OVERLAPPING OBJECTS TO DELETE" in peel_map[5]
+    assert "NO SEPARATE THIN-BRUSH OVER-STROKES TO DELETE" in peel_map[5]
     assert "ACTIVE REGION TO SIMPLIFY TO SOFT-EDGED FOUNDATIONAL OIL WASHES" in peel_map[4]
     assert "Area 3 (Foreground)" in peel_map[4]
     assert "Area 1 (Background" in peel_map[4] and "Area 2 (Middle Ground" in peel_map[4]
@@ -1598,7 +1645,7 @@ def test_perforated_overlays_normalization_and_eval_cv_metrics(tmp_path):
         "Water-lily dabs",
     ]
     assert normalize_strategy_brief({"genre": "portrait"})["perforated_or_dabbed_overlays"] == []
-    assert len(CORPUS_CASES) == 4
+    assert len(CORPUS_CASES) == 6
     for case in CORPUS_CASES:
         assert case.path.is_file(), f"Missing corpus fixture: {case.path}"
 
@@ -1613,11 +1660,19 @@ def test_perforated_overlays_normalization_and_eval_cv_metrics(tmp_path):
     bad_metrics = compute_progression_cv_metrics({2: s2_bad, 3: s6, 4: s6, 5: s6, 6: s6})
     assert bad_metrics["sky_occlusion_expansion_pct"] > 25.0
 
+    # Verify CV metric catches a mere Gaussian-blur clone of S5
+    s5_tex = s6.copy()
+    s5_tex[12:52:4, 12:148:4] = (38, 88, 42)
+    s2_blur = cv2.GaussianBlur(s5_tex, (0, 0), sigmaX=3.2, sigmaY=3.2)
+    blur_metrics = compute_progression_cv_metrics({2: s2_blur, 3: s2_blur, 4: s5_tex, 5: s5_tex, 6: s5_tex})
+    assert blur_metrics["is_mere_blur_of_s5"] is True
+
     # Clean subtractive peel exposes continuous sky -> 0% sky occlusion expansion and lower S2 detail energy
     s2_clean = np.full((h, w, 3), (120, 175, 232), dtype=np.uint8)
     s2_clean[70:, :] = (195, 180, 148)
-    good_metrics = compute_progression_cv_metrics({2: s2_clean, 3: s2_clean, 4: s6, 5: s6, 6: s6})
+    good_metrics = compute_progression_cv_metrics({2: s2_clean, 3: s2_clean, 4: s5_tex, 5: s5_tex, 6: s5_tex})
     assert good_metrics["sky_occlusion_expansion_pct"] == 0.0
+    assert good_metrics["is_mere_blur_of_s5"] is False
     assert good_metrics["detail_energy_by_stage"][2] < good_metrics["detail_energy_by_stage"][6]
     assert 0.0 <= good_metrics["max_step_share"] <= 1.0
 
@@ -1795,6 +1850,128 @@ def test_chromatic_mass_hue_lock_and_deterministic_fallbacks():
     assert s5_fb.shape == textured.shape and s5_fb.dtype == np.uint8
     assert s2_fb.shape == textured.shape and s2_fb.dtype == np.uint8
     assert _sobel_mean(s2_fb) < _sobel_mean(s5_fb) < _sobel_mean(textured)
+
+
+def test_thin_brush_overlay_crops_open_mesh_chroma_gate_and_stage2_acceptance():
+    from backend.layer_simulator_engine import (
+        extract_thin_overlay_crops,
+        normalize_strategy_brief,
+        preserve_coherent_chromatic_masses_oklab,
+        should_accept_stage2_peel,
+    )
+
+    # 1. Structured thin_brush_overlays normalization + backward-compat true_thin_overlays
+    brief = normalize_strategy_brief(
+        {
+            "genre": "figure",
+            "thin_brush_overlays": [
+                {
+                    "description": "Open red diamond fishing-net mesh",
+                    "underlying_surface": "white and olive trousers, green chair legs, sandy ground",
+                    "box_2d": [450, 320, 960, 840],
+                },
+                {
+                    "description": "Oversized box ignored for crop",
+                    "underlying_surface": "whole canvas",
+                    "box_2d": [0, 0, 990, 990],
+                },
+            ],
+        }
+    )
+    assert len(brief["thin_overlay_regions"]) == 2
+    assert brief["thin_overlay_regions"][0]["box_2d"] == [450, 320, 960, 840]
+    assert "Open red diamond fishing-net mesh" in brief["true_thin_overlays"][0]
+    assert "white and olive trousers" in brief["true_thin_overlays"][0]
+    # Re-normalizing an already-normalized brief must NOT duplicate thin_overlay_regions or true_thin_overlays
+    renorm = normalize_strategy_brief(brief)
+    assert len(renorm["thin_overlay_regions"]) == len(brief["thin_overlay_regions"])
+    assert len(renorm["true_thin_overlays"]) == len(brief["true_thin_overlays"])
+    # Portrait hair wisps must never be scheduled for erasure, and dict items in perforated_or_dabbed_overlays unpack cleanly
+    p_guard = normalize_strategy_brief(
+        {
+            "genre": "portrait",
+            "perforated_or_dabbed_overlays": [{"description": "Sparse leaf dabs", "underlying_surface": "blue sky"}],
+            "thin_brush_overlays": [{"description": "Fine grey hair wisps over forehead", "box_2d": [100, 280, 350, 720]}],
+        }
+    )
+    assert p_guard["true_thin_overlays"] == []
+    assert p_guard["perforated_or_dabbed_overlays"] == ["Sparse leaf dabs (over blue sky)"]
+
+    # 2. Crop extractor returns zoomed JPEG only for non-full-canvas valid boxes
+    painting = _make_synthetic_painting(320, 240)
+    crops = extract_thin_overlay_crops(painting, brief, max_crops=3)
+    assert len(crops) == 1
+    assert crops[0]["description"] == "Open red diamond fishing-net mesh"
+    assert len(crops[0]["b64_jpeg"]) > 200
+
+    # 3. peel_painting_stage_vlm attaches crop inlineData BEFORE final full-canvas inlineData, keeping parts[0] text
+    captured_parts: list[list[dict[str, Any]]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        captured_parts.append(body["contents"][0]["parts"])
+        padded, _ = pad_to_native_aspect(painting)
+        b64 = base64.b64encode(_rgb_to_jpeg_bytes(padded)).decode("ascii")
+        return httpx.Response(
+            200,
+            json={"candidates": [{"content": {"parts": [{"inlineData": {"mimeType": "image/jpeg", "data": b64}}]}}]},
+        )
+
+    peel_painting_stage_vlm(
+        painting,
+        "Subtract the fine red fishing-net lines over trousers and ground.",
+        ground_hex="#C99A6E",
+        api_key="test-key",
+        target_stage_index=5,
+        total_stages=7,
+        strategy_brief=brief,
+        transport=httpx.MockTransport(handler),
+    )
+    assert len(captured_parts) == 1
+    parts = captured_parts[0]
+    assert "text" in parts[0] and "SURGICAL LAYER REMOVAL INSTRUCTION" in parts[0]["text"]
+    inline_indices = [i for i, p in enumerate(parts) if "inlineData" in p]
+    assert len(inline_indices) == 2  # [crop_image, full_canvas_image]
+    assert inline_indices[-1] == len(parts) - 1
+    assert "ZOOMED DETAIL REFERENCE CROP #1" in parts[inline_indices[0] - 1]["text"]
+    assert "PRIMARY FULL-CANVAS PAINTING" in parts[inline_indices[-1] - 1]["text"]
+
+    # 4. Morphological opening in chroma lock must NOT restore a removed 2px red fishing-net lattice,
+    #    while still restoring solid 28x28 red chairs.
+    h, w = 220, 280
+    src = np.full((h, w, 3), (225, 222, 215), dtype=np.uint8)
+    # Draw connected 2px red criss-cross lattice mesh over right half
+    for offset in range(-120, 180, 14):
+        cv2.line(src, (130, 80 + offset), (260, 20 + offset), (220, 38, 32), 2)
+        cv2.line(src, (130, 20 + offset), (260, 80 + offset), (220, 38, 32), 2)
+    # Solid 32x32 bright red chair on left half
+    src[110:142, 30:62] = (218, 42, 34)
+
+    peeled = np.full((h, w, 3), (225, 222, 215), dtype=np.uint8)
+    # Chair drifted muddy olive-brown while net lattice was cleanly subtracted back to white/sand
+    peeled[110:142, 30:62] = (128, 122, 74)
+    locked = preserve_coherent_chromatic_masses_oklab(peeled, src)
+    chair_mean = locked[118:134, 38:54].mean(axis=(0, 1))
+    assert chair_mean[0] > chair_mean[1] + 40.0, f"Expected solid red chair restored, got {chair_mean}"
+    net_region_diff = np.abs(locked[80:160, 150:240].astype(np.float32) - peeled[80:160, 150:240].astype(np.float32)).max()
+    assert net_region_diff < 2.0, f"Removed thin red net lattice must NOT be restored by chroma lock, got diff={net_region_diff}"
+
+    # 5. Stage 2 acceptance accepts legitimate large-canopy subtraction (cc=0.21, dE=0.16, sky_occ=0.9%)
+    ok, accept_over_fb = should_accept_stage2_peel(
+        {"applied": True, "cc": 0.2118},
+        0.1563,
+        0.86,
+        has_overlays=True,
+    )
+    assert ok is True and accept_over_fb is True
+    # Rejects catastrophic unaligned warp or massive sky darkening
+    bad_ok, bad_fb = should_accept_stage2_peel(
+        {"applied": False, "cc": 0.05},
+        0.42,
+        24.0,
+        has_overlays=True,
+    )
+    assert bad_ok is False and bad_fb is False
 
 
 

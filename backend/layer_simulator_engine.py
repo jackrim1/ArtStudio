@@ -669,18 +669,24 @@ def _extract_json_from_text(text: str) -> dict[str, Any]:
     if raw.startswith("```"):
         raw = re.sub(r"^```(?:json)?\s*", "", raw, flags=re.IGNORECASE)
         raw = re.sub(r"\s*```$", "", raw)
-    try:
-        parsed = json.loads(raw)
-        if isinstance(parsed, dict):
-            return parsed
-    except json.JSONDecodeError:
-        pass
+    candidates_txt = [raw]
     match = re.search(r"\{.*\}", raw, flags=re.DOTALL)
     if match:
-        parsed = json.loads(match.group(0))
-        if isinstance(parsed, dict):
-            return parsed
-    raise LayerSimError("Gemini planner did not return valid JSON.")
+        candidates_txt.append(match.group(0))
+    for blob in candidates_txt:
+        for attempt_txt in (blob, re.sub(r",\s*([}\]])", r"\1", blob)):
+            try:
+                parsed = json.loads(attempt_txt)
+                if isinstance(parsed, dict):
+                    return parsed
+            except json.JSONDecodeError:
+                continue
+    raise LayerSimError(
+        "Gemini planner did not return valid JSON.",
+        code="gemini_bad_response",
+        http_status=502,
+        retryable=True,
+    )
 
 
 def _make_bridge_stage(slot: int, total_missing_idx: int) -> dict[str, Any]:
@@ -834,16 +840,19 @@ def _stage_blueprint_lines(target_stages: int, strategy_brief: dict[str, Any] | 
         "and solid primary core masses across 100% of the canvas locked strictly to the EXACT pixel coordinates and "
         "structural boundaries of the finished painting — zero surface brushwork clutter, texture dabs, or fine "
         "details (do NOT waste Stage 3 on another global block-in; Stage 2 IS the unified foundational wash across "
-        "all three spatial areas!). Airy/perforated foliage dabs over sky, floating water-surface dabs/lily pads, "
-        "small distant top-layer craft/props, and crisp details MUST be subtracted so the continuous sky/water/wall "
-        "wash runs cleanly beneath them (NEVER turn sparse dabs into a solid opaque green/dark blob!). Carefully "
-        "leave bare warm toned ground open wherever toned ground remains visible; preserve the exact true local "
-        "hue, value, and colour temperature of every mass from the finished painting (NO unnecessary colour changes "
-        "or invented muted/earth underpainting shifts that would force repainting the colour later); keep authentic "
-        "soft-edged thin oil paint texture on linen (`NO flat cartoon/vector cutouts, NO hard-edged gouache polygons, "
-        "NO fine details, and NEVER make up, add, move, resize, or re-compose any structure — nothing may appear "
-        "in Stage 2 that would draw or paint a wrong thing requiring fixing in later layers`; "
-        "`reverse_peel_prompt`: \"\")."
+        "all three spatial areas!). NEVER merely blur, defocus, or smudge the painting leaving every leaf dab, window, "
+        "shutter, boat, mesh line, or small prop sitting in place! Completely subtract airy/perforated foliage dabs "
+        "over sky and walls, floating water-surface dabs/lily pads, open see-through meshes/nets/lattices (NEVER "
+        "solidify a net or sparse dabs into an opaque cutout blob!), secondary architectural cutouts (small windows, "
+        "shutters, doorway details, chimney pots, roof-tile dashes, wall ivy), small distant craft/props, and thin "
+        "over-strokes so continuous unbroken sky/water/wall/ground oil washes with visible bristle brushwork run "
+        "cleanly beneath them. Carefully leave bare warm toned ground open wherever toned ground remains visible; "
+        "preserve the exact true local hue, value, and colour temperature of every mass from the finished painting "
+        "(NO unnecessary colour changes or invented muted/earth underpainting shifts that would force repainting "
+        "the colour later); keep authentic soft-edged thin oil paint texture on linen (`NO flat cartoon/vector "
+        "cutouts, NO hard-edged gouache polygons, NO out-of-focus camera blur, NO fine details, and NEVER make up, "
+        "add, move, resize, or re-compose any structure — nothing may appear in Stage 2 that would draw or paint a "
+        "wrong thing requiring fixing in later layers`; `reverse_peel_prompt`: \"\")."
     )
 
     last_idx = target_stages - 1
@@ -887,15 +896,18 @@ def _stage_blueprint_lines(target_stages: int, strategy_brief: dict[str, Any] | 
                 "and colour-identical with full painterly brushwork intact**—NO unnecessary colour changes, NEVER "
                 "removing integral body parts, NEVER sharpening loose dabs into invented objects, and NEVER making "
                 "up, adding, or changing structure.",
-                "- Stage 6 (`linear_overstroke` or `impasto_accent`, Crisp Details, Thin Overlays & Final "
-                "Accents — Finished Painting): Add crisp defining micro-details, thin separate linear overlays "
-                "crossing zones (ONLY if genuinely present in this painting, such as winter twigs, railings, "
-                "lampposts, wires, window muntins, rigging), vibrant colour flashes, and topmost pinpoint impasto "
-                "highlights unifying all three areas. `reverse_peel_prompt` MUST ONLY subtract these crisp "
-                "defining details, thin linear overlays (if present), colour flashes, and topmost pinpoint accents "
-                "(NEVER erase soft hazy background tree canopy masses or whole windows/structures), "
-                "simplifying the tiny spots/strokes left behind into Stage 5's modeled brushwork while leaving all "
-                "3 areas' form modeling and structure 100% intact.",
+                "- Stage 6 (`linear_overstroke` or `impasto_accent`, Crisp Details, Thin-Brush Over-Strokes & Final "
+                "Accents — Finished Painting): Add anything painted LAST with a thin/fine brush directly OVER "
+                "already-painted blocks of background colour, clothing, figures, walls, water, or ground — e.g., "
+                "open see-through meshes/fishing nets/lattices draped over trousers/laps/ground, thin tubular chair "
+                "or wireframe lines, fine calligraphic dark or coloured contours, linear elements crossing planes "
+                "(masts, poles, twigs, railings, cords, window bars, roof-tile dashes), crisp micro-details, colour "
+                "flashes, and topmost pinpoint impasto highlights unifying all three areas. `reverse_peel_prompt` "
+                "MUST ONLY subtract those thin-brush over-strokes, open meshes/nets (reconstructing the continuous "
+                "trousers, hands, chairs, walls, or ground visible between every line — NEVER filling a net into a "
+                "solid opaque colour blob!), crisp defining details, and topmost pinpoint accents (NEVER delete solid "
+                "body masses, boat hulls, soft canopy washes, or whole windows/structures), simplifying the vacated "
+                "spots into Stage 5's modeled brushwork while leaving all 3 areas' form modeling and structure 100% intact.",
             ]
         )
     else:
@@ -1138,6 +1150,10 @@ def _retry_sleep(delay_s: float, cancel_event: threading.Event | None, stage_ind
         time.sleep(delay_s)
 
 
+_DAILY_QUOTA_LOCK = threading.Lock()
+_DAILY_QUOTA_COOLDOWN_UNTIL: dict[str, float] = {}
+
+
 def _post_gemini_with_fallback(
     *,
     phase: str,
@@ -1153,8 +1169,9 @@ def _post_gemini_with_fallback(
     require_image: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """
-    Call Gemini REST with 404 model fallback, 400 imageConfig fallback, bounded transient
-    retries (429/5xx/timeouts), strict wall-clock budget, and structured logging/metrics.
+    Call Gemini REST with 404 model fallback, daily-quota 429 cooldown failover, 400 imageConfig
+    fallback, bounded transient retries (429/5xx/timeouts), strict wall-clock budget, and structured
+    logging/metrics.
     """
     t_start = time.monotonic()
     total_attempts = 0
@@ -1163,6 +1180,21 @@ def _post_gemini_with_fallback(
 
     for model_idx, model_name in enumerate(candidates):
         _check_cancelled(cancel_event, stage_index)
+        if transport is None and model_idx + 1 < len(candidates):
+            with _DAILY_QUOTA_LOCK:
+                cooldown_until = _DAILY_QUOTA_COOLDOWN_UNTIL.get(model_name, 0.0)
+            if cooldown_until > time.monotonic():
+                _log.info(
+                    "gemini_model_cooldown_skip",
+                    extra={
+                        "phase": phase,
+                        "stage": stage_index,
+                        "model": model_name,
+                        "next_model": candidates[model_idx + 1],
+                        "cooldown_remaining_s": int(round(cooldown_until - time.monotonic())),
+                    },
+                )
+                continue
         include_img_cfg = True
         retried_without_img_cfg = False
         attempt = 0
@@ -1231,6 +1263,17 @@ def _post_gemini_with_fallback(
                         )
                     _retry_sleep(delay, cancel_event, stage_index)
                     continue
+                if model_idx + 1 < len(candidates) and (deadline_s - (time.monotonic() - t_start)) > 15.0:
+                    _log.warning(
+                        "gemini_model_timeout_fallback",
+                        extra={
+                            "phase": phase,
+                            "stage": stage_index,
+                            "model": model_name,
+                            "next_model": candidates[model_idx + 1],
+                        },
+                    )
+                    break
                 raise last_error from exc
             except httpx.RequestError as exc:
                 elapsed_s = time.perf_counter() - t_call
@@ -1270,6 +1313,17 @@ def _post_gemini_with_fallback(
                         )
                     _retry_sleep(delay, cancel_event, stage_index)
                     continue
+                if model_idx + 1 < len(candidates) and (deadline_s - (time.monotonic() - t_start)) > 15.0:
+                    _log.warning(
+                        "gemini_model_timeout_fallback",
+                        extra={
+                            "phase": phase,
+                            "stage": stage_index,
+                            "model": model_name,
+                            "next_model": candidates[model_idx + 1],
+                        },
+                    )
+                    break
                 raise last_error from exc
 
             elapsed_s = time.perf_counter() - t_call
@@ -1370,6 +1424,26 @@ def _post_gemini_with_fallback(
                     model=model_name,
                     stage_index=stage_index,
                 )
+                raw_err_lower = (res.text or "").lower()
+                is_daily_quota = status_code == 429 and any(
+                    tok in raw_err_lower for tok in ("per_day", "requests per day", "per_model_per_day")
+                )
+                if is_daily_quota:
+                    if transport is None:
+                        with _DAILY_QUOTA_LOCK:
+                            _DAILY_QUOTA_COOLDOWN_UNTIL[model_name] = time.monotonic() + 900.0
+                    if model_idx + 1 < len(candidates):
+                        _log.warning(
+                            "gemini_model_429_quota_fallback",
+                            extra={
+                                "phase": phase,
+                                "stage": stage_index,
+                                "model": model_name,
+                                "next_model": candidates[model_idx + 1],
+                                "detail": snippet,
+                            },
+                        )
+                        break
                 if attempt <= max_retries and (deadline_s - (time.monotonic() - t_start)) > 8.0:
                     delay = 0.0 if transport is not None else backoff_base[min(attempt - 1, len(backoff_base) - 1)] + random.uniform(0.0, 0.8)
                     if on_progress:
@@ -1386,6 +1460,18 @@ def _post_gemini_with_fallback(
                         )
                     _retry_sleep(delay, cancel_event, stage_index)
                     continue
+                if model_idx + 1 < len(candidates) and (deadline_s - (time.monotonic() - t_start)) > 12.0:
+                    _log.warning(
+                        "gemini_model_transient_fallback",
+                        extra={
+                            "phase": phase,
+                            "stage": stage_index,
+                            "model": model_name,
+                            "status": status_code,
+                            "next_model": candidates[model_idx + 1],
+                        },
+                    )
+                    break
                 raise last_error
 
             if status_code >= 400:
@@ -1550,12 +1636,175 @@ def _clean_str_list(raw: Any, *, max_items: int = 8, max_len: int = 240) -> list
         return []
     out: list[str] = []
     for item in raw:
-        s = str(item or "").strip()
+        if isinstance(item, dict):
+            desc = str(item.get("description") or item.get("label") or item.get("element") or "").strip()
+            under = str(item.get("underlying_surface") or item.get("background") or "").strip()
+            s = f"{desc} (over {under})" if (desc and under) else desc
+        else:
+            s = str(item or "").strip()
         if s:
             out.append(s[:max_len])
         if len(out) >= max_items:
             break
     return out
+
+
+def _sanitize_box_2d(raw_box: Any) -> list[int] | None:
+    """Validate and clamp a [ymin, xmin, ymax, xmax] box in 0..1000 normalized coordinates."""
+    if not isinstance(raw_box, (list, tuple)) or len(raw_box) < 4:
+        return None
+    try:
+        vals = [int(round(max(0.0, min(1000.0, float(v))))) for v in raw_box[:4]]
+    except (TypeError, ValueError):
+        return None
+    ymin, xmin, ymax, xmax = vals
+    if ymin > ymax:
+        ymin, ymax = ymax, ymin
+    if xmin > xmax:
+        xmin, xmax = xmax, xmin
+    if (ymax - ymin) < 25 or (xmax - xmin) < 25:
+        return None
+    return [ymin, xmin, ymax, xmax]
+
+
+def _normalize_thin_overlay_regions(
+    raw_regions: Any,
+    raw_legacy: Any,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Parse structured thin-brush over-stroke regions (with optional box_2d) plus legacy string list."""
+    regions: list[dict[str, Any]] = []
+    legacy_strings: list[str] = []
+
+    def _add_dict(item: dict[str, Any]) -> None:
+        desc = str(item.get("description") or item.get("label") or item.get("element") or "").strip()[:240]
+        if not desc:
+            return
+        underlying = str(item.get("underlying_surface") or item.get("background") or "").strip()[:200]
+        box = _sanitize_box_2d(item.get("box_2d"))
+        regions.append({"description": desc, "underlying_surface": underlying, "box_2d": box})
+        display = f"{desc} (painted over {underlying})" if underlying else desc
+        legacy_strings.append(display[:240])
+
+    if isinstance(raw_regions, list):
+        for entry in raw_regions:
+            if isinstance(entry, dict):
+                _add_dict(entry)
+            elif isinstance(entry, str) and entry.strip():
+                desc = entry.strip()[:240]
+                regions.append({"description": desc, "underlying_surface": "", "box_2d": None})
+                legacy_strings.append(desc)
+            if len(regions) >= 5:
+                break
+
+    if isinstance(raw_legacy, list):
+        seen_lower = {r["description"].lower() for r in regions} | {s.lower() for s in legacy_strings}
+        for entry in raw_legacy:
+            if len(regions) >= 5:
+                break
+            if isinstance(entry, dict):
+                desc = str(entry.get("description") or entry.get("label") or "").strip()
+                if desc and desc.lower() not in seen_lower:
+                    _add_dict(entry)
+                    seen_lower.add(desc.lower())
+                    seen_lower.add(legacy_strings[-1].lower())
+            elif isinstance(entry, str) and entry.strip():
+                desc = entry.strip()[:240]
+                if desc.lower() not in seen_lower:
+                    regions.append({"description": desc, "underlying_surface": "", "box_2d": None})
+                    legacy_strings.append(desc)
+                    seen_lower.add(desc.lower())
+
+    return regions[:5], legacy_strings[:5]
+
+
+def _box_iou(a: list[int], b: list[int]) -> float:
+    iy0 = max(a[0], b[0])
+    ix0 = max(a[1], b[1])
+    iy1 = min(a[2], b[2])
+    ix1 = min(a[3], b[3])
+    inter = max(0, iy1 - iy0) * max(0, ix1 - ix0)
+    if inter <= 0:
+        return 0.0
+    area_a = max(1, (a[2] - a[0]) * (a[3] - a[1]))
+    area_b = max(1, (b[2] - b[0]) * (b[3] - b[1]))
+    return float(inter) / float(area_a + area_b - inter)
+
+
+def extract_thin_overlay_crops(
+    source_rgb: np.ndarray,
+    strategy_brief: dict[str, Any] | None,
+    *,
+    max_crops: int = 2,
+) -> list[dict[str, Any]]:
+    """
+    Extract zoomed JPEG detail crops for Phase 0 localized thin-brush over-stroke bounding boxes
+    (skipping near-full-canvas boxes) so the S6 -> S5 peel can clearly inspect fine nets, meshes,
+    contours, and thin lines.
+    """
+    if not isinstance(strategy_brief, dict) or not strategy_brief or max_crops <= 0:
+        return []
+    norm = normalize_strategy_brief(strategy_brief)
+    h, w = source_rgb.shape[:2]
+    if h < 16 or w < 16:
+        return []
+
+    kept_boxes: list[list[int]] = []
+    crops: list[dict[str, Any]] = []
+    for region in norm.get("thin_overlay_regions") or []:
+        if len(crops) >= max_crops:
+            break
+        box = _sanitize_box_2d(region.get("box_2d"))
+        if box is None:
+            continue
+        ymin, xmin, ymax, xmax = box
+        area_frac = ((ymax - ymin) * (xmax - xmin)) / 1_000_000.0
+        if area_frac > 0.48:
+            continue
+        # Add 6% contextual margin (min 25 normalized units) on all 4 sides
+        margin_y = max(25, int(round((ymax - ymin) * 0.06)))
+        margin_x = max(25, int(round((xmax - xmin) * 0.06)))
+        exp_box = [
+            max(0, ymin - margin_y),
+            max(0, xmin - margin_x),
+            min(1000, ymax + margin_y),
+            min(1000, xmax + margin_x),
+        ]
+        if any(_box_iou(exp_box, prev) > 0.45 for prev in kept_boxes):
+            continue
+        y0 = max(0, min(h - 1, int(round(exp_box[0] * h / 1000.0))))
+        x0 = max(0, min(w - 1, int(round(exp_box[1] * w / 1000.0))))
+        y1 = max(y0 + 1, min(h, int(round(exp_box[2] * h / 1000.0))))
+        x1 = max(x0 + 1, min(w, int(round(exp_box[3] * w / 1000.0))))
+        if (y1 - y0) < 12 or (x1 - x0) < 12:
+            continue
+
+        crop = source_rgb[y0:y1, x0:x1]
+        longest = max(crop.shape[:2])
+        if longest < 320:
+            scale = 384.0 / float(longest)
+            crop = cv2.resize(
+                crop,
+                (max(16, int(round(crop.shape[1] * scale))), max(16, int(round(crop.shape[0] * scale)))),
+                interpolation=cv2.INTER_CUBIC,
+            )
+        elif longest > 640:
+            scale = 640.0 / float(longest)
+            crop = cv2.resize(
+                crop,
+                (max(16, int(round(crop.shape[1] * scale))), max(16, int(round(crop.shape[0] * scale)))),
+                interpolation=cv2.INTER_AREA,
+            )
+        jpg = _encode_rgb_to_jpeg_bytes(crop, quality=90)
+        kept_boxes.append(exp_box)
+        crops.append(
+            {
+                "description": str(region.get("description") or "").strip(),
+                "underlying_surface": str(region.get("underlying_surface") or "").strip(),
+                "box_2d": exp_box,
+                "b64_jpeg": base64.b64encode(jpg).decode("ascii"),
+            }
+        )
+    return crops
 
 
 def _default_spatial_scheme_for_genre(genre: str) -> str:
@@ -1864,16 +2113,16 @@ def build_stage2_foundational_peel_prompt(
     norm = normalize_strategy_brief(strategy_brief or {})
     bullets: list[str] = [
         "Across the entire canvas uniformly in one coherent pass, strip away surface brushwork texture, "
-        "fine internal subdivisions, small decorative strokes, and top-layer dabs to leave soft-edged, "
-        "loose, thinned-oil foundational underpainting washes establishing only the main tonal masses and "
-        "continuous background planes at their exact pixel locations and true local hues/values."
+        "fine internal subdivisions, small decorative strokes, secondary cutouts, and top-layer dabs/over-strokes "
+        "to leave soft-edged, loose, thinned-oil foundational underpainting washes establishing only the main tonal "
+        "masses and continuous background planes at their exact pixel locations and true local hues/values."
     ]
     if norm["perforated_or_dabbed_overlays"]:
         joined = "; ".join(_strip_zone_numbers(x) for x in norm["perforated_or_dabbed_overlays"])
         bullets.append(
             f"Subtract these perforated/dabbed top-layer overlays completely and extend the continuous "
-            f"underlying sky, water, wall, or ground wash cleanly beneath them (NEVER merge sparse dabs into "
-            f"solid dark or green opaque cutout blobs): {joined}."
+            f"underlying sky, water, wall, clothing, or ground wash cleanly beneath them (NEVER merge sparse dabs "
+            f"or see-through nets/meshes/lattices into solid opaque cutout blobs or tarps!): {joined}."
         )
     s2_rule = norm["stage_strategy_rules"].get("stage_2_blockin") or ""
     if s2_rule:
@@ -1899,20 +2148,38 @@ def build_stage2_foundational_peel_prompt(
 
     if norm["genre"] in ("portrait", "figure"):
         bullets.append(
-            "For the head, face, and hand: keep their exact silhouettes and placement intact, softened into "
-            "broad featureless light-and-shadow oil washes — soft shadow planes over the eye sockets with NO "
-            "sharp open eyes, pupils, eyelashes, brows, wrinkles, or lip creases, and NO invented stubble."
+            "For any head, face, and hand: keep their exact silhouettes and placement intact, softened into "
+            "broad featureless Session 1 light-and-shadow oil washes — paint soft warm-brown shadow smudges over "
+            "the eye sockets, brow ridge, under-nose, and mouth crease with ZERO visible whites of the eyes, irises, "
+            "pupils, eyelashes, brows, skin pores, wrinkles, or lip creases, and NO invented stubble."
         )
     bullets.append(
-        "When subtracting grass blades, foliage dabs, blossoms, or lilies, replace them ONLY with the continuous "
-        "painted pigment wash right underneath them (soft green/ochre grass wash on painted land/banks, soft blue/pink "
-        "wash on water, continuous sky colour wash in sky) — NEVER replace a painted grass bank or land mass with "
-        "raw/bare toned canvas!"
+        "TRUE SUBTRACTIVE SIMPLIFICATION — NEVER CAMERA/OUT-OF-FOCUS BLUR: NEVER merely blur, defocus, or smudge "
+        "the painting while leaving every leaf dab, window, shutter, boat, mesh line, or small prop sitting in place! "
+        "An early oil underpainting is simpler because it has FEWER painted elements, NOT blurry copies of all final "
+        "details: completely SUBTRACT perforated tree-canopy leaf/blossom dabs over sky and walls, secondary "
+        "architectural cutouts (small windows, shutters, doorway details, chimney pots, roof-tile dashes, wall ivy), "
+        "open see-through fishing nets/meshes/lattices (NEVER fill an open net into a solid red/dark opaque sheet!), "
+        "small boats/props, clothing accessories/hat bands/folds, and thin over-strokes — sweeping unbroken oil washes "
+        "with visible bristle brushwork across the sky, walls, water, and ground while keeping solid primary figures "
+        "and major trunks as simple undivided local-colour washes."
+    )
+    bullets.append(
+        "When subtracting grass blades, foliage dabs, blossoms, lilies, or open meshes, replace them ONLY with the "
+        "continuous painted pigment wash right underneath them (soft green/ochre grass wash on painted land/banks, "
+        "soft blue/pink wash on water, continuous sky colour wash in sky, continuous wall/trouser/ground wash under "
+        "nets) — NEVER replace a painted grass bank or land mass with raw/bare toned canvas!"
+    )
+    bullets.append(
+        "KEEP PRIMARY SOLID SUBJECTS IN STAGE 2: Keep every primary boat hull, canoe, seated or standing figure, "
+        "animal, chair mass, solid head/hair mass, tree trunk, and main building facade intact as a soft, simple "
+        "local-colour wash at exact pixel coordinates — NEVER erase a boat/canoe hull out from under its paddlers "
+        "or erase a seated person or head of hair!"
     )
     bullets.append(
         "Paint with bold, loose, squinting-eye early lay-in strokes (#12 flat brush, roughly 25-30% finished): "
-        "visibly simplify EVERY area of the canvas so this layer reads unmistakably as an early oil underpainting "
-        "rather than a near-finished painting."
+        "visibly simplify EVERY area of the canvas with real oil bristle brushwork so this layer reads unmistakably "
+        "as an early oil underpainting rather than a blurred or near-finished painting."
     )
     bullets.append(
         "Do NOT paint any numbers, digits, labels, text, borders, or newly invented objects/buildings/figures."
@@ -1944,16 +2211,13 @@ def _deterministic_stage5_accent_peel_oklab(rgb: np.ndarray) -> np.ndarray:
 
 
 def _deterministic_stage2_oil_wash_oklab(rgb: np.ndarray) -> np.ndarray:
-    """Coherent early oil-wash simplification preserving major boundaries & true OKLab hues/values."""
-    h, w = rgb.shape[:2]
-    kern = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    """Edge-preserving oil-wash simplification fallback (zero Gaussian defocus blur)."""
+    kern = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
     cleaned = cv2.morphologyEx(rgb, cv2.MORPH_OPEN, kern)
     cleaned = cv2.morphologyEx(cleaned, cv2.MORPH_CLOSE, kern)
     wash = cleaned
-    for _ in range(3):
-        wash = cv2.bilateralFilter(wash, d=9, sigmaColor=52, sigmaSpace=52)
-    sigma = max(1.6, min(h, w) * 0.003)
-    wash = cv2.GaussianBlur(wash, (0, 0), sigmaX=sigma, sigmaY=sigma)
+    for _ in range(4):
+        wash = cv2.bilateralFilter(wash, d=9, sigmaColor=58, sigmaSpace=58)
     return wash.astype(np.uint8)
 
 
@@ -1962,9 +2226,10 @@ def preserve_coherent_chromatic_masses_oklab(
     source_stage_rgb: np.ndarray,
 ) -> np.ndarray:
     """
-    Restore hue/chroma ONLY on coherent high-chroma kept masses (e.g. red chairs, yellow jackets,
-    orange canoes, blue shirts) that drifted to muddy olive/grey during Stage 2 wash simplification,
-    leaving lightness washed and leaving tiny removed dabs untouched.
+    Restore hue/chroma ONLY on thick, solid, coherent high-chroma kept masses (e.g. red chairs,
+    yellow jackets, orange canoes, blue shirts) that drifted to muddy olive/grey during Stage 2
+    wash simplification, leaving lightness washed and NEVER restoring thin lines, open fishing-net
+    lattices, roof-tile dashes, or scattered small dabs.
     """
     h, w = source_stage_rgb.shape[:2]
     if peeled_rgb.shape[:2] != (h, w):
@@ -1982,8 +2247,16 @@ def preserve_coherent_chromatic_masses_oklab(
     dot = src_s[..., 1] * peel_s[..., 1] + src_s[..., 2] * peel_s[..., 2]
     cos_h = dot / np.maximum(c_src * c_peel, 1e-6)
 
+    # Morphological opening strips thin 1-4px lines, criss-cross net lattices, dashes, and tiny leaf dabs
+    solid_chroma = (c_src_px >= 0.072).astype(np.uint8)
+    k = max(7, int(round(min(h, w) * 0.014)) | 1)
+    open_kern = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
+    solid_core_u8 = cv2.morphologyEx(solid_chroma, cv2.MORPH_OPEN, open_kern)
+    solid_core = solid_core_u8 > 0
+
     candidate = (
-        (c_src >= 0.078)
+        solid_core
+        & (c_src >= 0.078)
         & (c_src_px >= 0.072)
         & (np.abs(peel_lab[..., 0] - src_lab[..., 0]) <= 0.12)
         & ((c_peel < 0.48 * c_src) | (cos_h < 0.78))
@@ -2004,7 +2277,8 @@ def preserve_coherent_chromatic_masses_oklab(
 
     src_bilat_lab = srgb_to_oklab(cv2.bilateralFilter(source_stage_rgb, d=7, sigmaColor=42, sigmaSpace=42))
     mask = np.clip(cv2.GaussianBlur(mask, (0, 0), sigmaX=3.0, sigmaY=3.0), 0.0, 1.0)
-    mask = mask * (c_src_px >= 0.055).astype(np.float32)
+    solid_edge = cv2.dilate(solid_core_u8, np.ones((3, 3), dtype=np.uint8)).astype(np.float32)
+    mask = mask * solid_edge * (c_src_px >= 0.055).astype(np.float32)
     alpha = (0.78 * mask)[..., None]
     out_lab = peel_lab.copy()
     out_lab[..., 1:3] = (1.0 - alpha) * peel_lab[..., 1:3] + alpha * src_bilat_lab[..., 1:3]
@@ -2040,6 +2314,32 @@ def _measure_stage2_drift(
     return coarse_de, sky_occ
 
 
+def should_accept_stage2_peel(
+    align_meta: dict[str, Any],
+    coarse_de: float,
+    sky_occ: float,
+    *,
+    has_overlays: bool,
+) -> tuple[bool, bool]:
+    """
+    Evaluate a Stage 2 peel draw without punishing legitimate large-canopy/overlay subtraction.
+    Returns (accept_without_retry, accept_over_fallback).
+    """
+    max_de = 0.26 if has_overlays else 0.175
+    accept_without_retry = (
+        _is_in_place_aligned(align_meta, 0.16)
+        and coarse_de <= max_de
+        and sky_occ <= 11.5
+    )
+    accept_over_fallback = (
+        bool(align_meta.get("applied"))
+        and float(align_meta.get("cc", 0.0)) >= 0.12
+        and coarse_de <= 0.34
+        and sky_occ <= 16.5
+    )
+    return accept_without_retry, accept_over_fallback
+
+
 def normalize_strategy_brief(raw: dict[str, Any]) -> dict[str, Any]:
     """Normalize and sanitize a Phase 0 visual strategy brief JSON payload."""
     if not isinstance(raw, dict):
@@ -2067,6 +2367,17 @@ def normalize_strategy_brief(raw: dict[str, Any]) -> dict[str, Any]:
         "stage_5_details": str(raw_rules.get("stage_5_details") or raw_rules.get("stage_5_area_3") or "").strip()[:500],
         "stage_6_accents": str(raw_rules.get("stage_6_accents") or "").strip()[:500],
     }
+    thin_regions, thin_strings = _normalize_thin_overlay_regions(
+        raw.get("thin_brush_overlays") if "thin_brush_overlays" in raw else raw.get("thin_overlay_regions"),
+        raw.get("true_thin_overlays"),
+    )
+    # Guard portrait/figure anatomy: never treat scalp hair/wisps/brows/lashes/stubble as overlays to erase
+    if genre in ("portrait", "figure"):
+        hair_re = re.compile(r"\b(?:hair|eyebrows?|eyelash(?:es)?|beard|mustaches?|moustache|stubble|whiskers?)\b", flags=re.IGNORECASE)
+        filtered_regions = [r for r in thin_regions if not hair_re.search(str(r.get("description") or ""))]
+        filtered_strings = [s for s in thin_strings if not hair_re.search(s)]
+        thin_regions = filtered_regions
+        thin_strings = filtered_strings
     return {
         "genre": genre,
         "spatial_scheme": spatial_scheme,
@@ -2076,7 +2387,8 @@ def normalize_strategy_brief(raw: dict[str, Any]) -> dict[str, Any]:
         "painting_style": str(raw.get("painting_style") or "").strip()[:300],
         "integral_elements_keep_intact": _clean_str_list(raw.get("integral_elements_keep_intact")),
         "perforated_or_dabbed_overlays": _clean_str_list(raw.get("perforated_or_dabbed_overlays")),
-        "true_thin_overlays": _clean_str_list(raw.get("true_thin_overlays")),
+        "thin_overlay_regions": thin_regions,
+        "true_thin_overlays": thin_strings,
         "bare_ground_strategy": str(raw.get("bare_ground_strategy") or "").strip()[:350],
         "stage_strategy_rules": stage_rules,
         "peel_do_not_invent": _clean_str_list(raw.get("peel_do_not_invent")),
@@ -2105,7 +2417,7 @@ def _format_brief_for_planner(brief: dict[str, Any] | None) -> str:
     overlay_lines = (
         "\n".join(f"  - {x}" for x in norm["true_thin_overlays"])
         if norm["true_thin_overlays"]
-        else "  - NONE (this painting has NO separate thin linear overlays to delete — use Stage 6 strictly for crisp defining surface details and highlights, NEVER amputate hands/limbs/props)."
+        else "  - NONE (this painting has NO separate thin-brush over-strokes over colour blocks to delete — use Stage 6 strictly for crisp defining surface details and highlights, NEVER delete solid hands/limbs/masses)."
     )
     forbid_lines = "\n".join(f"  - {x}" for x in norm["peel_do_not_invent"]) or "  - Never invent new features or texture."
     sr = norm["stage_strategy_rules"]
@@ -2116,7 +2428,7 @@ def _format_brief_for_planner(brief: dict[str, Any] | None) -> str:
             (f"Stage 3 (Area 1 — {a1['label']})", sr["stage_3_planes"]),
             (f"Stage 4 (Area 2 — {a2['label']})", sr["stage_4_modeling"]),
             (f"Stage 5 (Area 3 — {a3['label']})", sr["stage_5_details"]),
-            ("Stage 6 (Crisp Details, Thin Overlays & Final Accents)", sr["stage_6_accents"]),
+            ("Stage 6 (Crisp Details, Thin-Brush Over-Strokes & Final Accents)", sr["stage_6_accents"]),
         )
         if v
     )
@@ -2124,14 +2436,15 @@ def _format_brief_for_planner(brief: dict[str, Any] | None) -> str:
         "PRE-ANALYSED VISUAL STRATEGY BRIEF FOR THIS EXACT PAINTING (OBEY STRICTLY):\n"
         "- NON-NEGOTIABLE SUBTRACTIVE & OVERPAINTING PHYSICS LAW: At every stage going backwards (6 -> 5 -> 4 -> "
         "3 -> 2), ONLY subtract elements/strokes/details and simplify the space left behind by any removed object "
-        "into the continuous underlying wash. Broken, airy, or sparse dabs painted over visible continuous sky, water, "
-        "or wall (foliage/blossom dabs, lily-pad dabs, small distant props/boats) were painted LAST and MUST be "
-        "subtracted to reveal the continuous background wash—NEVER merged into a solid opaque cutout block! Solid "
-        "core masses soften internally into softer-edged, loose oil underpainting washes at exact true local hues "
-        "and values. NEVER make up stuff, add stuff, sharpen vague dabs into invented objects, or move/resize/change "
-        "the structure in any way that means a wrong thing will be drawn or painted that requires fixing in later "
-        "layers! NEVER make unnecessary colour changes—keep exact true local hues, values, and colour temperatures "
-        "in every area and keep non-active areas 100% colour-identical!\n"
+        "into the continuous underlying wash. Broken, airy, or sparse dabs AND open see-through meshes/nets/lattices "
+        "painted over visible continuous sky, water, wall, clothing, or ground (foliage/blossom dabs, lily-pad dabs, "
+        "fishing nets, wireframes, thin contours, small distant props/boats) were painted LAST and MUST be "
+        "subtracted to reveal the continuous underlying wash—NEVER merged or filled into a solid opaque cutout blob "
+        "or tarp! Solid core masses soften internally into softer-edged, loose oil underpainting washes at exact "
+        "true local hues and values (NEVER camera-blurred copies of final details!). NEVER make up stuff, add stuff, "
+        "sharpen vague dabs into invented objects, or move/resize/change the structure in any way that means a wrong "
+        "thing will be drawn or painted that requires fixing in later layers! NEVER make unnecessary colour changes—keep "
+        "exact true local hues, values, and colour temperatures in every area and keep non-active areas 100% colour-identical!\n"
         f"- Detected Genre: {norm['genre']}\n"
         f"- Spatial Build-Up Scheme ({scheme}): {scheme_lbl}{rationale_part}\n"
         f"- SPATIAL AREAS FOR STAGES 3, 4, 5 (PARTITION 100% OF CANVAS):\n{area_lines}\n"
@@ -2139,8 +2452,8 @@ def _format_brief_for_planner(brief: dict[str, Any] | None) -> str:
         f"- Painting Style: {norm['painting_style']}\n"
         f"- Bare Ground Strategy: {norm['bare_ground_strategy']}\n"
         f"- INTEGRAL ELEMENTS THAT MUST STAY INTACT ACROSS STAGES 2..6:\n{keep_lines}\n"
-        f"- PERFORATED / DABBED OVERLAYS (SUBTRACT TO EXPOSE CONTINUOUS WASH, NEVER SOLIDIFY INTO A BLOB):\n{perforated_lines}\n"
-        f"- TRUE THIN SEPARATE OVERLAYS (ONLY remove these on Stage 6 if listed):\n{overlay_lines}\n"
+        f"- PERFORATED / DABBED / MESH OVERLAYS (SUBTRACT TO EXPOSE CONTINUOUS WASH, NEVER SOLIDIFY INTO A BLOB):\n{perforated_lines}\n"
+        f"- THIN-BRUSH OVER-STROKES PAINTED LAST OVER COLOUR BLOCKS (ONLY remove these on Stage 6 if listed):\n{overlay_lines}\n"
         f"- ANTI-HALLUCINATION GUARDRAILS (NEVER VIOLATE):\n{forbid_lines}\n"
         + (f"- TAILORED STAGE-BY-STAGE STRATEGY:\n{rule_lines}\n\n" if rule_lines else "\n")
     )
@@ -2179,14 +2492,25 @@ def _format_brief_for_peel(
         lines.append(f"- Brushwork & Style: {norm['painting_style']}")
     if norm["integral_elements_keep_intact"]:
         if target_stage_index == 2:
+            cleaned_keeps: list[str] = []
+            for raw_k in norm["integral_elements_keep_intact"]:
+                if re.search(r"^(?:clean-shaven|facial expression|gaze|likeness)\b", raw_k.strip(), flags=re.IGNORECASE):
+                    continue
+                trimmed_k = re.sub(
+                    r"\b(?:facial likeness|likeness|expression|gaze|smiling|smile|clean-shaven(?: state)?|facial features)\b",
+                    "outer head contour",
+                    raw_k,
+                    flags=re.IGNORECASE,
+                )
+                cleaned_keeps.append(re.sub(r"\s{2,}", " ", trimmed_k).strip())
             lines.append(
-                "- COARSE OUTER SILHOUETTES & PLACEMENT ONLY (keep exact positions; ignore any phrase below "
-                "asking to preserve fine expression, likeness detail, texture, or sharp interior features — "
-                "smooth ALL interiors into broad, quiet, blurry-edged early oil washes!):"
+                "- COARSE OUTER SILHOUETTES & PLACEMENT ONLY (keep exact positions; smooth ALL interiors into "
+                "broad, quiet, featureless early oil light-and-shadow washes):"
             )
+            lines.extend(f"  * {x}" for x in (cleaned_keeps or norm["integral_elements_keep_intact"]))
         else:
             lines.append("- MUST KEEP INTACT (NEVER erase, amputate, or alter):")
-        lines.extend(f"  * {x}" for x in norm["integral_elements_keep_intact"])
+            lines.extend(f"  * {x}" for x in norm["integral_elements_keep_intact"])
     if norm["perforated_or_dabbed_overlays"] and target_stage_index != 5:
         lines.append(
             "- PERFORATED / DABBED OVERLAYS (SUBTRACT THESE DABS & EXTEND THE CONTINUOUS UNDERLYING "
@@ -2270,14 +2594,18 @@ def _format_brief_for_peel(
     )
     if is_overlay_step:
         if norm["true_thin_overlays"]:
-            lines.append("- TRUE THIN OVERLAYS TO REMOVE ON THIS STEP (reconstruct continuous background behind them):")
+            lines.append(
+                "- THIN-BRUSH OVER-STROKES TO REMOVE ON THIS STEP (reconstruct continuous colour blocks visible "
+                "between/behind them; keep solid body parts/clothes/chairs/hulls intact; NEVER solidify an open net/mesh "
+                "into an opaque blob):"
+            )
             lines.extend(f"  * {x}" for x in norm["true_thin_overlays"])
         else:
             lines.append(
-                "- NO SEPARATE OVERLAPPING OBJECTS TO DELETE: This painting has NO thin foreground overlays to erase. "
-                "Do NOT remove any hand, limb, facial part, or core structural mass — ONLY subtract crisp fine "
-                "surface details/strokes and highlights explicitly named in SURGICAL LAYER REMOVAL INSTRUCTION "
-                "and simplify their vacated spots into the underlying modeled oil brushwork."
+                "- NO SEPARATE THIN-BRUSH OVER-STROKES TO DELETE: Do NOT remove any hand, limb, facial part, or core "
+                "structural mass — ONLY subtract crisp fine surface details/strokes and highlights explicitly named "
+                "in SURGICAL LAYER REMOVAL INSTRUCTION and simplify their vacated spots into the underlying modeled "
+                "oil brushwork."
             )
     if norm["bare_ground_strategy"] and (target_stage_index is None or target_stage_index <= 4):
         lines.append(f"- Bare Ground Rule: {norm['bare_ground_strategy']}")
@@ -2307,7 +2635,7 @@ def analyze_painting_brief_vlm(
         )
 
     t0 = time.monotonic()
-    jpeg_bytes = _encode_rgb_to_jpeg_bytes(artwork_rgb, quality=85, max_dim=1024)
+    jpeg_bytes = _encode_rgb_to_jpeg_bytes(artwork_rgb, quality=82, max_dim=896)
     b64_img = base64.b64encode(jpeg_bytes).decode("ascii")
 
     prompt = (
@@ -2364,11 +2692,13 @@ def analyze_painting_brief_vlm(
         "resting on the face; ensure all 3 zones together cover the whole canvas with each covering at least ~15%). "
         "CRITICAL FOR `polygons`: Do NOT draw lazy full-width horizontal strips `[0..1000]` if tall foreground/midground "
         "buildings, trees, or figures on the left/right/center extend into the upper canvas! Trace around tall closer "
-        "facades and tree trunks so each whole building facade or tree stays in ONE spatial zone instead of slicing "
-        "its upper windows or branches into Background. POLYGON-ELEMENT CONSISTENCY: Every object named in an area's "
-        "`zone_elements` MUST lie inside that area's `polygons`! Never list a foreground tree canopy in Area 3 while "
-        "leaving the upper canvas inside Area 1's polygon—either extend Area 3's polygon upward around that tree "
-        "canopy, or assign the upper canopy dabs to the area whose polygon covers that region.\n"
+        "facades and solid tree trunks so each whole building facade or tree trunk stays in ONE spatial zone instead of "
+        "slicing its upper windows, crown, or trunk in half (NEVER cut a square notch across a palm crown or tree trunk!). "
+        "HOWEVER, when an airy/perforated canopy of sparse leaf dabs sits OVER open continuous sky, keep the open sky "
+        "quadrant inside `Background` (Area 1) rather than assigning the entire upper quadrant to `Foreground` — only "
+        "extend a `Foreground` polygon upward around a solid trunk or dense opaque mass, so continuous sky stays unified "
+        "in Area 1. POLYGON-ELEMENT CONSISTENCY: Every object named in an area's `zone_elements` MUST lie inside that "
+        "area's `polygons`! Never list an upper-right canopy in Area 3 while leaving open sky cut across two zones.\n"
         "5. `subject_summary`: 1-2 factual sentences naming what is actually depicted (for a portrait/figure: "
         "explicitly note pose, hand placement, expression, and whether the face is clean-shaven or bearded).\n"
         "6. `painting_style`: Brief description of the brushwork and oil technique observed.\n"
@@ -2377,31 +2707,52 @@ def analyze_painting_brief_vlm(
         "expression, hands resting on cheek/lap, arms, clothing silhouette, major background masses; for "
         "landscapes/waterscapes/streetscapes/still-lifes: exact horizon line, riverbanks/water channels/walls, "
         "primary foundational structural boundaries, and outer canvas/easel border if photographed on an easel).\n"
-        "8. `perforated_or_dabbed_overlays`: List ANY broken, sparse, airy, or dabbed top-layer elements painted "
-        "OVER a visible continuous background wash — e.g., sparse/airy tree foliage & leaf/blossom dabs over blue "
-        "sky or a wall; floating lily-pad dabs, water ripples/reflections, buoys, or small distant boat smudges over "
-        "continuous water; scattered grass blades, wildflowers, or small café/tabletop props over ground or wall. "
-        "Explain briefly what continuous wash lies underneath each (e.g., 'Sparse green leaf & orange blossom dabs "
-        "in tree canopy over continuous bright blue sky'). CRITICAL: NEVER list a person's hand, fingers, arm, head, "
-        "collar, or solid primary subject/torso here! Return `[]` if none are present (e.g., a tight indoor portrait). "
-        "NEVER list people/figures, faces, hands, animals, furniture/chairs, or primary boats here!\n"
-        "9. `true_thin_overlays`: ONLY list genuinely separate thin linear foreground elements painted ON TOP "
-        "of a continuous background plane (e.g., bare winter twigs/branches crossing sky/walls, wrought-iron "
-        "railings, lampposts, overhead wires, window muntins, boat rigging). CRITICAL: For portraits, figures, "
-        "interiors, or still lifes without thin linear overlays crossing a background, return an EMPTY array "
-        "`[]`! NEVER list a person's hand, fingers, arm, head, collar, soft hazy background tree canopies, or main "
-        "furniture as an overlay.\n"
+        "8. `perforated_or_dabbed_overlays`: List ANY broken, sparse, airy, open-mesh, or dabbed top-layer elements "
+        "painted OVER a visible continuous background wash — e.g., sparse/airy tree foliage & leaf/blossom dabs over "
+        "blue sky or walls; open see-through fishing nets, meshes, lattices, or grids draped over clothing/figures/ground; "
+        "floating lily-pad dabs, water ripples/reflections, buoys, or small distant boat smudges over continuous water; "
+        "scattered grass blades, wildflowers, or small café/tabletop props over ground or wall. Explain briefly what "
+        "continuous wash lies underneath each (e.g., 'Sparse green leaf & orange blossom dabs in tree canopy over "
+        "continuous bright blue sky and coral walls'). CRITICAL: NEVER list a solid person/figure, face, hand, arm, "
+        "head, collar, animal, chair seat, or primary boat hull itself here! Return `[]` if none are present.\n"
+        "9. `thin_brush_overlays`: Use this PHYSICAL THIN-BRUSH OVER-STROKE RULE (do NOT limit yourself to a fixed "
+        "noun checklist!): identify ANY elements or marks that physically HAD to be painted LAST with a thin/fine "
+        "brush (rigger, liner, small round) directly OVER the top of already-painted blocks of background colour, "
+        "figures, clothing, walls, water, or ground, including:\n"
+        "   - Open see-through meshes, fishing nets, lattices, grids, or thin wire/tubular chair-frame lines draped or "
+        "crossing over figures, trousers, laps, walls, or ground (where the underlying colour blocks show right through "
+        "the gaps between the thin lines — e.g., a fine red fishing net mended across seated men's laps and ground).\n"
+        "   - Fine calligraphic dark or coloured contour/outline strokes painted on top of broader colour blocks "
+        "(common in Fauvist, post-impressionist, and modernist paintings).\n"
+        "   - Thin linear strokes crossing colour planes (masts, rigging, poles, bare twigs, railings, cords, stems, "
+        "window bars, crisp roof-tile/pattern dashes) and sharp final linear accents.\n"
+        "   - Cross-zone airy/perforated foreground tree-canopy leaf & blossom dabs OR bare winter branch networks "
+        "that spread across visible continuous sky or building facades (distinct from solid distant horizon forests "
+        "or riverbank tree masses that stay within their own zone!). Putting overarching airy canopy dabs and bare "
+        "branch networks here ensures `S2..S5` paint continuous sky (`Area 1`), building facades (`Area 2`), and the "
+        "solid bare foreground tree trunk (`Area 3`) cleanly FIRST — NEVER leaving sharp foreground leaves floating "
+        "over unmodeled buildings in `S3`!\n"
+        "   ANATOMICAL PRECISION RULE: When a fine net, mesh, cord, chair-frame line, or contour crosses OVER a "
+        "person's hands, lap, or clothing, DO include the thin net/line/mesh here so ONLY the thin lines are subtracted "
+        "in Stage 6 while reconstructing and keeping 100% of the person's hands, arms, head, trousers, and solid body "
+        "masses intact underneath! NEVER list a solid body mass (hand, arm, head, torso) itself for deletion. Return "
+        "`[]` only if there are genuinely no thin-brush over-strokes painted over colour blocks (e.g., a soft tonal "
+        "portrait without linear over-strokes). Provide each item as an object with `description`, "
+        "`underlying_surface` (the continuous colour blocks visible behind/between the thin strokes), and `box_2d` "
+        "(`[ymin, xmin, ymax, xmax]` integer normalized coordinates in `0..1000`, tight around that thin-brush region; "
+        "at most 5 regions).\n"
         "10. `bare_ground_strategy`: Note whether bare toned canvas/linen shows through and where to keep it open.\n"
         "11. `stage_strategy_rules`: Write one crisp, painting-specific **in-place subtractive boundary** for "
         "each of `stage_2_blockin`, `stage_3_planes`, `stage_4_modeling`, `stage_5_details`, `stage_6_accents`:\n"
         "    - `stage_2_blockin`: Foundational soft-edged, loose painterly oil underpainting washes establishing "
-        "continuous background/ground planes and solid core masses across all 3 areas (pixel-locked to final "
-        "geometry, holding the exact true average local hue, value, and temperature of each painted zone with "
-        "perforated/dabbed overlays subtracted to expose the continuous sky/water/wall behind them—NEVER flat "
-        "cutouts or solid opaque blobs replacing airy foliage; NEVER subtract people/figures, faces, hands, animals, "
-        "furniture/chairs, or primary boats in `stage_2_blockin` — keep figures, chairs, and main solid subjects "
-        "blocked in as soft, featureless local-colour washes preserving their true local hue, e.g., red chairs stay "
-        "soft red wash; NEVER ask for shifted/muted underpainting colours or describe it as a re-composed abstract scene).\n"
+        "continuous background/ground planes and solid core masses across all 3 areas (pixel-locked to final geometry, "
+        "holding exact true average local hue, value, and temperature). TRUE SUBTRACTIVE SIMPLIFICATION — NEVER "
+        "CAMERA/OUT-OF-FOCUS BLUR: explicitly instruct subtracting perforated tree-canopy leaf/blossom dabs over sky "
+        "and walls, secondary architectural cutouts (small windows, shutters, doorway details, chimney pots, roof-tile "
+        "dashes, wall ivy), open see-through nets/meshes/lattices (NEVER solidify into a solid opaque tarp or blob!), "
+        "small boats/props, clothing details/hat bands/folds, and thin over-strokes, sweeping unbroken oil washes with "
+        "visible bristle brushwork across sky, walls, water, and ground while keeping solid primary figures, chairs, "
+        "animals, boats, and major trunks as simple undivided local-colour washes (e.g., red chairs stay soft red wash).\n"
         "    - `stage_3_planes`: Subtract perforated/dabbed overlays and surface brushwork in ONLY Area 1, softening "
         "solid forms into Stage 2's soft-edged, loose painterly oil underpainting washes (preserving Area 1's exact "
         "true average local hue, value, and temperature) while Areas 2 & 3 stay 100% colour-identical in soft "
@@ -2444,7 +2795,9 @@ def analyze_painting_brief_vlm(
         '  "painting_style": "...",\n'
         '  "integral_elements_keep_intact": ["..."],\n'
         '  "perforated_or_dabbed_overlays": [],\n'
-        '  "true_thin_overlays": [],\n'
+        '  "thin_brush_overlays": [\n'
+        '    { "description": "...", "underlying_surface": "...", "box_2d": [420, 380, 960, 860] }\n'
+        '  ],\n'
         '  "bare_ground_strategy": "...",\n'
         '  "stage_strategy_rules": {\n'
         '    "stage_2_blockin": "...",\n'
@@ -2460,7 +2813,7 @@ def analyze_painting_brief_vlm(
     headers = {"x-goog-api-key": api_key.strip(), "Content-Type": "application/json"}
     candidates = _dedupe_models(
         planner_model,
-        ("gemini-3.1-pro-preview", "gemini-3.8-flash", "gemini-pro-latest", "gemini-flash-latest"),
+        ("gemini-3.1-pro-preview", "gemini-3-flash-preview", "gemini-3.8-flash", "gemini-flash-latest"),
     )
 
     def _build_body(_include_img_cfg: bool) -> dict[str, Any]:
@@ -2488,7 +2841,7 @@ def analyze_painting_brief_vlm(
         transport=transport,
         cancel_event=cancel_event,
         on_progress=on_progress,
-        deadline_s=75.0,
+        deadline_s=105.0,
         max_retries=2,
         require_image=False,
     )
@@ -2650,12 +3003,19 @@ def analyze_painting_layers_vlm(
         "NEVER ask to remove a hand, arm, ear, or main body part to reconstruct unseen face/body behind it! "
         "Instead, each regional stage simply strips off painterly surface brushwork and modeling inside its own "
         "assigned area.\n"
-        "- LANDSCAPE / STREETSCAPE / PERFORATED-DAB DE-OCCLUSION RULE: Broken, airy, or sparse dabs painted over "
-        "visible continuous sky, water, or wall (leaf/blossom dabs, floating lily pads, small distant boats/buoys) "
-        "are subtracted cleanly during their area's peel (or Stage 6 for cross-area thin linear overlays like "
-        "winter twigs, railings, lampposts, wires, window muntins, rigging). When subtracted, extend ONLY the "
-        "continuous underlying plane across the vacated space—NEVER turn sparse foliage dabs over blue sky into a "
-        "solid opaque green block, and NEVER replace removed elements with invented or relocated shapes elsewhere.\n"
+        "- OVERPAINTING PHYSICS & THIN-BRUSH OVER-STROKE RULE: Broken, airy, or sparse dabs AND open see-through "
+        "meshes, fishing nets, lattices, or wireframes painted over visible continuous sky, water, wall, clothing, "
+        "or ground (leaf/blossom dabs, floating lily pads, open fishing nets across trousers/laps/ground, small distant "
+        "boats/buoys, calligraphic contours, masts, poles, twigs, railings, window bars, roof-tile dashes) are "
+        "subtracted cleanly during Stage 6 (for thin-brush over-strokes painted over colour blocks) or their area's "
+        "peel. When subtracted, extend ONLY the continuous underlying plane across the vacated space—NEVER turn sparse "
+        "foliage dabs over sky into a solid opaque green block, NEVER solidify a see-through fishing net/mesh into an "
+        "opaque red/dark tarp or blob, and NEVER replace removed elements with invented or relocated shapes elsewhere.\n"
+        "- STRICT FORWARD / REVERSE SYMMETRY LAW: For EVERY stage in Stages 3..6, the elements subtracted in "
+        "`reverse_peel_prompt` MUST match 1-to-1 the exact elements added in that stage's `artist_notes`! Never "
+        "instruct adding an element in Stage 6 `artist_notes` (such as distant sailboats/buoys, overarching canopy "
+        "dabs, masts, or twigs) without also subtracting that exact element in Stage 6 `reverse_peel_prompt`, and do "
+        "NOT double-subtract Stage 6 overlays in Stages 3..5.\n"
         "- Indicate genuine drying breaks (`wet_on_wet`, `tacky_lean`, or `let_dry`). Crisp over-strokes and "
         "bright final accents often follow a `let_dry` break.\n"
         "- Recommend `line_drawing_aid.recommended = true` on Stage 1 and precision/structural stages.\n"
@@ -2692,9 +3052,9 @@ def analyze_painting_layers_vlm(
     headers = {"x-goog-api-key": api_key.strip(), "Content-Type": "application/json"}
     candidates = _dedupe_models(
         planner_model,
-        ("gemini-3.1-pro-preview", "gemini-3.8-flash", "gemini-pro-latest", "gemini-flash-latest"),
+        ("gemini-3.1-pro-preview", "gemini-3-flash-preview", "gemini-3.8-flash", "gemini-flash-latest"),
     )
-    deadline_budget = 85.0
+    deadline_budget = 115.0
 
     def _request_plan(prompt_text: str, remaining_s: float) -> tuple[dict[str, Any], dict[str, Any]]:
         def _build_body(_include_img_cfg: bool) -> dict[str, Any]:
@@ -2738,7 +3098,15 @@ def analyze_painting_layers_vlm(
             ) from exc
         return _extract_json_from_text(text), call_meta
 
-    parsed, call_meta = _request_plan(prompt, deadline_budget)
+    try:
+        parsed, call_meta = _request_plan(prompt, deadline_budget)
+    except LayerSimError as exc:
+        rem_retry = deadline_budget - (time.monotonic() - t0)
+        if exc.code == "gemini_bad_response" and transport is None and rem_retry > 20.0:
+            _log.warning("analyze_json_retry_triggered", extra={"err": str(exc), "remaining_s": round(rem_retry, 1)})
+            parsed, call_meta = _request_plan(prompt, rem_retry)
+        else:
+            raise
     got_stages = parsed.get("stages") if isinstance(parsed.get("stages"), list) else []
     remaining_after_first = deadline_budget - (time.monotonic() - t0)
     if target_stages >= 6 and transport is None and len(got_stages) < target_stages:
@@ -2869,18 +3237,22 @@ def peel_painting_stage_vlm(
             "- Transform the ENTIRE canvas uniformly in ONE coherent pass into an authentic early thinned-oil "
             "underpainting: soft-edged, loose, brushy foundational washes establishing only continuous background "
             "planes and solid core value masses at the exact pixel coordinates of the input image.\n"
-            "- SUBTRACT all scattered/perforated top-layer dabs (airy leaf/blossom dabs over sky, floating water-lily "
-            "dabs, small water ripples, tiny distant craft/props, impasto grass blades, window muntins/panes, brick "
-            "clutter, shirt buttons) to expose continuous smooth sky, water, wall, road, or ground oil washes "
-            "underneath — NEVER merge sparse foliage into solid dark/green cutout blocks and NEVER leave flat green "
-            "lily-pad ovals on the water.\n"
+            "- TRUE SUBTRACTIVE SIMPLIFICATION — NEVER CAMERA/OUT-OF-FOCUS BLUR: NEVER merely blur, defocus, or "
+            "smudge the painting while leaving every leaf dab, window, shutter, boat, mesh line, or small prop "
+            "sitting in place! An early Stage 2 oil underpainting is simpler because it has FEWER painted elements, "
+            "NOT blurry copies of all final details: completely SUBTRACT perforated tree-canopy leaf/blossom dabs "
+            "over sky and walls, floating water-lily dabs, small water ripples, open see-through fishing nets/meshes/"
+            "lattices (NEVER solidify an open net into a solid red/dark opaque tarp or blob!), secondary architectural "
+            "cutouts (small windows, shutters, doorway details, chimney pots, roof-tile dashes, wall ivy), tiny "
+            "distant craft/props, impasto grass blades, clothing accessories/hat bands/folds, and thin over-strokes "
+            "— sweeping unbroken oil washes with visible bristle brushwork across the sky, walls, water, and ground!\n"
             "- For portraits/figures: keep the head, hair mass, torso, and hands/arms at their EXACT pixel silhouettes, "
             "softened into broad, featureless early oil light-and-shadow washes (soft eye-socket shadow planes with "
             "NO sharp open eyes, pupils, brows, lip creases, or wrinkles, and NO invented stubble).\n"
             "- Use a bold early lay-in (#12 flat brush, squinting heavily — roughly 25-30% finished): visibly "
             "simplify EVERY zone across 100% of the canvas so this layer reads unmistakably as an early oil "
-            "underpainting rather than a near-finished painting. Soften bookshelves/foliage/clothing folds/fabric "
-            "weaves/masonry into broad, loose, low-detail tonal washes.\n"
+            "underpainting with real bristle brushwork rather than a blurred or near-finished painting. Keep solid "
+            "primary figures, chairs, boats, and major trunks as simple undivided local-colour washes.\n"
             "- Hold exact true local hue, value, and warmth/coolness in every mass — do NOT shift, mute, darken, cool, "
             "warm, or re-tint the colour of land, water, figures, sky, walls, or clothing, and zero global palette "
             "drift across the canvas. Painted land, grass banks, trees, water, sky, walls, and clothing keep their "
@@ -2890,9 +3262,9 @@ def peel_painting_stage_vlm(
             "re-compose or redesign the scene, NEVER move, shift, or resize any boundary, NEVER draw ANY numbers, "
             "digits, text, or zone markers on the canvas, and NEVER make up, add, or relocate any tree trunk, branch, "
             "animal, figure, boat, fence, building, or shape.\n"
-            f"- Retain genuine soft-edged oil wash brushwork texture on linen (NEVER flat vector polygons or "
-            f"hard-edged gouache cutouts), and strictly leave every {ground_hex} bare toned-ground area open and "
-            "unpainted!\n\n"
+            f"- Retain genuine soft-edged oil wash brushwork texture on linen (NEVER flat vector polygons, "
+            f"hard-edged gouache cutouts, or camera-defocused blur), and strictly leave every {ground_hex} bare "
+            "toned-ground area open and unpainted!\n\n"
         )
     elif target_stage_index == 3:
         stage_depth_rule = (
@@ -2940,18 +3312,29 @@ def peel_painting_stage_vlm(
             "Accents):\n"
             "- Follow SURGICAL LAYER REMOVAL INSTRUCTION to ONLY subtract final high-chroma colour flashes/glazes, "
             "topmost pinpoint dark/light impasto accents (highlights, specular catchlights, crispest dark touches), "
-            "crisp defining micro-details, and—ONLY if explicitly named in SURGICAL LAYER REMOVAL INSTRUCTION for "
-            "this painting—genuinely thin separate overlapping linear elements (such as twigs/branches, railings, "
-            "lampposts, wires, window muntins, thin masts/rigging, thin oars, or stray hair wisps), simplifying ONLY "
-            "the tiny spots/strokes left behind into the underlying modeled oil brushwork.\n"
-            "- KEEP mid-sized painted forms (boat hulls, canoe, floating water lilies, tree foliage dabs, soft hazy "
-            "background tree canopy masses, whole windows/structures, facial features, hands) and all painterly "
-            "modeling intact and 100% PIXEL- AND COLOUR-IDENTICAL (zero hue, value, or saturation drift), without "
-            "making up, adding, re-rendering, or altering subject likeness, pose, or structure. In Stage 6, subtract "
-            "ONLY crisp thin linear overlays (twigs, lampposts, railings, rigging, oars) and pinpoint highlights! "
-            "When removing thin masts, rigging, oars, or twigs attached to a boat hull, canoe, or tree trunk, "
-            "erase ONLY the hair-thin linear mast/rigging/oar/twig strokes and KEEP every solid white or coloured "
-            "boat hull, figure, and trunk body 100% intact!\n\n"
+            "crisp defining micro-details, and ANY thin-brush over-strokes painted LAST directly OVER already-painted "
+            "blocks of colour, figures, clothing, walls, water, or ground — such as open see-through meshes, fishing "
+            "nets, lattices, or grids draped over laps/trousers/ground, thin tubular chair or wireframe lines, fine "
+            "calligraphic dark/coloured contours, linear elements crossing planes (masts, rigging, poles, twigs, "
+            "railings, cords, window bars, oars, crisp roof-tile/pattern dashes), or stray hair wisps — simplifying "
+            "the vacated spots cleanly into the continuous underlying modeled oil brushwork.\n"
+            "- CRITICAL OPEN-MESH / OVER-STROKE RULE: Whenever a fine net, mesh, lattice, cord, or thin contour line "
+            "crosses OVER trousers, laps, hands, chairs, walls, water, or ground, ERASE ONLY the thin overlaid lines "
+            "and cleanly reconstruct the continuous underlying white/coloured clothing, hands, limbs, chair seat, "
+            "wall, water, or ground visible between every gap! NEVER fill an open see-through red/dark net or mesh "
+            "into a solid opaque colour blob or tarp!\n"
+            "- When SURGICAL LAYER REMOVAL INSTRUCTION or the overlay list specifies removing bare winter "
+            "branches/twigs OR sparse/airy overarching tree-canopy leaf & blossom dabs painted over sky and "
+            "buildings, SUBTRACT ALL of those branches and perforated canopy leaf/blossom dabs completely so "
+            "continuous sky and building facades show cleanly behind the main solid tree trunk — while keeping "
+            "solid distant horizon forests, solid tree trunks, boat hulls, canoe, figures, hands, and buildings "
+            "100% intact!\n"
+            "- KEEP solid mid-sized painted forms (boat hulls, canoe, solid figures, hands, arms, heads, clothing "
+            "masses, chair seats, solid distant horizon forests, main tree trunks, whole windows/structures, facial "
+            "features) intact and 100% PIXEL- AND COLOUR-IDENTICAL (zero hue, value, or saturation drift), without "
+            "making up, adding, re-rendering, or altering subject likeness, pose, or structure. When removing thin "
+            "masts, rigging, oars, or twigs attached to a boat hull, canoe, or tree trunk, erase ONLY the hair-thin "
+            "linear strokes and KEEP every solid white or coloured boat hull, figure, and trunk body 100% intact!\n\n"
         )
     else:
         stage_depth_rule = (
@@ -3031,11 +3414,12 @@ def peel_painting_stage_vlm(
         "NEVER resolve vague/loose impressionist dabs or smudges into newly invented people, seated figures, "
         "clothing stripes, boats, buoys, animals, signs, or recognizable objects that were not clearly painted "
         "in the input image.\n"
-        "- OVERPAINTING PHYSICS (NO SOLID BLOBS OVER AIRY BACKGROUNDS): When broken, sparse, or airy dabs (leaf "
-        "or blossom dabs over sky, floating lily-pad dabs over water, scattered grass/props) are inside the active "
-        "edit zone, SUBTRACT the dabs and extend the continuous underlying sky, water, wall, or ground wash across "
-        "the vacated space. NEVER fill or merge sparse dabs into a solid opaque dark or green cutout shape covering "
-        "the sky or water!\n"
+        "- OVERPAINTING PHYSICS (NO SOLID BLOBS OVER AIRY BACKGROUNDS OR OPEN MESHES): When broken, sparse, or airy "
+        "dabs (leaf or blossom dabs over sky/walls, floating lily-pad dabs over water, scattered grass/props) OR "
+        "open see-through meshes, fishing nets, lattices, or wireframes painted over trousers/ground/walls are inside "
+        "the active edit zone, SUBTRACT the dabs/thin lines and extend the continuous underlying sky, water, wall, "
+        "clothing, or ground wash across the vacated space. NEVER fill or merge sparse dabs or an open see-through "
+        "net/mesh into a solid opaque dark, red, or green cutout blob or tarp!\n"
         "- REALISTIC SOFT-EDGED OIL UNDERPAINTING TEXTURE ONLY: Preserve the artist's palette hues, lighting, "
         "soft-edged organic oil brushwork, and visible woven linen canvas texture (NEVER flat vector shapes, "
         "hard-edged gouache cutouts, or cartoon poster-paint polygons).\n"
@@ -3046,32 +3430,77 @@ def peel_painting_stage_vlm(
         f"{reverse_peel_prompt.strip()}"
     )
 
-    def _make_build_body(prompt_text: str) -> Callable[[bool], dict[str, Any]]:
+    is_overlay_step = (
+        (target_stage_index == 5)
+        if (total_stages is None or total_stages >= 7)
+        else (total_stages is not None and total_stages >= 5 and target_stage_index == total_stages - 2)
+    )
+    overlay_crops = (
+        extract_thin_overlay_crops(source_stage_rgb, strategy_brief, max_crops=2)
+        if is_overlay_step
+        else []
+    )
+    norm_brief_peel = normalize_strategy_brief(strategy_brief) if isinstance(strategy_brief, dict) and strategy_brief else None
+    has_thin_overlays = bool(norm_brief_peel and norm_brief_peel.get("true_thin_overlays"))
+    has_s2_overlays = bool(
+        norm_brief_peel
+        and (norm_brief_peel.get("perforated_or_dabbed_overlays") or norm_brief_peel.get("true_thin_overlays"))
+    )
+
+    def _make_build_body(prompt_text: str, *, include_crops: bool = True) -> Callable[[bool], dict[str, Any]]:
         def _build_body(include_image_config: bool) -> dict[str, Any]:
             gen_cfg: dict[str, Any] = {"responseModalities": ["TEXT", "IMAGE"]}
             if include_image_config:
                 gen_cfg["imageConfig"] = {"aspectRatio": pad_meta.aspect_ratio}
-            return {
-                "contents": [
+            parts: list[dict[str, Any]] = [{"text": prompt_text}]
+            if include_crops and overlay_crops:
+                for crop_idx, crop_info in enumerate(overlay_crops, start=1):
+                    underlying_txt = (
+                        crop_info["underlying_surface"]
+                        or "continuous background/clothing/ground planes underneath"
+                    )
+                    parts.append(
+                        {
+                            "text": (
+                                f"ZOOMED DETAIL REFERENCE CROP #{crop_idx} OF {len(overlay_crops)} "
+                                "(VISUAL CALLOUT ONLY — DO NOT RETURN A CROPPED IMAGE!): Magnified view of "
+                                f"thin-brush over-strokes that MUST be subtracted on this step: "
+                                f"{crop_info['description']}. Cleanly reconstruct the continuous underlying colour "
+                                f"blocks visible between/behind these thin strokes ({underlying_txt}) — NEVER fill "
+                                "an open mesh/net/lattice into a solid opaque colour blob!"
+                            )
+                        }
+                    )
+                    parts.append(
+                        {"inlineData": {"mimeType": "image/jpeg", "data": crop_info["b64_jpeg"]}}
+                    )
+                parts.append(
                     {
-                        "role": "user",
-                        "parts": [
-                            {"text": prompt_text},
-                            {"inlineData": {"mimeType": "image/jpeg", "data": b64_img}},
-                        ],
+                        "text": (
+                            "PRIMARY FULL-CANVAS PAINTING TO EDIT IN-PLACE (RETURN THIS COMPLETE FULL-FRAMING "
+                            "CANVAS AT ITS EXACT ASPECT RATIO WITH ALL THIN-BRUSH OVER-STROKES SHOWN ABOVE CLEANLY "
+                            "SUBTRACTED):"
+                        )
                     }
-                ],
+                )
+            parts.append({"inlineData": {"mimeType": "image/jpeg", "data": b64_img}})
+            return {
+                "contents": [{"role": "user", "parts": parts}],
                 "generationConfig": gen_cfg,
             }
 
         return _build_body
 
-    def _run_and_postprocess(prompt_text: str) -> tuple[np.ndarray, dict[str, Any], dict[str, Any]]:
+    def _run_and_postprocess(
+        prompt_text: str,
+        *,
+        include_crops: bool = True,
+    ) -> tuple[np.ndarray, dict[str, Any], dict[str, Any]]:
         data, meta_out = _post_gemini_with_fallback(
             phase="peel",
             candidates=candidates,
             headers=headers,
-            build_body=_make_build_body(prompt_text),
+            build_body=_make_build_body(prompt_text, include_crops=include_crops),
             stage_index=target_stage_index,
             transport=transport,
             cancel_event=cancel_event,
@@ -3104,13 +3533,14 @@ def peel_painting_stage_vlm(
         ("gemini-3-pro-image", "gemini-3.1-flash-image", "gemini-2.5-flash-image"),
     )
 
-    aligned, call_meta, align_meta = _run_and_postprocess(full_prompt)
+    aligned, call_meta, align_meta = _run_and_postprocess(full_prompt, include_crops=bool(overlay_crops))
     timings["gemini"] = int(call_meta.get("elapsed_ms", 0))
 
     # Runtime ECC + OKLab in-place guards for live peels (prevent pose swaps, wild drift, timid washes & hue flips)
     if transport is None and target_stage_index is not None and target_stage_index >= 5:
+        s5_max_de = 0.165 if has_thin_overlays else 0.095
         coarse_de, sky_occ = _measure_stage2_drift(aligned, source_stage_rgb, finished_rgb)
-        s5_ok = _is_in_place_aligned(align_meta, 0.28) and coarse_de <= 0.068 and sky_occ <= 11.0
+        s5_ok = _is_in_place_aligned(align_meta, 0.28) and coarse_de <= s5_max_de and sky_occ <= 11.0
         if not s5_ok:
             _log.warning(
                 "stage5_drift_retry_triggered",
@@ -3119,18 +3549,24 @@ def peel_painting_stage_vlm(
                     "sky_occ_pct": round(sky_occ, 2),
                     "ecc_applied": align_meta.get("applied"),
                     "ecc_cc": align_meta.get("cc"),
+                    "used_crops": bool(overlay_crops),
                 },
             )
+            retry_with_crops = bool(overlay_crops) and _is_in_place_aligned(align_meta, 0.28)
             anchor_s5 = (
                 f"{full_prompt}\n\n"
-                "CRITICAL IN-PLACE EDIT ONLY: Do NOT alter the pose, hands, head angle, architecture, trees, "
-                "or framing! Keep every mass at its EXACT pixel coordinates in the input image and ONLY erase "
-                "tiny pinpoint highlights and thin linear overlays."
+                "CRITICAL IN-PLACE EDIT ONLY: Return the COMPLETE FULL-CANVAS PAINTING at its exact framing and "
+                "aspect ratio (do NOT return a zoomed crop!). Do NOT alter the pose, hands, head angle, architecture, "
+                "trees, or solid masses — keep every solid mass at its EXACT pixel coordinates and ONLY erase the "
+                "thin-brush over-strokes, open nets/meshes, overarching airy canopy dabs, bare twigs, and pinpoint highlights."
             )
             try:
-                retry_aligned, retry_meta, retry_align = _run_and_postprocess(anchor_s5)
+                retry_aligned, retry_meta, retry_align = _run_and_postprocess(
+                    anchor_s5,
+                    include_crops=retry_with_crops,
+                )
                 r_de, r_sky = _measure_stage2_drift(retry_aligned, source_stage_rgb, finished_rgb)
-                r_ok = _is_in_place_aligned(retry_align, 0.28) and r_de <= 0.068 and r_sky <= 11.0
+                r_ok = _is_in_place_aligned(retry_align, 0.28) and r_de <= s5_max_de and r_sky <= 11.0
                 if r_ok or (
                     _is_in_place_aligned(retry_align, 0.24)
                     and (r_de + r_sky / 100.0) < (coarse_de + sky_occ / 100.0)
@@ -3142,7 +3578,48 @@ def peel_painting_stage_vlm(
                 if exc.code in ("cancelled", "gemini_credits_depleted", "gemini_auth_error", "gemini_not_configured"):
                     raise
                 _log.warning("stage5_drift_retry_failed", extra={"err": str(exc), "code": exc.code})
-        if not (_is_in_place_aligned(align_meta, 0.24) and coarse_de <= 0.080):
+        elif has_thin_overlays:
+            s6_sobel = _sobel_mean(source_stage_rgb)
+            s5_sobel = _sobel_mean(aligned)
+            if coarse_de < 0.012 or s5_sobel > 0.90 * max(1.0, s6_sobel):
+                _log.warning(
+                    "stage5_underpeel_retry_triggered",
+                    extra={
+                        "coarse_de": round(coarse_de, 4),
+                        "s6_sobel": round(s6_sobel, 2),
+                        "s5_sobel": round(s5_sobel, 2),
+                        "ratio": round(s5_sobel / max(1.0, s6_sobel), 3),
+                    },
+                )
+                overlay_list_str = "; ".join(norm_brief_peel["true_thin_overlays"]) if norm_brief_peel else ""
+                focused_s5 = (
+                    "Edit this full-canvas oil painting strictly in-place (return the COMPLETE full-framing canvas, "
+                    "NOT a crop!). Completely ERASE every one of these final-pass overlays and reconstruct the "
+                    "continuous sky, building facades, clothing, water, or ground behind them while keeping solid "
+                    "trunks, figures, head/scalp hair mass, facial features, ears, hands, boat hulls, canoes, and "
+                    "walls 100% intact and pixel-locked (NEVER make a person bald, NEVER remove a boat hull, and "
+                    f"NEVER fill an open net/mesh or airy canopy into a solid opaque blob!): {overlay_list_str}."
+                )
+                try:
+                    retry_aligned, retry_meta, retry_align = _run_and_postprocess(
+                        focused_s5,
+                        include_crops=bool(overlay_crops),
+                    )
+                    r_de, r_sky = _measure_stage2_drift(retry_aligned, source_stage_rgb, finished_rgb)
+                    if (
+                        _is_in_place_aligned(retry_align, 0.28)
+                        and r_de <= s5_max_de
+                        and r_sky <= 11.5
+                        and _sobel_mean(retry_aligned) < s5_sobel
+                    ):
+                        aligned, call_meta, align_meta = retry_aligned, retry_meta, retry_align
+                        coarse_de, sky_occ = r_de, r_sky
+                    timings["gemini"] += int(retry_meta.get("elapsed_ms", 0))
+                except LayerSimError as exc:
+                    if exc.code in ("cancelled", "gemini_credits_depleted", "gemini_auth_error", "gemini_not_configured"):
+                        raise
+                    _log.warning("stage5_underpeel_retry_failed", extra={"err": str(exc), "code": exc.code})
+        if not (_is_in_place_aligned(align_meta, 0.24) and coarse_de <= (s5_max_de + 0.015)):
             _log.warning(
                 "stage5_deterministic_fallback_used",
                 extra={"coarse_de": round(coarse_de, 4), "ecc_cc": align_meta.get("cc")},
@@ -3152,7 +3629,13 @@ def peel_painting_stage_vlm(
 
     if transport is None and target_stage_index == 2:
         coarse_de, sky_occ = _measure_stage2_drift(aligned, source_stage_rgb, finished_rgb)
-        s2_ok = _is_in_place_aligned(align_meta, 0.22) and coarse_de <= 0.105 and sky_occ <= 10.5
+        max_de = 0.26 if has_s2_overlays else 0.175
+        s2_ok, s2_accept_over_fb = should_accept_stage2_peel(
+            align_meta,
+            coarse_de,
+            sky_occ,
+            has_overlays=has_s2_overlays,
+        )
         if not s2_ok:
             _log.warning(
                 "stage2_drift_retry_triggered",
@@ -3161,67 +3644,101 @@ def peel_painting_stage_vlm(
                     "sky_occ_pct": round(sky_occ, 2),
                     "ecc_applied": align_meta.get("applied"),
                     "ecc_cc": align_meta.get("cc"),
+                    "has_overlays": has_s2_overlays,
                 },
             )
             anchor_prompt = (
                 f"{full_prompt}\n\n"
                 "CRITICAL IN-PLACE LOCK: Keep the exact pose, hands, head angle, architecture, and layout of "
                 "the input image! Do NOT expand dark tree/palm canopies over open bright sky gaps—keep sky gaps "
-                "open and bright! Paint ZERO numbers or text."
+                "open and bright! Do NOT blur details in place—genuinely subtract overlays, windows, shutters, "
+                "and thin over-strokes with visible oil brushwork. Paint ZERO numbers or text."
             )
             try:
-                retry_aligned, retry_meta, retry_align = _run_and_postprocess(anchor_prompt)
+                retry_aligned, retry_meta, retry_align = _run_and_postprocess(anchor_prompt, include_crops=False)
                 r_de, r_sky = _measure_stage2_drift(retry_aligned, source_stage_rgb, finished_rgb)
-                r_good = _is_in_place_aligned(retry_align, 0.20) and r_de <= 0.110 and r_sky <= 11.5
-                r_better_aligned = bool(retry_align.get("applied")) and (
-                    (not bool(align_meta.get("applied")))
+                r_good, r_accept_over_fb = should_accept_stage2_peel(
+                    retry_align,
+                    r_de,
+                    r_sky,
+                    has_overlays=has_s2_overlays,
+                )
+                r_better_aligned = r_accept_over_fb and (
+                    (not s2_accept_over_fb)
                     or (r_de + r_sky / 100.0) < (coarse_de + sky_occ / 100.0)
                 )
                 if r_good or r_better_aligned:
                     aligned, call_meta, align_meta = retry_aligned, retry_meta, retry_align
                     coarse_de, sky_occ = r_de, r_sky
+                    s2_accept_over_fb = r_accept_over_fb
                 timings["gemini"] += int(retry_meta.get("elapsed_ms", 0))
             except LayerSimError as exc:
                 if exc.code in ("cancelled", "gemini_credits_depleted", "gemini_auth_error", "gemini_not_configured"):
                     raise
                 _log.warning("stage2_drift_retry_failed", extra={"err": str(exc), "code": exc.code})
-            if not bool(align_meta.get("applied")) or coarse_de > 0.115:
+            if not s2_accept_over_fb:
                 _log.warning(
                     "stage2_deterministic_fallback_used",
-                    extra={"coarse_de": round(coarse_de, 4), "ecc_cc": align_meta.get("cc")},
+                    extra={
+                        "coarse_de": round(coarse_de, 4),
+                        "sky_occ_pct": round(sky_occ, 2),
+                        "ecc_cc": align_meta.get("cc"),
+                    },
                 )
                 aligned = _deterministic_stage2_oil_wash_oklab(source_stage_rgb)
                 align_meta = {"applied": True, "source": "deterministic_fallback", "cc": 1.0, "dx": 0.0, "dy": 0.0}
         else:
             src_sobel = _sobel_mean(source_stage_rgb)
             peel_sobel = _sobel_mean(aligned)
-            if peel_sobel > 0.66 * max(1.0, src_sobel):
+            is_portrait_like = bool(norm_brief_peel and norm_brief_peel.get("genre") in ("portrait", "figure"))
+            sobel_thresh = 0.78 if is_portrait_like else 0.68
+            if peel_sobel > sobel_thresh * max(1.0, src_sobel):
                 _log.warning(
                     "stage2_undersimplified_retry_triggered",
                     extra={
                         "src_sobel": round(src_sobel, 2),
                         "peel_sobel": round(peel_sobel, 2),
                         "ratio": round(peel_sobel / max(1.0, src_sobel), 3),
+                        "is_portrait": is_portrait_like,
                     },
                 )
-                concise_prompt = (
-                    "Repaint the attached oil painting in-place as a bold, loose first-session thinned-oil "
-                    "underpainting lay-in (~25% finished, painted with a large #12 flat bristle brush). "
-                    "Scrub out all fine details, crisp edges, sharp eyes/pupils/eyelashes/brows/wrinkles, "
-                    "shirt seams/buttons/small folds, book spines, window muntins, and scattered leaf/lily/grass "
-                    "dabs into broad, soft-edged, brushy oil tonal washes at the EXACT same pixel positions and "
-                    "true local hues and values. Never replace painted grass, land, or clothing with bare canvas, "
-                    "and never merge airy foliage over sky into solid dark blobs. Keep head, hand, arm, limb, "
-                    "and major mass silhouettes in exact place with softened featureless interiors. Invent nothing "
-                    "new and draw zero text or numbers."
-                )
+                if is_portrait_like:
+                    concise_prompt = (
+                        "Repaint this oil portrait in-place as a rough, unfinished first-session thinned-oil "
+                        "lay-in (~20% finished, painted exclusively with a wide 1-inch flat bristle brush in large "
+                        "visible planar strokes). Block the head, hair, and hand into broad geometric light-and-shadow "
+                        "colour masses: fill the eye sockets, brow shadow, under-nose, and mouth line with simple "
+                        "unblended warm-umber shadow brushstrokes so ZERO pupils, irises, white sclera, eyelashes, or "
+                        "facial wrinkles remain. Block the shirt into 3-4 wide unmodeled local-colour brush planes "
+                        "(NO collar seams, pocket, buttons, or small folds) and simplify background shelves/chair/"
+                        "lamp into wide, quiet tonal oil washes (NO individual book spines). Keep exact outer "
+                        "silhouettes, hand-on-cheek placement, and true local hues/values at exact pixel coordinates. "
+                        "Do NOT blur and draw zero text."
+                    )
+                else:
+                    concise_prompt = (
+                        "Repaint the attached oil painting in-place as a bold, loose first-session thinned-oil "
+                        "underpainting lay-in (~25% finished, painted with a large #12 flat bristle brush). "
+                        "DO NOT blur or defocus the image! Genuinely SUBTRACT all fine details, perforated tree-canopy "
+                        "leaf/blossom dabs over sky and walls, secondary windows/shutters/doorway details/roof-tile "
+                        "dashes, open see-through fishing nets/meshes/lattices (NEVER fill an open net into a solid "
+                        "opaque blob!), crisp eyes/pupils/eyelashes/brows/wrinkles, shirt seams/buttons/hat bands/small "
+                        "folds, book spines, small boats/props, and thin over-strokes — replacing them with unbroken, "
+                        "brushy oil tonal washes at the EXACT same pixel positions and true local hues and values. "
+                        "Never replace painted grass, land, or clothing with bare canvas. Keep solid primary figures, "
+                        "chairs, head/hand/arm/limb silhouettes, and major trunks as simple undivided local-colour "
+                        "washes in exact place. Invent nothing new and draw zero text or numbers."
+                    )
                 try:
-                    retry_aligned, retry_meta, retry_align = _run_and_postprocess(concise_prompt)
+                    retry_aligned, retry_meta, retry_align = _run_and_postprocess(
+                        concise_prompt,
+                        include_crops=False,
+                    )
                     r_coarse_de, r_sky_occ = _measure_stage2_drift(retry_aligned, source_stage_rgb, finished_rgb)
                     if (
-                        _is_in_place_aligned(retry_align, 0.22)
-                        and r_coarse_de <= 0.105
-                        and r_sky_occ <= 10.5
+                        _is_in_place_aligned(retry_align, 0.16)
+                        and r_coarse_de <= max_de
+                        and r_sky_occ <= 11.5
                         and _sobel_mean(retry_aligned) < peel_sobel
                     ):
                         aligned, call_meta, align_meta = retry_aligned, retry_meta, retry_align
@@ -3230,9 +3747,6 @@ def peel_painting_stage_vlm(
                     if exc.code in ("cancelled", "gemini_credits_depleted", "gemini_auth_error", "gemini_not_configured"):
                         raise
                     _log.warning("stage2_undersimplified_retry_failed", extra={"err": str(exc), "code": exc.code})
-                if _sobel_mean(aligned) > 0.68 * max(1.0, src_sobel):
-                    wash_blend = _deterministic_stage2_oil_wash_oklab(aligned)
-                    aligned = oklab_to_srgb(0.25 * srgb_to_oklab(aligned) + 0.75 * srgb_to_oklab(wash_blend))
 
     if target_stage_index == 2:
         with timed_step("chroma_lock", cv_metric=True, server_timing_key="cv", timings_out=timings):

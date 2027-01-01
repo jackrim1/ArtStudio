@@ -81,6 +81,28 @@ CORPUS_CASES: tuple[CorpusCase, ...] = (
             "Background bookshelves and lamp stay softer in earlier stages—NEVER sharpened into detailed books.",
         ),
     ),
+    CorpusCase(
+        slug="fauvist_net_menders",
+        path=CORPUS_DIR / "fauvist_net_menders.jpg",
+        archetype="fauvist_thin_brush_open_mesh_overlay",
+        description="Fauvist flat-colour oil painting of three fishermen on thin green tubular chairs mending an open see-through red criss-cross fishing net draped over white/olive trousers and sandy ground, backed by pink/grey harbour walls with green shutters and moored boats.",
+        expected_invariants=(
+            "The open see-through red fishing-net mesh painted with a thin brush over trousers, chairs, and ground MUST be subtracted in S5 to reveal continuous clothing, chairs, and ground—NEVER filled into a solid opaque red tarp or blob in S2..S4.",
+            "Men, hands, hats, and solid body masses remain intact across S2..S6.",
+            "Stage 2 genuinely simplifies architectural cutouts (shutters, windows, roof dashes, contour lines) with oil brushwork rather than blurring details in place.",
+        ),
+    ),
+    CorpusCase(
+        slug="fauvist_harbour_cafe_canopy",
+        path=CORPUS_DIR / "fauvist_harbour_cafe_canopy.jpg",
+        archetype="fauvist_large_perforated_canopy_anti_blur",
+        description="Fauvist Mediterranean harbour café quay with coral-pink and golden-yellow stucco facades, seated café figures, pale foreground tree trunk, white boat, and a large overarching tree canopy of scattered green/orange leaf dabs covering ~45% of the upper canvas over bright blue sky and walls.",
+        expected_invariants=(
+            "Perforated dark-green leaf and orange blossom dabs covering ~45% of the upper canvas MUST be genuinely subtracted in S2 to expose continuous bright blue sky and coral/yellow walls—NEVER merged into a solid opaque blob and NEVER left as a camera-blurred copy of S5.",
+            "Regional stages S3..S4 must show genuine subtractive simplification rather than out-of-focus blurred thirds.",
+            "Seated café figures, tree trunk, and white boat keep exact positions and true local hues without inventing extra objects.",
+        ),
+    ),
 )
 
 
@@ -154,6 +176,30 @@ def compute_progression_cv_metrics(stages_rgb: dict[int, np.ndarray]) -> dict[st
             detail_energy_by_stage[idx] = round(_sobel_energy(stages_rgb[idx]), 3)
             laplacian_var_by_stage[idx] = round(_laplacian_var(stages_rgb[idx]), 2)
 
+    s2_blur_clone_de = 1.0
+    s2_vs_s5_coarse_p95_de = 1.0
+    is_mere_blur_of_s5 = False
+    if 2 in stages_rgb and 5 in stages_rgb:
+        s5_cmp = stages_rgb[5]
+        s2_cmp = stages_rgb[2]
+        if s5_cmp.shape[:2] != (h, w):
+            s5_cmp = cv2.resize(s5_cmp, (w, h), interpolation=cv2.INTER_AREA)
+        if s2_cmp.shape[:2] != (h, w):
+            s2_cmp = cv2.resize(s2_cmp, (w, h), interpolation=cv2.INTER_AREA)
+        s2_lab = lab_by_stage[2]
+        blur_des: list[float] = []
+        for sig in (1.8, 3.2, 5.0):
+            blurred = cv2.GaussianBlur(s5_cmp, (0, 0), sigmaX=sig, sigmaY=sig)
+            bdiff = s2_lab - srgb_to_oklab(blurred)
+            blur_des.append(float(np.sqrt(np.sum(bdiff * bdiff, axis=-1)).mean()))
+        s2_blur_clone_de = round(min(blur_des), 5)
+
+        s2_32 = srgb_to_oklab(cv2.resize(s2_cmp, (32, 32), interpolation=cv2.INTER_AREA))
+        s5_32 = srgb_to_oklab(cv2.resize(s5_cmp, (32, 32), interpolation=cv2.INTER_AREA))
+        cdiff = np.sqrt(np.sum((s2_32 - s5_32) ** 2, axis=-1))
+        s2_vs_s5_coarse_p95_de = round(float(np.percentile(cdiff, 95)), 5)
+        is_mere_blur_of_s5 = bool(s2_blur_clone_de < 0.016 and s2_vs_s5_coarse_p95_de < 0.030)
+
     return {
         "sky_occlusion_expansion_pct": round(sky_occlusion_expansion_pct, 2),
         "sky_occlusion_by_stage": sky_occlusion_by_stage,
@@ -162,6 +208,9 @@ def compute_progression_cv_metrics(stages_rgb: dict[int, np.ndarray]) -> dict[st
         "max_step_share": max_step_share,
         "detail_energy_by_stage": detail_energy_by_stage,
         "laplacian_var_by_stage": laplacian_var_by_stage,
+        "s2_blur_clone_de": s2_blur_clone_de,
+        "s2_vs_s5_coarse_p95_de": s2_vs_s5_coarse_p95_de,
+        "is_mere_blur_of_s5": is_mere_blur_of_s5,
     }
 
 
@@ -209,11 +258,13 @@ def audit_layer_plan_vlm(
         f"{json.dumps(compact_plan, indent=2)}\n\n"
         "Audit the plan strictly on these 4 criteria (fail if ANY clear violation appears in the plan text, "
         "strategy brief, or reverse_peel_prompt instructions):\n"
-        "1. `overpainting_physics_pass`: Are broken/sparse/airy overlays over visible sky, water, or walls "
-        "(e.g., scattered leaf/blossom dabs over sky, floating water-lily dabs, small distant boats/props, thin "
-        "twigs/railings/lampposts) instructed to be SUBTRACTED to reveal the continuous underlying wash rather "
-        "than merged into solid opaque dark/green cutout blocks? Does it avoid calling for hard-edged flat "
-        "vector/gouache cutout stages instead of soft-edged oil underpainting washes?\n"
+        "1. `overpainting_physics_pass`: Are broken/sparse/airy overlays AND thin-brush over-strokes painted over "
+        "visible colour blocks (e.g., scattered leaf/blossom dabs over sky/walls, floating water-lily dabs, open "
+        "see-through fishing nets/meshes/lattices draped over figures/trousers/ground, thin calligraphic contours, "
+        "wireframes, masts, twigs/railings/lampposts) instructed to be SUBTRACTED (Stage 6 for thin-brush "
+        "over-strokes painted over colour blocks) to reveal the continuous underlying wash rather than merged or "
+        "filled into solid opaque dark/red/green cutout blobs or tarps? Does Stage 2 instruct genuine subtractive "
+        "simplification with soft-edged oil brushwork rather than blurring details in place or flat vector/gouache cutouts?\n"
         "2. `structure_and_anatomy_pass`: Are all core structures, framing, likeness, and integral anatomy "
         "(hands, arms, head, face, clean-shaven/bearded state) kept intact without asking to amputate body parts, "
         "invent features, or move/relocate elements? Note: portraits/figures must NOT list hands/limbs as "
@@ -239,7 +290,10 @@ def audit_layer_plan_vlm(
     )
 
     headers = {"x-goog-api-key": api_key.strip(), "Content-Type": "application/json"}
-    candidates = _dedupe_models(model, ("gemini-3.1-pro-preview", "gemini-pro-latest", "gemini-flash-latest"))
+    candidates = _dedupe_models(
+        model,
+        ("gemini-3.1-pro-preview", "gemini-3-flash-preview", "gemini-3.8-flash", "gemini-flash-latest"),
+    )
 
     def _build_body(_include_img_cfg: bool) -> dict[str, Any]:
         return {
@@ -264,8 +318,8 @@ def audit_layer_plan_vlm(
         headers=headers,
         build_body=_build_body,
         transport=transport,
-        deadline_s=60.0,
-        max_retries=2,
+        deadline_s=90.0,
+        max_retries=3,
         require_image=False,
     )
     parsed = _extract_json_from_text(_extract_response_text(data))
@@ -341,9 +395,11 @@ def critique_rendered_progression_vlm(
                 "trees, cows, stubble/facial hair on a clean-shaven face, signs, sharpened background books, or "
                 "fabricated details).\n"
                 "2. `solid_blob_over_airy_background_errors`: Any stage where sparse, airy, or perforated dabs "
-                "(e.g., green leaf/blossom dabs over blue sky, floating lily-pad dabs over water) visible in S6 "
-                "were turned into a SOLID OPAQUE dark/green cutout blob covering the background instead of being "
-                "subtracted to reveal continuous sky/water behind them.\n"
+                "(e.g., green leaf/blossom dabs over blue sky/walls, floating lily-pad dabs over water) OR open "
+                "see-through meshes, fishing nets, lattices, or wireframes (e.g., a fine red fishing net draped over "
+                "trousers/chairs/ground) visible in S6 were turned into a SOLID OPAQUE dark/red/green cutout blob or "
+                "tarp covering the background/clothing instead of being subtracted to reveal continuous sky/water/"
+                "clothing/ground behind them.\n"
                 "3. `wrong_structure_or_colour_requiring_repaint`: Any moved/resized structural edge, horizon, "
                 "roofline, tree trunk, or figure; amputated integral anatomy (e.g., removed hand/arm/head); "
                 "noticeable unnecessary hue/value/temperature shift in land, water, sky, skin, or frozen areas "
@@ -352,13 +408,22 @@ def critique_rendered_progression_vlm(
                 "4. `flat_cartoon_vector_stages`: List stage labels (e.g. \"S4\", \"S2\") that look like flat "
                 "hard-edged vector polygons, digital clip-art, or poster-paint gouache cutouts instead of "
                 "authentic soft-edged oil underpainting washes with painterly brushwork.\n"
-                "5. `pacing_score`: Integer 1..5 grading whether S6 -> S5 -> S4 -> S3 -> S2 steps down smoothly "
+                "5. `blurred_or_unsimplified_stages`: List stage labels/reasons ONLY if: (a) specific top-layer "
+                "elements that should have been subtracted (such as dense leaf dabs over sky, building windows/"
+                "shutters, floating lily pads, or Stage 6 thin overlays like fishing nets/bare winter branches) were "
+                "NOT subtracted and remain sitting in place (either sharp or merely camera-defocused), OR (b) S2..S4 "
+                "stalled and kept sharp final details (such as crisp open eyes/pupils/wrinkles on a portrait) "
+                "virtually identical to S5. NOTE ON REGIONAL WASHES: By design, S2 is a soft-edged thinned-oil "
+                "underpainting wash, and S3/S4 keep unmodeled zones in that soft S2 wash while modeling one new zone "
+                "at a time — do NOT mistake soft-edged S2 oil washes (where small dabs like lily pads, grass blades, "
+                "or ripples WERE removed) for digital Gaussian blur!\n"
+                "6. `pacing_score`: Integer 1..5 grading whether S6 -> S5 -> S4 -> S3 -> S2 steps down smoothly "
                 "and sensibly with noticeable monotonic simplification.\n"
-                "6. `summary`: 1-3 concise sentences explaining the overall visual quality and worst defect if any.\n"
-                "7. `overall_pass`: true ONLY if ALL 4 defect arrays are empty AND `pacing_score >= 3`.\n\n"
+                "7. `summary`: 1-3 concise sentences explaining the overall visual quality and worst defect if any.\n"
+                "8. `overall_pass`: true ONLY if ALL 5 defect arrays are empty AND `pacing_score >= 3`.\n\n"
                 "Return strict JSON with keys: `invented_or_added_objects`, `solid_blob_over_airy_background_errors`, "
-                "`wrong_structure_or_colour_requiring_repaint`, `flat_cartoon_vector_stages`, `pacing_score`, "
-                "`summary`, `overall_pass`."
+                "`wrong_structure_or_colour_requiring_repaint`, `flat_cartoon_vector_stages`, "
+                "`blurred_or_unsimplified_stages`, `pacing_score`, `summary`, `overall_pass`."
             )
         }
     ]
@@ -382,7 +447,10 @@ def critique_rendered_progression_vlm(
         parts.append({"inlineData": {"mimeType": "image/jpeg", "data": base64.b64encode(jpg).decode("ascii")}})
 
     headers = {"x-goog-api-key": api_key.strip(), "Content-Type": "application/json"}
-    candidates = _dedupe_models(model, ("gemini-3.1-pro-preview", "gemini-pro-latest", "gemini-flash-latest"))
+    candidates = _dedupe_models(
+        model,
+        ("gemini-3.1-pro-preview", "gemini-3-flash-preview", "gemini-3.8-flash", "gemini-flash-latest"),
+    )
 
     def _build_body(_include_img_cfg: bool) -> dict[str, Any]:
         return {
@@ -415,18 +483,20 @@ def critique_rendered_progression_vlm(
     solid_blobs = _str_list("solid_blob_over_airy_background_errors")
     wrong_struct = _str_list("wrong_structure_or_colour_requiring_repaint")
     flat_stages = _str_list("flat_cartoon_vector_stages")
+    blurred_stages = _str_list("blurred_or_unsimplified_stages")
     try:
         pacing_score = max(1, min(5, int(parsed.get("pacing_score", 1))))
     except (TypeError, ValueError):
         pacing_score = 1
     summary = str(parsed.get("summary") or "").strip()
-    no_defects = not (invented or solid_blobs or wrong_struct or flat_stages)
+    no_defects = not (invented or solid_blobs or wrong_struct or flat_stages or blurred_stages)
     overall_pass = bool(parsed.get("overall_pass", False)) and no_defects and pacing_score >= 3
     return {
         "invented_or_added_objects": invented,
         "solid_blob_over_airy_background_errors": solid_blobs,
         "wrong_structure_or_colour_requiring_repaint": wrong_struct,
         "flat_cartoon_vector_stages": flat_stages,
+        "blurred_or_unsimplified_stages": blurred_stages,
         "pacing_score": pacing_score,
         "summary": summary,
         "overall_pass": overall_pass,
